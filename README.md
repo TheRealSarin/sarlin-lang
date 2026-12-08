@@ -115,7 +115,9 @@ lazy.nvim and manual installation are covered in [the editor repository README](
 
 ## Compiler development
 
-The repository keeps Rust formatting, Clippy, native runtime regressions, C warnings, and platform builds as CI gates. On Linux or macOS, run the full Sarlin/Rust benchmark comparison with:
+Since 0.1.8 the compiler that is released is written in Sarlin, in `selfhost/`. The Rust compiler in `src/` builds it once, then it builds itself; both must read, check and build every program the same way, and the Sarlin compiler must build itself to the same bytes on every platform. Only the C runtime that programs link with is written in C. See [selfhost/README.md](selfhost/README.md).
+
+The repository keeps Rust formatting, Clippy, native runtime regressions, C warnings, platform builds, and the Sarlin compiler's own build and tests on every platform as CI gates. On Linux or macOS, run the full Sarlin/Rust benchmark comparison with:
 
 ```sh
 ./benchmarks/run.sh
