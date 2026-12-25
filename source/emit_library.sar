@@ -81,6 +81,47 @@ func is_math_function(name string) bool {
     return name == "absolute" or name == "minimum" or name == "maximum" or name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power"
 }
 
+## The type a mathematics function works in when nothing around it asks for one: the widest
+## of its arguments. Literals only decide it when there is nothing else.
+func math_type(g Generator, parser Parser, name string, arguments int32[]) int32 {
+    local var found int32 = NO_NATIVE
+    local var has_float_literal bool = false
+    for argument in arguments {
+        if is_number_literal(parser, argument) {
+            has_float_literal = has_float_literal or holds_float_literal(parser, argument)
+        } else {
+            local const natural int32 = natural_numeric_type(g, parser, argument)
+            if found == NO_NATIVE {
+                found = natural
+            } else if natural != NO_NATIVE {
+                found = operand_type(found, natural)
+            }
+        }
+    }
+    if found != NO_NATIVE and NATIVE.floating[found] {
+        return found
+    }
+    if has_float_literal or name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power" {
+        return NATIVE.from_name("float32")
+    }
+    if found == NO_NATIVE {
+        return NATIVE.from_name("int32")
+    }
+    return found
+}
+
+func holds_float_literal(parser Parser, expression int32) bool {
+    if parser.kinds[expression] == NODE_FLOAT {
+        return true
+    }
+    for part in parser.children(expression) {
+        if holds_float_literal(parser, part) {
+            return true
+        }
+    }
+    return false
+}
+
 func math_call(g Generator, parser Parser, name string, arguments int32[], expected int32) Value {
     local const float_only bool = name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power"
     local const integer_destination bool = float_only and expected != NO_NATIVE and NATIVE.is_numeric(expected) and not NATIVE.floating[expected]
@@ -89,7 +130,7 @@ func math_call(g Generator, parser Parser, name string, arguments int32[], expec
         value_type = expected
     }
     if value_type == NO_NATIVE and integer_destination {
-        local const known int32 = known_type(g, parser, arguments[0])
+        local const known int32 = natural_numeric_type(g, parser, arguments[0])
         if known != NO_NATIVE and NATIVE.floating[known] {
             value_type = known
         } else {
@@ -97,20 +138,7 @@ func math_call(g Generator, parser Parser, name string, arguments int32[], expec
         }
     }
     if value_type == NO_NATIVE {
-        for argument in arguments {
-            if parser.kinds[argument] == NODE_FLOAT {
-                value_type = NATIVE.from_name("float32")
-            }
-        }
-    }
-    if value_type == NO_NATIVE {
-        value_type = known_type(g, parser, arguments[0])
-    }
-    if value_type == NO_NATIVE {
-        value_type = NATIVE.from_name("int32")
-    }
-    if float_only and not NATIVE.floating[value_type] {
-        value_type = NATIVE.from_name("float32")
+        value_type = math_type(g, parser, name, arguments)
     }
     local const llvm string = NATIVE.llvm(value_type)
     local const bits int64 = NATIVE.bits[value_type]

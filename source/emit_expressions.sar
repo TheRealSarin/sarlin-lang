@@ -973,6 +973,9 @@ func known_call_type(g Generator, parser Parser, call int32) int32 {
         if name == "wrapping" and positional_count(parser, parts) == 1 {
             return known_type(g, parser, parts[1])
         }
+        if is_math_function(name) {
+            return math_type(g, parser, name, call_arguments(parser, parts))
+        }
         if g.owner.length > 0 and BACKEND.has_method(g.owner + "." + name) {
             return BACKEND.method_returns[g.owner + "." + name]
         }

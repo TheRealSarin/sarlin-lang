@@ -1,0 +1,21 @@
+test: math_functions_work_in_the_type_of_their_arguments
+build: ok
+exit: 0
+stdout:
+|true
+|false
+|false
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true

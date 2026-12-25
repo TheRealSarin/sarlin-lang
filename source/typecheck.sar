@@ -1779,9 +1779,16 @@ class TypeCheck {
             value_type = expected
         }
         if value_type == NO_TYPE {
+            local var has_float_literal bool = false
             for argument in arguments {
-                if parser.kinds[argument] == NODE_FLOAT {
-                    value_type = TYPE_FLOAT32
+                has_float_literal = has_float_literal or parser.kinds[argument] == NODE_FLOAT
+            }
+            if has_float_literal {
+                value_type = TYPE_FLOAT32
+                for argument in arguments {
+                    if not is_number_literal(parser, argument) and check_expression(parser, argument, NO_TYPE, locals, visible) == TYPE_FLOAT64 {
+                        value_type = TYPE_FLOAT64
+                    }
                 }
             }
         }
