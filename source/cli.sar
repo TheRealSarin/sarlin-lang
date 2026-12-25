@@ -986,8 +986,13 @@ func build_executable(executable string, loaded LoadedSources, output_path strin
         command.add("clang")
     }
     command.add(target_clang_flags())
+    # Only embedded C and C++ have debug information, and macOS warns when there is none.
+    local var debug_flag string = " -g"
+    if target_system() == "macos" and not has_c and not has_cpp {
+        debug_flag = ""
+    }
     if sanitizers.length > 0 {
-        command.add(" -O1 -g -fno-omit-frame-pointer -fsanitize=" + sanitizers)
+        command.add(" -O1" + debug_flag + " -fno-omit-frame-pointer -fsanitize=" + sanitizers)
     } else if optimized {
         command.add(" -O3")
         # Optimizing again at the link inlines other code built with the program, and
@@ -1001,7 +1006,7 @@ func build_executable(executable string, loaded LoadedSources, output_path strin
             command.add(" -fuse-ld=lld -Wl,/Brepro")
         }
     } else {
-        command.add(" -O0 -g")
+        command.add(" -O0" + debug_flag)
     }
     local var cpu_flag string = ""
     if cpu.length > 0 {
@@ -1069,6 +1074,9 @@ func build_executable(executable string, loaded LoadedSources, output_path strin
         command.add(" -lm")
     } else if target_system() == "windows" {
         command.add(" -lws2_32 -llegacy_stdio_definitions")
+    } else if target_system() == "macos" {
+        # The system library holds the mathematics too, and naming it twice gives a warning.
+        command.add(" -pthread")
     } else {
         command.add(" -lm -pthread")
     }
