@@ -1,8 +1,3 @@
-typedef __NSConstantString Record { union: false, name: "__NSConstantString_tag" }
-typedef __builtin_ms_va_list Pointer { target: Char, constant: false }
-typedef __builtin_va_list Array { element: Record { union: false, name: "__va_list_tag" }, length: Some(1) }
-typedef __int128_t Integer { bits: 128, signed: true }
-typedef __uint128_t Integer { bits: 128, signed: false }
 macro BUTTON_MASK 1 false
 macro COUNT 0 true
 macro IS_EMPTY 1 false
@@ -11,13 +6,3 @@ macro PICK 3 false
 macro SQUARE 1 false
 macro TOUCH 0 false
 macro TOUCHED 0 false
-macro __INT16_C 1 false
-macro __INT32_C 1 false
-macro __INT64_C 1 false
-macro __INT8_C 1 false
-macro __INTMAX_C 1 false
-macro __UINT16_C 1 false
-macro __UINT32_C 1 false
-macro __UINT64_C 1 false
-macro __UINT8_C 1 false
-macro __UINTMAX_C 1 false

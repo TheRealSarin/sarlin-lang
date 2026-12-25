@@ -122,65 +122,52 @@ func ctype_named(name string) int32 {
     return CTYPES.intern("N" + name, CTYPE_NAMED, 0, false, false, name, -1, -1, [])
 }
 
-## A type written out part by part, for messages and tests.
-func ctype_debug(id int32) string {
+## A C type in words, for messages and for the tests.
+func ctype_text(id int32) string {
     local const kind uint8 = CTYPES.kinds[id]
     if kind == CTYPE_VOID {
-        return "Void"
+        return "void"
     } else if kind == CTYPE_BOOL {
-        return "Bool"
+        return "bool"
     } else if kind == CTYPE_CHAR {
-        return "Char"
+        return "char"
     } else if kind == CTYPE_VA_LIST {
-        return "VaList"
+        return "va_list"
     } else if kind == CTYPE_INTEGER {
-        return "Integer { bits: " + CTYPES.bits[id] + ", signed: " + CTYPES.signed[id] + " }"
-    } else if kind == CTYPE_FLOAT {
-        return "Float { bits: " + CTYPES.bits[id] + " }"
-    } else if kind == CTYPE_POINTER {
-        return "Pointer { target: " + ctype_debug(CTYPES.targets[id]) + ", constant: " + CTYPES.flags[id] + " }"
-    } else if kind == CTYPE_ARRAY {
-        local var length string = "None"
-        if CTYPES.lengths[id] >= 0 {
-            length = "Some(" + CTYPES.lengths[id] + ")"
+        if CTYPES.signed[id] {
+            return "signed " + CTYPES.bits[id] + "-bit integer"
         }
-        return "Array { element: " + ctype_debug(CTYPES.targets[id]) + ", length: " + length + " }"
+        return "unsigned " + CTYPES.bits[id] + "-bit integer"
+    } else if kind == CTYPE_FLOAT {
+        return "" + CTYPES.bits[id] + "-bit float"
+    } else if kind == CTYPE_POINTER {
+        if CTYPES.flags[id] {
+            return "pointer to const " + ctype_text(CTYPES.targets[id])
+        }
+        return "pointer to " + ctype_text(CTYPES.targets[id])
+    } else if kind == CTYPE_ARRAY {
+        if CTYPES.lengths[id] >= 0 {
+            return "array of " + CTYPES.lengths[id] + " of " + ctype_text(CTYPES.targets[id])
+        }
+        return "array of " + ctype_text(CTYPES.targets[id])
     } else if kind == CTYPE_FUNCTION {
         local var parameters string[] = []
         for parameter in CTYPES.parameters[id] {
-            parameters.add(ctype_debug(parameter))
+            parameters.add(ctype_text(parameter))
         }
-        return "Function(CFunctionType { result: " + ctype_debug(CTYPES.targets[id]) + ", parameters: [" + joined(parameters, ", ") + "], variadic: " + CTYPES.flags[id] + " })"
+        if CTYPES.flags[id] {
+            parameters.add("...")
+        }
+        return "function (" + joined(parameters, ", ") + ") giving " + ctype_text(CTYPES.targets[id])
     } else if kind == CTYPE_RECORD {
-        return "Record { union: " + CTYPES.flags[id] + ", name: " + debug_text(CTYPES.names[id]) + " }"
-    } else if kind == CTYPE_ENUM {
-        return "Enum { name: " + debug_text(CTYPES.names[id]) + " }"
-    }
-    return "Named(" + debug_text(CTYPES.names[id]) + ")"
-}
-
-## A text in quotes, with what needs it escaped.
-func debug_text(text string) string {
-    local var out uint8[] = [34]
-    for byte in text.to_bytes() {
-        if byte == 34 or byte == 92 {
-            out.add(92)
-            out.add(byte)
-        } else if byte == 10 {
-            out.add(92)
-            out.add(110)
-        } else if byte == 9 {
-            out.add(92)
-            out.add(116)
-        } else if byte == 13 {
-            out.add(92)
-            out.add(114)
-        } else {
-            out.add(byte)
+        if CTYPES.flags[id] {
+            return "union " + CTYPES.names[id]
         }
+        return "struct " + CTYPES.names[id]
+    } else if kind == CTYPE_ENUM {
+        return "enum " + CTYPES.names[id]
     }
-    out.add(34)
-    return out.to_text()
+    return CTYPES.names[id]
 }
 
 const CTOKEN_WORD uint8 = 0

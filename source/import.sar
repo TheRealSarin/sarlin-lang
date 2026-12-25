@@ -1278,7 +1278,7 @@ func sarlin_result_type(value int32) string {
     } else if kind == CTYPE_POINTER and CTYPES.targets[value] == ctype_char() {
         return "string"
     }
-    MACRO_FAILURE = ctype_debug(value)
+    MACRO_FAILURE = ctype_text(value)
     return ""
 }
 

@@ -1,39 +1,16 @@
-function apply_twice Function(CFunctionType { result: Float { bits: 64 }, parameters: [Pointer { target: Function(CFunctionType { result: Float { bits: 64 }, parameters: [Float { bits: 64 }], variadic: false }), constant: false }, Float { bits: 64 }], variadic: false }) [operation, value]
-function count_accepted Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Named("EventFilter"), Pointer { target: Void, constant: false }], variadic: false }) [filter, userdata]
-function fold Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Integer { bits: 32, signed: true }, constant: true }, Integer { bits: 32, signed: true }, Integer { bits: 32, signed: true }, Named("Combine")], variadic: false }) [values, count, start, combine]
-function run_handlers Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Named("Handlers")], variadic: false }) [handlers]
-function total_name_length Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Named("Namer"), Integer { bits: 32, signed: true }], variadic: false }) [namer, count]
-typedef Combine Pointer { target: Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Integer { bits: 32, signed: true }], variadic: false }), constant: false }
-typedef Event Record { union: false, name: "Event" }
-typedef EventFilter Pointer { target: Function(CFunctionType { result: Bool, parameters: [Pointer { target: Void, constant: false }, Pointer { target: Named("Event"), constant: true }, Pointer { target: Char, constant: true }], variadic: false }), constant: false }
-typedef Handlers Record { union: false, name: "Handlers" }
-typedef Namer Pointer { target: Function(CFunctionType { result: Pointer { target: Char, constant: true }, parameters: [Integer { bits: 32, signed: true }], variadic: false }), constant: false }
-typedef __NSConstantString Record { union: false, name: "__NSConstantString_tag" }
-typedef __builtin_ms_va_list Pointer { target: Char, constant: false }
-typedef __builtin_va_list Array { element: Record { union: false, name: "__va_list_tag" }, length: Some(1) }
-typedef __int128_t Integer { bits: 128, signed: true }
-typedef __uint128_t Integer { bits: 128, signed: false }
-typedef max_align_t Record { union: false, name: "max_align_t" }
-typedef ptrdiff_t Integer { bits: 64, signed: true }
-typedef size_t Integer { bits: 64, signed: false }
-typedef wchar_t Integer { bits: 32, signed: true }
-record Event "struct Event"
-  field code Integer { bits: 32, signed: true }
-  field strength Float { bits: 32 }
-record Handlers "struct Handlers"
-  field on_combine Named("Combine")
-  field scale Integer { bits: 32, signed: true }
-record max_align_t "max_align_t"
-  field __clang_max_align_nonce1 Integer { bits: 64, signed: true }
-  field __clang_max_align_nonce2 Float { bits: 80 }
-macro __INT16_C 1 false
-macro __INT32_C 1 false
-macro __INT64_C 1 false
-macro __INT8_C 1 false
-macro __INTMAX_C 1 false
-macro __UINT16_C 1 false
-macro __UINT32_C 1 false
-macro __UINT64_C 1 false
-macro __UINT8_C 1 false
-macro __UINTMAX_C 1 false
-macro offsetof 2 false
+function apply_twice function (pointer to function (64-bit float) giving 64-bit float, 64-bit float) giving 64-bit float [operation, value]
+function count_accepted function (EventFilter, pointer to void) giving signed 32-bit integer [filter, userdata]
+function fold function (pointer to const signed 32-bit integer, signed 32-bit integer, signed 32-bit integer, Combine) giving signed 32-bit integer [values, count, start, combine]
+function run_handlers function (Handlers) giving signed 32-bit integer [handlers]
+function total_name_length function (Namer, signed 32-bit integer) giving signed 32-bit integer [namer, count]
+typedef Combine pointer to function (signed 32-bit integer, signed 32-bit integer) giving signed 32-bit integer
+typedef Event struct Event
+typedef EventFilter pointer to function (pointer to void, pointer to const Event, pointer to const char) giving bool
+typedef Handlers struct Handlers
+typedef Namer pointer to function (signed 32-bit integer) giving pointer to const char
+record Event struct Event
+  field code signed 32-bit integer
+  field strength 32-bit float
+record Handlers struct Handlers
+  field on_combine Combine
+  field scale signed 32-bit integer

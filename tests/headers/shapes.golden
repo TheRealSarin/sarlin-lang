@@ -1,49 +1,34 @@
-function area Function(CFunctionType { result: Float { bits: 32 }, parameters: [Named("Box")], variadic: false }) [box]
-function describe Function(CFunctionType { result: Pointer { target: Char, constant: true }, parameters: [Named("Rectangle")], variadic: false }) [box]
-function fade Function(CFunctionType { result: Named("Color"), parameters: [Named("Color"), Float { bits: 32 }], variadic: false }) [color, alpha]
-function grow Function(CFunctionType { result: Named("Rectangle"), parameters: [Named("Rectangle"), Float { bits: 32 }], variadic: false }) [box, amount]
-function point_scale Function(CFunctionType { result: Named("Point"), parameters: [Named("Point"), Float { bits: 32 }], variadic: false }) [point, factor]
-function vector_add Function(CFunctionType { result: Named("Vector2"), parameters: [Named("Vector2"), Named("Vector2")], variadic: false }) [left, right]
-typedef Box Named("Rectangle")
-typedef Color Record { union: false, name: "Color" }
-typedef Point Record { union: false, name: "Vector2" }
-typedef Rectangle Record { union: false, name: "Rectangle" }
-typedef Vector2 Record { union: false, name: "Vector2" }
-typedef __NSConstantString Record { union: false, name: "__NSConstantString_tag" }
-typedef __builtin_ms_va_list Pointer { target: Char, constant: false }
-typedef __builtin_va_list Array { element: Record { union: false, name: "__va_list_tag" }, length: Some(1) }
-typedef __int128_t Integer { bits: 128, signed: true }
-typedef __uint128_t Integer { bits: 128, signed: false }
-record Color "Color"
-  field r Integer { bits: 8, signed: false }
-  field g Integer { bits: 8, signed: false }
-  field b Integer { bits: 8, signed: false }
-  field a Integer { bits: 8, signed: false }
-record Rectangle "struct Rectangle"
-  field position Named("Vector2")
-  field size Named("Vector2")
-  field tint Named("Color")
-  field label Pointer { target: Char, constant: true }
-  field visible Bool
-  field layer Integer { bits: 32, signed: false }
-  field flags Integer { bits: 32, signed: false }
-  field - Record { union: false, name: "Rectangle_anonymous_7" }
-  field extra Record { union: false, name: "Rectangle_extra" }
-record Rectangle_anonymous_7 ""
-  field id Integer { bits: 32, signed: true }
-  field weight Float { bits: 64 }
-record Rectangle_extra "__typeof__(((struct Rectangle *)0)->extra)"
-  field depth Integer { bits: 16, signed: true }
-record Vector2 "struct Vector2"
-  field x Float { bits: 32 }
-  field y Float { bits: 32 }
-macro __INT16_C 1 false
-macro __INT32_C 1 false
-macro __INT64_C 1 false
-macro __INT8_C 1 false
-macro __INTMAX_C 1 false
-macro __UINT16_C 1 false
-macro __UINT32_C 1 false
-macro __UINT64_C 1 false
-macro __UINT8_C 1 false
-macro __UINTMAX_C 1 false
+function area function (Box) giving 32-bit float [box]
+function describe function (Rectangle) giving pointer to const char [box]
+function fade function (Color, 32-bit float) giving Color [color, alpha]
+function grow function (Rectangle, 32-bit float) giving Rectangle [box, amount]
+function point_scale function (Point, 32-bit float) giving Point [point, factor]
+function vector_add function (Vector2, Vector2) giving Vector2 [left, right]
+typedef Box Rectangle
+typedef Color struct Color
+typedef Point struct Vector2
+typedef Rectangle struct Rectangle
+typedef Vector2 struct Vector2
+record Color Color
+  field r unsigned 8-bit integer
+  field g unsigned 8-bit integer
+  field b unsigned 8-bit integer
+  field a unsigned 8-bit integer
+record Rectangle struct Rectangle
+  field position Vector2
+  field size Vector2
+  field tint Color
+  field label pointer to const char
+  field visible bool
+  field layer unsigned 32-bit integer
+  field flags unsigned 32-bit integer
+  field - struct Rectangle_anonymous_7
+  field extra struct Rectangle_extra
+record Rectangle_anonymous_7 
+  field id signed 32-bit integer
+  field weight 64-bit float
+record Rectangle_extra __typeof__(((struct Rectangle *)0)->extra)
+  field depth signed 16-bit integer
+record Vector2 struct Vector2
+  field x 32-bit float
+  field y 32-bit float

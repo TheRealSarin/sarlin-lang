@@ -27,7 +27,9 @@ runs:
         cd build/seed
         curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' \
           --output "$asset" "https://github.com/TheRealSarin/sarlin-lang/releases/download/$seed/$asset"
-        grep "  $asset\$" "../../.github/seeds/$seed.sha256" | shasum -a 256 --check -
+        if command -v sha256sum > /dev/null; then sum=sha256sum; else sum="shasum -a 256"; fi
+        # shellcheck disable=SC2086
+        grep "  $asset\$" "../../.github/seeds/$seed.sha256" | $sum --check -
         case "$asset" in
           *.ll)
             case "$system" in

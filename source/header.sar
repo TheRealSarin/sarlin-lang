@@ -517,33 +517,33 @@ func describe_headers(headers string[], include_directories string[]) string {
     local var text TextBuilder = TextBuilder.new()
     for name in sorted_unique_texts(declarations.functions.keys()) {
         local const function CFunction = declarations.functions[name].duplicate()
-        text.add("function " + name + " " + ctype_debug(function.signature) + " [" + joined(function.parameter_names, ", ") + "]\n")
+        text.add("function " + name + " " + ctype_text(function.signature) + " [" + joined(function.parameter_names, ", ") + "]\n")
     }
     for name in sorted_unique_texts(declarations.variables.keys()) {
-        text.add("variable " + name + " " + ctype_debug(declarations.variables[name]) + "\n")
+        text.add("variable " + name + " " + ctype_text(declarations.variables[name]) + "\n")
     }
     for name in sorted_unique_texts(declarations.typedefs.keys()) {
-        text.add("typedef " + name + " " + ctype_debug(declarations.typedefs[name]) + "\n")
+        text.add("typedef " + name + " " + ctype_text(declarations.typedefs[name]) + "\n")
     }
     for name in sorted_unique_texts(declarations.records.keys()) {
         local const record CRecord = declarations.records[name].duplicate()
-        text.add("record " + name + " " + debug_text(record.spelling) + "\n")
+        text.add("record " + name + " " + record.spelling + "\n")
         local var index int64 = 0
         while index < record.field_types.length {
             local var field_name string = "-"
             if record.field_named[index] {
                 field_name = record.field_names[index]
             }
-            text.add("  field " + field_name + " " + ctype_debug(record.field_types[index]) + "\n")
+            text.add("  field " + field_name + " " + ctype_text(record.field_types[index]) + "\n")
             index = index + 1
         }
     }
     for name in sorted_unique_texts(declarations.enums.keys()) {
-        text.add("enum " + name + " " + ctype_debug(declarations.enums[name]) + "\n")
+        text.add("enum " + name + " " + ctype_text(declarations.enums[name]) + "\n")
     }
     for name in sorted_unique_texts(declarations.constants.keys()) {
         local const constant CConstant = declarations.constants[name].duplicate()
-        text.add("constant " + name + " " + constant.value + " " + ctype_debug(constant.ctype) + "\n")
+        text.add("constant " + name + " " + constant.value + " " + ctype_text(constant.ctype) + "\n")
     }
     local var macros dictionary[string, MacroShape] = function_macros(headers, include_directories)
     for name in sorted_unique_texts(macros.keys()) {

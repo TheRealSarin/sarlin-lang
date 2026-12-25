@@ -1,7 +1,8 @@
 #### tests/stages: what one stage of the compiler makes of a file, compared byte for byte
 #### with the .golden file beside it: the tokens for lexer/, the syntax tree for parser/, and
 #### the problems, or the moves and borrows, for the other folders.
-#### tests/headers: the declarations read from each C header of the fixtures.
+#### tests/headers: the declarations read from each C header of the fixtures, without those the
+#### system's own headers make, which differ from one system to the next.
 
 func run_stage_test(setting Setting, name string, results Results) {
     local var workspace Workspace = new_workspace(setting, "stage")
@@ -21,8 +22,48 @@ func run_stage_test(setting Setting, name string, results Results) {
 func run_header_test(setting Setting, name string, results Results) {
     local var workspace Workspace = new_workspace(setting, "header")
     results.begin("header " + name)
-    local const output Output = workspace.capture(Command.new(program: setting.compiler folder: join_path(setting.work, "programs") variables: ["SARLIN_HEADER_INPUT", "c_headers/" + name, "SARLIN_HEADER_INCLUDES", "."]))
+    local const folder string = join_path(setting.work, "programs")
+    local var includes string[] = []
+    for line in read_file(join_path(folder, "c_headers/" + name)).split("\n") {
+        if line.starts_with("#include <") {
+            includes.add(line)
+        }
+    }
+    write_lines(join_path(workspace.root, "system.h"), includes)
+    local const system Output = workspace.capture(Command.new(program: setting.compiler folder: workspace.root variables: ["SARLIN_HEADER_INPUT", "system.h", "SARLIN_HEADER_INCLUDES", "."]))
+    results.expect(system.code == 0, "exit code " + system.code + " for the system headers\n" + system.err)
+    local var output Output = workspace.capture(Command.new(program: setting.compiler folder: folder variables: ["SARLIN_HEADER_INPUT", "c_headers/" + name, "SARLIN_HEADER_INCLUDES", "."]))
+    output.out = own_declarations(output.out, system.out)
     compare_golden(setting, join_path(join_path(setting.tests, "headers"), name.replace(".h", "") + ".golden"), output, results)
+}
+
+## The declarations in a description that the system's headers do not make.
+func own_declarations(described string, system string) string {
+    local var known string[] = []
+    for line in system.split("\n") {
+        known.add(declared_name(line))
+    }
+    local var text TextBuilder = TextBuilder.new()
+    local var is_kept bool = false
+    for line in described.split("\n") {
+        if not line.starts_with("  ") {
+            is_kept = line.length > 0 and not known.contains(declared_name(line))
+        }
+        if is_kept {
+            text.add(line)
+            text.add("\n")
+        }
+    }
+    return text.build()
+}
+
+## The kind and name a line declares, such as "function area".
+func declared_name(line string) string {
+    local const words string[] = line.split(" ")
+    if words.length < 2 or line.starts_with("  ") {
+        return ""
+    }
+    return words[0] + " " + words[1]
 }
 
 func compare_golden(setting Setting, golden string, output Output, results Results) {
