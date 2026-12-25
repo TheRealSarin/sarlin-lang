@@ -18,7 +18,7 @@ The compiler is one Sarlin project. `sarlin.project` names `source/main.sar` as 
 | Parser | `parser.sar`, `tree.sar` | Tokens to a syntax tree |
 | C imports | `header.sar`, `json.sar`, `ctype.sar`, `bridge.sar`, `import.sar` | C headers to Sarlin declarations |
 | Components | `components.sar` | Structure of defines and classes |
-| Semantic | `semantic.sar` | Names, calls and assignments |
+| Semantic | `semantic.sar`, `origins.sar` | Names, calls and assignments; packages do not see the program's globals |
 | Types | `types.sar`, `typecheck.sar` | The type of every expression |
 | Threads | `threads.sar` | What code started with `run` may reach |
 | Ownership | `ownership.sar`, `element_writes.sar` | Moves and borrows |

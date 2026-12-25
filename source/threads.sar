@@ -29,6 +29,8 @@ class ThreadCheck {
     var routine_calls_values bool = false
     var routine_taken string[] = []
     var routine_shared_names string[] = []
+    ## The fields and components of the routine's class, which come before globals.
+    var routine_members dictionary[string, bool] = []
     var routine_shared_places int32[] = []
 
     func check(parser Parser, types TypeCheck) {
@@ -305,6 +307,7 @@ class ThreadCheck {
         routine_calls_values = false
         routine_taken = []
         routine_shared_names = []
+        routine_members = []
         routine_shared_places = []
         local const kind string = slice_bytes(routine.to_bytes(), 0, 2).to_text()
         local const rest string = slice_bytes(routine.to_bytes(), 2, routine.length).to_text()
@@ -322,6 +325,13 @@ class ThreadCheck {
                 function = method_named(parser, types.define_named(owner), name)
             }
             if function >= 0 {
+                for member in parser.children(owner_named(parser, types, owner)) {
+                    if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                        routine_members[parser.declared_name(member)] = true
+                    } else if parser.kinds[member] == NODE_COMPOSITION {
+                        routine_members[composition_namespace(parser, member)] = true
+                    }
+                }
                 block_facts(parser, types, parser.child_of_kind(function, NODE_BLOCK), owner, parameter_names(parser, function))
             }
         } else {
@@ -428,7 +438,7 @@ class ThreadCheck {
     }
 
     func name_facts(name string, node int32, locals dictionary[string, bool]) {
-        if locals.contains(name) {
+        if locals.contains(name) or routine_members.contains(name) {
             return
         }
         if shared_globals.contains(name) or signals.contains(name) {
@@ -494,7 +504,7 @@ class ThreadCheck {
             local const member string = parser.token_text(parser.first_tokens[member_parts[1]])
             if parser.kinds[object] == NODE_IDENTIFIER {
                 local const object_name string = parser.token_text(parser.first_tokens[object])
-                if not locals.contains(object_name) {
+                if not locals.contains(object_name) and not routine_members.contains(object_name) {
                     if signals.contains(object_name) {
                         routine_shared_names.add(object_name)
                         routine_shared_places.add(object)

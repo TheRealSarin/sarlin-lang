@@ -1,0 +1,7 @@
+test: fields_named_as_globals_are_not_shared_between_threads
+build: ok
+exit: 0
+stdout:
+|11
+|21
+|5

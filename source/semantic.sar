@@ -36,6 +36,7 @@ class SemanticCheck {
     var variadic dictionary[string, bool] = []
     ## Each global, callable and signal, with what it stands for.
     var globals dictionary[string, uint8] = []
+    var origins GlobalOrigins = GlobalOrigins.new()
     var signal_names dictionary[string, bool] = []
     ## Class and define names, which may be used as values.
     var type_names dictionary[string, bool] = []
@@ -127,9 +128,11 @@ class SemanticCheck {
                 continue
             }
             globals[name] = declared_kind(parser, global)
+            origins.packages[name] = package_of(parser, global)
         }
         for shortcut in callable_nodes {
             globals[parser.name_of(shortcut)] = VALUE_CALLABLE
+            origins.packages[parser.name_of(shortcut)] = package_of(parser, shortcut)
         }
         for signal_node in signal_nodes {
             local const name string = parser.name_of(signal_node)
@@ -137,6 +140,7 @@ class SemanticCheck {
                 error(parser, "name '" + name + "' is already declared", parser.child_of_kind(signal_node, NODE_NAME))
             } else {
                 globals[name] = VALUE_SIGNAL
+                origins.packages[name] = package_of(parser, signal_node)
             }
         }
     }
@@ -154,7 +158,15 @@ class SemanticCheck {
 
     func check_function(parser Parser, function int32) {
         local var locals dictionary[string, uint8] = []
-        local const visible dictionary[string, uint8] = globals.duplicate()
+        local var visible dictionary[string, uint8] = globals.duplicate()
+        origins.current = package_of(parser, function)
+        if origins.current.length > 0 {
+            for name in origins.packages.keys() {
+                if origins.hides(name) {
+                    visible.remove(name)
+                }
+            }
+        }
         local var body int32 = -1
         for part in parser.children(function) {
             local const kind uint8 = parser.kinds[part]
@@ -271,7 +283,7 @@ class SemanticCheck {
     func declare_local(parser Parser, locals dictionary[string, uint8], name string, node int32, kind uint8) {
         if locals.contains(name) {
             error(parser, "name '" + name + "' is already declared in this scope", node)
-        } else if globals.contains(name) {
+        } else if globals.contains(name) and not origins.may_reuse(name) {
             error(parser, "name '" + name + "' is already declared in an outer scope", node)
         } else {
             locals[name] = kind
@@ -294,7 +306,7 @@ class SemanticCheck {
         if locals.contains(name) {
             return locals[name]
         }
-        if globals.contains(name) {
+        if globals.contains(name) and not origins.hides(name) {
             return globals[name]
         }
         return VALUE_NONE

@@ -715,9 +715,12 @@ func check_project(executable string, action string, loaded LoadedSources, optim
     # check_sources_in gives it, and each is lexed on its own. The C headers they import
     # are read and what the program uses from them is added.
     local var texts string[] = []
+    local var packages string[] = []
     for source in loaded.sources {
         texts.add(source.text)
+        packages.add(source.package)
     }
+    set_origins(texts, packages)
     local var parser Parser = parse_sources(texts, loaded.context.include_directories, false)
     local var problems Diagnostic[] = SOURCE_PROBLEMS.duplicate()
     local var types TypeCheck = TypeCheck.new()
@@ -963,7 +966,7 @@ func build_executable(executable string, loaded LoadedSources, output_path strin
         }
     }
     local const sanitizers string = system.environment("SARLIN_NATIVE_SANITIZERS")
-    # As env::var(...).ok(): set to nothing still counts, and is rejected below.
+    # Set to nothing still counts, and is rejected below.
     local const sanitizers_set bool = system.has_environment("SARLIN_NATIVE_SANITIZERS")
     if sanitizers_set and (is_windows() or targets_wasi()) {
         remove_files(temporary)
@@ -1137,7 +1140,7 @@ func valid_sanitizers(sanitizers string) bool {
 }
 
 func run_executable(path string) int32 {
-    # As Command::new: a name without a separator is looked for in the folders of PATH.
+    # A name without a separator is looked for in the folders of PATH.
     local var command string = path
     if not has_path_separator(path) {
         command = ""

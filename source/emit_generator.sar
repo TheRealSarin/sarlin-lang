@@ -188,13 +188,13 @@ class Generator {
         if local_addresses.contains(name) {
             return Storage.new(address: local_addresses[name] value_type: local_types[name])
         }
-        if BACKEND.global_addresses.contains(name) {
-            return Storage.new(address: BACKEND.global_addresses[name] value_type: BACKEND.global_types[name])
-        }
         if owner.length > 0 and BACKEND.field_offsets.contains(owner + "." + name) {
             local const key string = owner + "." + name
             local const address string = self_address(BACKEND.field_offsets[key])
             return Storage.new(address: address value_type: BACKEND.field_types[key])
+        }
+        if BACKEND.global_addresses.contains(name) {
+            return Storage.new(address: BACKEND.global_addresses[name] value_type: BACKEND.global_types[name])
         }
         return Storage.new()
     }

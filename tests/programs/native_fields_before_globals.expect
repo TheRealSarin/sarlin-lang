@@ -1,0 +1,14 @@
+test: fields_come_before_globals_with_the_same_name
+build: ok
+exit: 0
+stdout:
+|101
+|106
+|field
+|changed 1 field
+|10
+|changed
+|100
+|106
+|global 1 global
+|2.500000

@@ -209,7 +209,7 @@ func identifier_value(g Generator, parser Parser, expression int32, expected int
             return Value.new(operand: "@" + target value_type: expected)
         }
     }
-    if not g.local_addresses.contains(name) and not BACKEND.global_addresses.contains(name) and g.owner.length > 0 and BACKEND.component_offsets.contains(g.owner + "." + name) {
+    if not g.local_addresses.contains(name) and g.owner.length > 0 and BACKEND.component_offsets.contains(g.owner + "." + name) {
         local const key string = g.owner + "." + name
         local const address string = g.self_address(BACKEND.component_offsets[key])
         return Value.new(operand: address value_type: NATIVE.from_name(BACKEND.component_defines[key]))
@@ -906,13 +906,16 @@ func known_type(g Generator, parser Parser, expression int32) int32 {
         if g.local_types.contains(name) {
             return g.local_types[name]
         }
+        if g.owner.length > 0 {
+            local const member_type int32 = member_type_of(g.owner, name)
+            if member_type != NO_NATIVE {
+                return member_type
+            }
+        }
         if BACKEND.global_types.contains(name) {
             return BACKEND.global_types[name]
         }
-        if g.owner.length == 0 {
-            return NO_NATIVE
-        }
-        return member_type_of(g.owner, name)
+        return NO_NATIVE
     }
     if kind == NODE_MEMBER {
         local const object int32 = parser.children(expression)[0]

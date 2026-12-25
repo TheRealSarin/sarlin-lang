@@ -13,6 +13,7 @@ class ComponentCheck {
     var defines int32[] = []
     var classes int32[] = []
     var global_names dictionary[string, bool] = []
+    var origins GlobalOrigins = GlobalOrigins.new()
     ## Every name declared at program level: globals, functions, external functions,
     ## callables, classes and defines.
     var program_names dictionary[string, bool] = []
@@ -49,6 +50,7 @@ class ComponentCheck {
             } else if kind == NODE_VAR or kind == NODE_CONST {
                 global_names[parser.declared_name(item)] = true
                 program_names[parser.declared_name(item)] = true
+                origins.packages[parser.declared_name(item)] = package_of(parser, item)
             } else if kind == NODE_FUNCTION or kind == NODE_EXTERNAL or kind == NODE_CALLABLE {
                 program_names[parser.name_of(item)] = true
             }
@@ -89,6 +91,7 @@ class ComponentCheck {
     ## A define or class: its member names, its compositions, then its functions.
     func check_body(parser Parser, owner int32) {
         local const owner_name string = parser.name_of(owner)
+        origins.current = package_of(parser, owner)
         local var fields int32[] = []
         local var functions int32[] = []
         local var compositions int32[] = []
@@ -198,7 +201,7 @@ class ComponentCheck {
                 local const kind uint8 = parser.kinds[part]
                 if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
                     local const name string = parser.declared_name(part)
-                    if outer.contains(name) or global_names.contains(name) {
+                    if outer.contains(name) or is_taken_global(name) {
                         error(parser, "name '" + name + "' is already declared in an outer scope", part)
                     }
                     locals[name] = false
@@ -208,6 +211,11 @@ class ComponentCheck {
             }
             check_block(parser, body, locals, outer, methods)
         }
+    }
+
+    ## Whether a name is a global's and the owner being checked may not use it again.
+    func is_taken_global(name string) bool {
+        return global_names.contains(name) and not origins.may_reuse(name)
     }
 
     ## The statements of a block, with names declared in it kept to it.
@@ -223,7 +231,7 @@ class ComponentCheck {
         if kind == NODE_VAR or kind == NODE_CONST {
             check_expression(parser, parts[parts.length - 1], locals, outer, methods)
             local const name string = parser.declared_name(statement)
-            if locals.contains(name) or outer.contains(name) or global_names.contains(name) {
+            if locals.contains(name) or outer.contains(name) or is_taken_global(name) {
                 error(parser, "name '" + name + "' is already declared in an outer scope", statement)
             }
             locals[name] = kind == NODE_VAR
@@ -235,6 +243,8 @@ class ComponentCheck {
                 constant = not locals[target]
             } else if outer.contains(target) {
                 constant = not outer[target]
+            } else if origins.hides(target) {
+                error(parser, "name '" + target + "' is not defined in this scope", parts[0])
             }
             if constant {
                 error(parser, "cannot assign to constant '" + target + "'", parts[0])
@@ -296,7 +306,7 @@ class ComponentCheck {
         local const kind uint8 = parser.kinds[expression]
         if kind == NODE_IDENTIFIER {
             local const name string = parser.token_text(parser.first_tokens[expression])
-            if not locals.contains(name) and not outer.contains(name) and not STANDARD_NAMESPACES.contains(name) and not program_names.contains(name) {
+            if not locals.contains(name) and not outer.contains(name) and not STANDARD_NAMESPACES.contains(name) and (origins.hides(name) or not program_names.contains(name)) {
                 error(parser, "name '" + name + "' is not defined in this scope", expression)
             }
         } else if kind == NODE_CALL {

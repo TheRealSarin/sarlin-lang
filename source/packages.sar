@@ -22,7 +22,7 @@ func package_fail(message string) bool {
 
 ## Whether a test index is in use, which allows any repository address.
 func nook_relaxed() bool {
-    # As env::var_os(...).is_some(): set to nothing still counts.
+    # Set to nothing still counts.
     return system.has_environment("SARLIN_NOOK_INDEX")
 }
 
@@ -1280,7 +1280,7 @@ func definition_name(parser Parser, node int32) string {
     return parser.name_of(node)
 }
 
-## A diagnostic as "name:line:column: error: message", as Diagnostic::render writes it.
+## A diagnostic as "name:line:column: error: message".
 func render_diagnostic(name string, positions Positions, bytes uint8[], diagnostic Diagnostic) string {
     local const line int64 = positions.line_of(diagnostic.start_byte) + 1
     local var column int64 = 1

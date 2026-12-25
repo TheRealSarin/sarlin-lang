@@ -1,0 +1,43 @@
+#### A field or component comes before a global with the same name, except in the values
+#### fields start with, where only globals can be used.
+
+var content int64 = 100
+var names string[] = ["global"]
+var health float64 = 2.5
+const LIMIT int64 = 5
+const label string = "global"
+
+define Health {
+    var points int32 = 9
+}
+
+class Box [
+    Health
+] {
+    var content int64 = content + 1
+    var names string[] = []
+    const label string = "field"
+    func show() {
+        print(content)
+        content = content + LIMIT
+        print(content)
+        names.add("field")
+        print(names[0])
+        names[0] = "changed"
+        print(names[0] + " " + names.length + " " + label)
+        health.points = health.points + 1
+        print(health.points)
+        for name in names {
+            print(name)
+        }
+    }
+}
+
+func main() {
+    local var box Box = Box.new()
+    box.show()
+    print(content)
+    print(box.content)
+    print(names[0] + " " + names.length + " " + label)
+    print(health)
+}

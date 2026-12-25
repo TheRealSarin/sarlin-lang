@@ -1,0 +1,64 @@
+## Which package each part of a program is from. A package cannot know the names a program
+## that uses it will choose, so its functions do not see the program's globals, and may use
+## the name of any global from outside the package for a parameter or a local.
+
+## The first byte of each file in the joined source, and the package it is from, or "" for
+## the program's own files. Both are empty when no file is from a package.
+var ORIGIN_STARTS int64[] = []
+var ORIGIN_PACKAGES string[] = []
+
+## Records where each file comes from. The files are joined with one line end after each.
+func set_origins(texts string[], packages string[]) {
+    ORIGIN_STARTS = []
+    ORIGIN_PACKAGES = []
+    local var any_package bool = false
+    for package in packages {
+        if package.length > 0 {
+            any_package = true
+        }
+    }
+    if not any_package {
+        return
+    }
+    local var start int64 = 0
+    for text, index in texts {
+        ORIGIN_STARTS.add(start)
+        ORIGIN_PACKAGES.add(packages[index])
+        start = start + text.length + 1
+    }
+}
+
+## The package a node is from, or "" for the program itself.
+func package_of(parser Parser, node int32) string {
+    if ORIGIN_STARTS.is_empty() {
+        return ""
+    }
+    local const byte int64 = parser.start_byte(node)
+    local var low int64 = 0
+    local var high int64 = ORIGIN_STARTS.length - 1
+    while low < high {
+        local const middle int64 = (low + high + 1) / 2
+        if ORIGIN_STARTS[middle] <= byte {
+            low = middle
+        } else {
+            high = middle - 1
+        }
+    }
+    return ORIGIN_PACKAGES[low]
+}
+
+## The package each global is from, and the package of the code being checked.
+class GlobalOrigins {
+    var packages dictionary[string, string] = []
+    var current string = ""
+
+    ## Whether the current code may use a global's name for a name of its own.
+    func may_reuse(name string) bool {
+        return current.length > 0 and packages.get(name, "") != current
+    }
+
+    ## Whether a name is a global of the program, which code in a package cannot see.
+    func hides(name string) bool {
+        return current.length > 0 and packages.contains(name) and packages[name].length == 0
+    }
+}

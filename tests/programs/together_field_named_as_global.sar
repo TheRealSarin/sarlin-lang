@@ -1,0 +1,29 @@
+#### A field is not shared between threads because a global has its name.
+
+var total int64 = 5
+
+class Counter {
+    var total int64 = 0
+    func count(amount int64) int64 {
+        total = total + amount
+        return total
+    }
+}
+
+func count_to(amount int64) int64 {
+    local var counter Counter = Counter.new()
+    counter.count(1)
+    return counter.count(amount)
+}
+
+func main() {
+    local var first int64 = 0
+    local var second int64 = 0
+    together {
+        first = run count_to(10)
+        second = run count_to(20)
+    }
+    print(first)
+    print(second)
+    print(total)
+}
