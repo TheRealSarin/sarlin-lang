@@ -1,0 +1,31 @@
+#### float32 literals that float32 cannot hold exactly, as constants, values and array items.
+
+const TENTH float32 = 0.1
+const MINUS_THIRD float32 = -0.3333333333333333
+const LARGE_WHOLE float32 = 16777217
+
+func is_same(value float32, text string) bool {
+    return value == text.to_float32()
+}
+
+func main() {
+    local const fifth float32 = 0.2
+    local const large float32 = 1000000000000.0
+    local const largest float32 = 340282346638528859811704183484516925440.0
+    local const smallest float32 = 0.000000000000000000000000000000000000000000001401298464324817
+    local const nothing float32 = 0.0
+    local const items float32[] = [0.7, -0.7, 1.1, 3.14159265358979]
+    print(is_same(TENTH, "0.1"))
+    print(is_same(MINUS_THIRD, "-0.3333333333333333"))
+    print(is_same(LARGE_WHOLE, "16777216"))
+    print(is_same(fifth, "0.2"))
+    print(is_same(large, "1000000000000"))
+    print(is_same(largest, "340282346638528859811704183484516925440"))
+    print(is_same(smallest, "0.000000000000000000000000000000000000000000001401298464324817"))
+    print(smallest > nothing)
+    print(is_same(items[0], "0.7"))
+    print(is_same(items[1], "-0.7"))
+    print(is_same(items[2], "1.1"))
+    print(items[3])
+    print(is_same(-0.6, "-0.6"))
+}

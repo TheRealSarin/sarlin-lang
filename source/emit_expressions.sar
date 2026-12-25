@@ -96,7 +96,7 @@ func evaluate(g Generator, parser Parser, expression int32, expected int32) Valu
         }
         local var operand string = number_digits(parser, expression)
         if NATIVE.floating[value_type] {
-            operand = operand + ".0"
+            operand = float_constant(operand + ".0", value_type)
         }
         return Value.new(operand: operand value_type: value_type)
     }
@@ -129,7 +129,9 @@ func evaluate(g Generator, parser Parser, expression int32, expected int32) Valu
             value_type = NATIVE.from_name("float32")
         }
         local var operand string = number_digits(parser, expression)
-        if not NATIVE.floating[value_type] {
+        if NATIVE.floating[value_type] {
+            operand = float_constant(operand, value_type)
+        } else {
             operand = truncated_text(operand, NATIVE.signed[value_type])
         }
         return Value.new(operand: operand value_type: value_type)
@@ -665,11 +667,29 @@ func natural_numeric_type(g Generator, parser Parser, expression int32) int32 {
         }
         return operation_type_of(g, parser, NO_NATIVE, parts[0], parts[1])
     }
+    if kind == NODE_CALL {
+        local const parts int32[] = parser.children(expression)
+        if parser.kinds[parts[0]] == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[parts[0]])
+            if is_math_function(name) and not every_literal(parser, call_arguments(parser, parts)) {
+                return math_type(g, parser, name, call_arguments(parser, parts))
+            }
+        }
+    }
     local const found int32 = known_type(g, parser, expression)
     if found != NO_NATIVE and NATIVE.is_numeric(found) {
         return found
     }
     return NO_NATIVE
+}
+
+func every_literal(parser Parser, expressions int32[]) bool {
+    for expression in expressions {
+        if not is_number_literal(parser, expression) {
+            return false
+        }
+    }
+    return true
 }
 
 func convert_numeric(g Generator, value Value, destination int32) Value {
@@ -972,9 +992,6 @@ func known_call_type(g Generator, parser Parser, call int32) int32 {
         }
         if name == "wrapping" and positional_count(parser, parts) == 1 {
             return known_type(g, parser, parts[1])
-        }
-        if is_math_function(name) {
-            return math_type(g, parser, name, call_arguments(parser, parts))
         }
         if g.owner.length > 0 and BACKEND.has_method(g.owner + "." + name) {
             return BACKEND.method_returns[g.owner + "." + name]

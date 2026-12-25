@@ -1948,6 +1948,10 @@ class TypeCheck {
             }
             return expected
         }
+        if expected == TYPE_FLOAT32 and is_past_float32(digits) {
+            error(parser, "literal '" + digits + "' is too large for float32", number)
+            return expected
+        }
         if TYPES.is_numeric(expected) {
             return expected
         }
@@ -2433,6 +2437,16 @@ func digits_from(bytes uint8[], start int64) int64 {
         position = position + 1
     }
     return position
+}
+
+## Whether a literal rounds to more than the largest float32.
+func is_past_float32(digits string) bool {
+    local const whole string = digits.replace("-", "").split(".")[0]
+    if whole.length > 39 {
+        return true
+    }
+    local const value float64 = digits.to_float64()
+    return absolute(value) >= 340282356779733661637539395458142568448.0
 }
 
 ## The digits of an integer or float literal: with a leading minus

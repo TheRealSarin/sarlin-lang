@@ -1,0 +1,3 @@
+test: float32_literals_out_of_range_are_rejected
+build: fails
+error: is too large for float32

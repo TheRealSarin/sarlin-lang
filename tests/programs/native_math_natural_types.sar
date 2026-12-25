@@ -27,4 +27,13 @@ func main() {
     print(maximum(low, count) == count)
     print(absolute(low * 2) == 14)
     print(minimum(low + 1, 3) + 0.5 < -5.0)
+    print(absolute(a - b) + 0.5 > 0.6)
+    # Where a type is asked for, the whole calculation is done in it.
+    local const wide int32 = 100000
+    local const product int64 = absolute(wide * wide)
+    print(product)
+    local const precise float64 = square_root(small * small + 1.0)
+    print(precise * precise == 1.5625)
+    local const largest float64 = maximum(0.1, small - 1.0)
+    print(largest == a)
 }

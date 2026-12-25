@@ -357,11 +357,13 @@ func emit_globals(parser Parser, types TypeCheck, output TextBuilder) {
         if kind == NODE_INTEGER {
             value = number_digits(parser, initializer)
             if NATIVE.floating[value_type] {
-                value = value + ".0"
+                value = float_constant(value + ".0", value_type)
             }
         } else if kind == NODE_FLOAT {
             value = number_digits(parser, initializer)
-            if not NATIVE.floating[value_type] {
+            if NATIVE.floating[value_type] {
+                value = float_constant(value, value_type)
+            } else {
                 value = truncated_text(value, NATIVE.signed[value_type])
             }
         } else if kind == NODE_TRUE {
@@ -371,6 +373,48 @@ func emit_globals(parser Parser, types TypeCheck, output TextBuilder) {
         }
         output.add("@" + program_symbol(name) + " = " + storage + " " + NATIVE.llvm(value_type) + " " + value + "\n")
     }
+}
+
+## A literal as an LLVM constant of a float type. Older versions of LLVM refuse a decimal
+## number that float32 cannot hold exactly, such as 0.1, so a float32 is written as the bits
+## of the float64 with the same value, in hexadecimal.
+func float_constant(digits string, value_type int32) string {
+    if NATIVE.bits[value_type] == 64 {
+        return digits
+    }
+    local const rounded float32 = digits.to_float32()
+    local var rest float64 = rounded
+    if rest == 0.0 {
+        return "0.0"
+    }
+    local const negative bool = rest < 0.0
+    if negative {
+        rest = -rest
+    }
+    local var exponent int64 = 1023
+    while rest >= 2.0 {
+        rest = rest / 2.0
+        exponent = exponent + 1
+    }
+    while rest < 1.0 {
+        rest = rest * 2.0
+        exponent = exponent - 1
+    }
+    # The fraction takes the low 52 bits, the exponent the 11 above and the sign the last.
+    local const fraction int64 = (rest - 1.0) * 4503599627370496.0
+    local var bits int64 = exponent * 4503599627370496 + fraction
+    local const digit_bytes uint8[] = "0123456789ABCDEF".to_bytes()
+    local var text string = ""
+    while text.length < 16 {
+        local var digit int64 = bits % 16
+        if negative and text.length == 15 {
+            digit = digit + 8
+        }
+        local const one uint8[] = [digit_bytes[digit]]
+        text = one.to_text() + text
+        bits = bits / 16
+    }
+    return "0x" + text
 }
 
 ## A float literal's digits cut to the whole number toward zero.
