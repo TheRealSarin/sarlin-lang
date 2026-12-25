@@ -1,5 +1,3 @@
-function __builtin_va_end function (pointer to struct __va_list_tag) giving void []
-function __builtin_va_start function (pointer to struct __va_list_tag, ...) giving void []
 function mean function (signed 32-bit integer, ...) giving 64-bit float [count]
 function sum_ints function (signed 32-bit integer, ...) giving signed 32-bit integer [count]
 function tag_id function (signed 32-bit integer, ...) giving signed 32-bit integer [count]

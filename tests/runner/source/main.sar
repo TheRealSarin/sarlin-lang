@@ -1,14 +1,15 @@
 #### Runs the compiler's tests:
 ####
-####     tests/runner/output/runner <compiler> [suite] [--only <text>] [--jobs <count>] [--record]
+####     tests/runner/output/runner <compiler> [suite] [--only <text>] [--jobs <count>] [--part <n>/<count>] [--record]
 ####
 #### Run it from the repository's folder. The suites are programs, compiler, stages, headers,
 #### transcripts, cli, packages and upgrade; without one, all run. --only keeps the tests
-#### whose name holds a text. --record writes what the compiler gives as the expected
-#### output of the stages, headers and transcripts: read the difference before committing it.
+#### whose name holds a text, and --part 2/4 the second of four equal shares. --record writes
+#### what the compiler gives as the expected output of the stages, headers and transcripts:
+#### read the difference before committing it.
 
 func usage() string {
-    return "usage: tests <compiler> [suite] [--only <text>] [--jobs <count>] [--record]"
+    return "usage: tests <compiler> [suite] [--only <text>] [--jobs <count>] [--part <n>/<count>] [--record]"
 }
 
 func suite_names() string[] {
@@ -26,12 +27,25 @@ func main() {
     local var only string = ""
     local var workers int64 = 8
     local var record bool = false
+    local var part_number int64 = 1
+    local var part_count int64 = 1
     local var index int64 = 0
     while index < arguments.length {
         local const argument string = arguments[index]
         index = index + 1
         if argument == "--record" {
             record = true
+        } else if argument == "--part" and index < arguments.length {
+            local const share string[] = arguments[index].split("/")
+            index = index + 1
+            if share.length == 2 and is_digits(share[0]) and is_digits(share[1]) {
+                part_number = share[0].to_int64()
+                part_count = share[1].to_int64()
+            }
+            if part_number < 1 or part_number > part_count {
+                print("--part needs a share such as 2/4\n" + usage())
+                system.exit(2)
+            }
         } else if (argument == "--only" or argument == "--jobs") and index < arguments.length {
             if argument == "--only" {
                 only = arguments[index]
@@ -76,6 +90,15 @@ func main() {
                 }
             }
         }
+    }
+    if part_count > 1 {
+        local var chosen string[] = []
+        local var position int64 = part_number - 1
+        while position < tests.length {
+            chosen.add(tests[position])
+            position = position + part_count
+        }
+        tests = chosen
     }
     local const results Results[] = run_all(setting, tests, minimum(workers, maximum(tests.length, 1)))
     remove_folder(work)

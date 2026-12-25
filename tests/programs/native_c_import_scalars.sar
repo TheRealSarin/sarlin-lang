@@ -1,4 +1,5 @@
 external C "c_headers/scalars.h"
+external C "c_headers/limits.h"
 
 func main() {
     print(negate_small(5))

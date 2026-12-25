@@ -12,7 +12,8 @@ func write_lines(path string, lines string[]) {
     file.write(path, text.build())
 }
 
-## The names of the headers write_headers makes.
+## The names of the headers write_headers makes, but for limits.h, whose types differ between
+## systems.
 func header_names() string[] {
     return ["callbacks.h", "defines.h", "macros.h", "pointers.h", "scalars.h", "shapes.h", "unions.h", "variadic.h"]
 }
@@ -173,7 +174,6 @@ func write_headers(folder string) {
         "#include <string.h>",
         "",
         "typedef enum { MODE_IDLE, MODE_RUN = 5, MODE_STOP, MODE_BACK = -3 } Mode;",
-        "enum Limits { LIMIT_LARGE = 4000000000u };",
         "typedef int Score;",
         "typedef Score Points;",
         "",
@@ -196,6 +196,9 @@ func write_headers(folder string) {
         "static inline const char *nothing(void) { return 0; }",
         "static inline char first_letter(const char *text) { return text[0]; }",
         "static inline __int128 huge(int shift) { return (__int128)1 << shift; }"
+    ])
+    write_lines(join_path(folder, "c_headers/limits.h"), [
+        "enum Limits { LIMIT_LARGE = 4000000000u };"
     ])
     write_lines(join_path(folder, "c_headers/shapes.h"), [
         "#include <stdbool.h>",

@@ -20,9 +20,7 @@ function wrap_byte function (uint8_t) giving uint8_t [value]
 typedef Mode enum Mode
 typedef Points Score
 typedef Score signed 32-bit integer
-enum Limits unsigned 32-bit integer
 enum Mode signed 32-bit integer
-constant LIMIT_LARGE 4000000000 unsigned 32-bit integer
 constant MODE_BACK -3 signed 32-bit integer
 constant MODE_IDLE 0 signed 32-bit integer
 constant MODE_RUN 5 signed 32-bit integer

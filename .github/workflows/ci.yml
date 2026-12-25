@@ -115,7 +115,20 @@ jobs:
       - name: Test the compiler
         run: |
           "build/compiler/sarlin$SUFFIX" build tests/runner -o "build/tests$SUFFIX"
-          "build/tests$SUFFIX" "build/compiler/sarlin$SUFFIX"
+          if [ "$RUNNER_OS" != macOS ]; then
+            "build/tests$SUFFIX" "build/compiler/sarlin$SUFFIX"
+            exit
+          fi
+          # A program on macOS runs one command at a time, so separate processes share the tests.
+          running=()
+          for part in 1 2 3 4 5 6; do
+            build/tests build/compiler/sarlin --part "$part/6" --jobs 1 > "build/tests-$part.log" 2>&1 &
+            running+=("$!")
+          done
+          failed=0
+          for process in "${running[@]}"; do wait "$process" || failed=1; done
+          cat build/tests-*.log
+          exit "$failed"
       - name: Test the contribution checks
         run: |
           "build/compiler/sarlin$SUFFIX" build tools/check_contribution -o "build/check_contribution$SUFFIX"

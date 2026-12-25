@@ -37,7 +37,7 @@ func run_header_test(setting Setting, name string, results Results) {
     compare_golden(setting, join_path(join_path(setting.tests, "headers"), name.replace(".h", "") + ".golden"), output, results)
 }
 
-## The declarations in a description that the system's headers do not make.
+## The declarations in a description that neither the system's headers nor clang make.
 func own_declarations(described string, system string) string {
     local var known string[] = []
     for line in system.split("\n") {
@@ -47,7 +47,7 @@ func own_declarations(described string, system string) string {
     local var is_kept bool = false
     for line in described.split("\n") {
         if not line.starts_with("  ") {
-            is_kept = line.length > 0 and not known.contains(declared_name(line))
+            is_kept = line.length > 0 and not line.contains(" __builtin_") and not known.contains(declared_name(line))
         }
         if is_kept {
             text.add(line)
