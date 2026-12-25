@@ -1,0 +1,92 @@
+callable Action(value int32) int32
+callable Notify(name string)
+callable Maker() Action
+
+signal announced(name string)
+
+var global_action Action = double
+
+class Button {
+    var on_press Action = double
+    var label string = "ok"
+
+    func press(value int32) int32 {
+        return on_press(value)
+    }
+}
+
+callable chosen = halve
+
+func double(number int32) int32 {
+    return number * 2
+}
+
+func halve(number int32) int32 {
+    return number / 2
+}
+
+func greet(name string) {
+    print("hello " + name)
+}
+
+func make_halver() Action {
+    return halve
+}
+
+func pick_maker() Maker {
+    return make_halver
+}
+
+func apply(action Action, value int32) int32 {
+    return action(value)
+}
+
+func main() {
+    local var action Action = double
+    print(action(4))
+    action = halve
+    print(action(4))
+    print(apply(double, 5))
+    print(apply(action, 8))
+    print(global_action(6))
+    global_action = halve
+    print(global_action(6))
+    print(make_halver()(20))
+    print(pick_maker()()(40))
+
+    local var button Button = Button.new()
+    print(button.on_press(3))
+    button.on_press = halve
+    print(button.on_press(10))
+    print(button.press(12))
+
+    local var steps Action[] = [double, halve, action]
+    print(steps[0](2))
+    print(steps[1](8))
+    steps[2] = double
+    print(steps[2](7))
+
+    local var handlers dictionary[string, Action] = ["a": double "b": halve]
+    print(handlers["a"](1))
+    print(handlers["b"](10))
+    handlers["a"] = halve
+    print(handlers["a"](10))
+
+    local var notify Notify = greet
+    notify("Sarlin")
+
+    local var named Action = chosen
+    print(named(9))
+    print(apply(chosen, 100))
+    local callable local_alias = double
+    local var from_local Action = local_alias
+    print(from_local(11))
+
+    announced.connect(notify)
+    emit announced("signal")
+    announced.disconnect(notify)
+    emit announced("nobody")
+
+    print(steps)
+    print(handlers)
+}

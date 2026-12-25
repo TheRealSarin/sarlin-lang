@@ -1,0 +1,12 @@
+test: hexadecimal_literals_behave_like_decimal_literals
+build: ok
+exit: 0
+stdout:
+|16746496
+|2748
+|255
+|18446744073709551615
+|10
+|17
+|-128
+|-16

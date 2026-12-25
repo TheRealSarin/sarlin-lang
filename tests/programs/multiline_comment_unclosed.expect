@@ -1,0 +1,3 @@
+test: program_multiline_comment_unclosed
+build: fails
+error: 2:5: error: unclosed multiline comment. Add '###' on its own line to close it

@@ -1,0 +1,20 @@
+#### Regenerating health and energy state.
+
+define Vitality {
+    var health uint64 = 1000
+    var energy uint64 = 500
+
+    func update(cost uint64) {
+        if health > cost {
+            health = health - cost
+        } else {
+            health = 1000
+        }
+
+        if energy > cost * 2 {
+            energy = energy - cost * 2
+        } else {
+            energy = 500
+        }
+    }
+}

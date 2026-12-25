@@ -1,0 +1,11 @@
+test: imported_c_unions_share_memory_between_fields
+build: ok
+exit: 0
+stdout:
+|1065353216
+|63
+|0.000000
+|key 65
+|mouse 10.5 4
+|2.500000
+|7.000000

@@ -1,0 +1,8 @@
+test: names_close_to_imported_c_names_stay_the_programs_own
+build: ok
+exit: 0
+stdout:
+|4
+|5
+|5
+|7

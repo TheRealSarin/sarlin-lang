@@ -1,0 +1,16 @@
+test: imported_c_defines_become_constants
+build: ok
+exit: 0
+stdout:
+|800
+|600
+|32
+|1099511627776
+|-12
+|9.810000
+|6.283185
+|Sarlin game
+|83
+|true
+|230
+|255

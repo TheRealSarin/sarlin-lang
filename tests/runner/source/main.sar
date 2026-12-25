@@ -1,0 +1,191 @@
+#### Runs the compiler's tests:
+####
+####     tests/runner/output/runner <compiler> [suite] [--only <text>] [--jobs <count>] [--record]
+####
+#### Run it from the repository's folder. The suites are programs, compiler, stages, headers,
+#### transcripts, cli, packages and upgrade; without one, all run. --only keeps the tests
+#### whose name holds a text. --record writes what the compiler gives as the expected
+#### output of the stages, headers and transcripts: read the difference before committing it.
+
+func usage() string {
+    return "usage: tests <compiler> [suite] [--only <text>] [--jobs <count>] [--record]"
+}
+
+func suite_names() string[] {
+    return ["programs", "compiler", "stages", "headers", "transcripts", "cli", "packages", "upgrade"]
+}
+
+func main() {
+    # AddressSanitizer must let malloc fail, as programs that ask for too much expect.
+    if system.has_environment("SARLIN_NATIVE_SANITIZERS") and not system.has_environment("ASAN_OPTIONS") {
+        system.set_environment("ASAN_OPTIONS", "allocator_may_return_null=1")
+    }
+    local const arguments string[] = system.arguments()
+    local var compiler string = ""
+    local var suite string = ""
+    local var only string = ""
+    local var workers int64 = 8
+    local var record bool = false
+    local var index int64 = 0
+    while index < arguments.length {
+        local const argument string = arguments[index]
+        index = index + 1
+        if argument == "--record" {
+            record = true
+        } else if (argument == "--only" or argument == "--jobs") and index < arguments.length {
+            if argument == "--only" {
+                only = arguments[index]
+            } else if is_digits(arguments[index]) {
+                workers = maximum(arguments[index].to_int64(), 1)
+            }
+            index = index + 1
+        } else if argument.starts_with("-") {
+            print("unknown option " + argument + "\n" + usage())
+            system.exit(2)
+        } else if compiler.length == 0 {
+            compiler = argument
+        } else {
+            suite = argument
+        }
+    }
+    if compiler.length == 0 or not directory.exists("tests/programs") or (suite.length > 0 and not suite_names().contains(suite)) {
+        print(usage() + "\nrun it from the repository's folder; the suites are " + JSON.stringify(suite_names()))
+        system.exit(2)
+    }
+    if not file.exists(compiler) {
+        print("no compiler at " + compiler)
+        system.exit(2)
+    }
+    compiler = path.absolute(compiler)
+    local const work string = join_path(directory.temporary(), "sarlin-tests-" + system.process_id())
+    ensure_folder(join_path(work, "start"))
+    local var starting Workspace = Workspace.new(root: work captures: join_path(work, "start"))
+    local const version Output = starting.capture(Command.new(program: compiler arguments: ["--version"] folder: work))
+    if version.code != 0 or not version.out.starts_with("sarlin ") {
+        print(compiler + " is not a Sarlin compiler that runs here:\n" + version.err)
+        remove_folder(work)
+        system.exit(2)
+    }
+    local const setting Setting = Setting.new(compiler: compiler version: after_prefix(version.out.trim(), "sarlin ") tests: path.absolute("tests") work: work record: record sanitized: system.has_environment("SARLIN_NATIVE_SANITIZERS"))
+    local var tests string[] = []
+    for name in suite_names() {
+        if suite.length == 0 or suite == name {
+            for test in suite_tests(setting, name) {
+                if only.length == 0 or test.contains(only) {
+                    tests.add(name + " " + test)
+                }
+            }
+        }
+    }
+    local const results Results[] = run_all(setting, tests, minimum(workers, maximum(tests.length, 1)))
+    remove_folder(work)
+    local var names dictionary[string, bool] = []
+    local var failures int64 = 0
+    for part in results {
+        for name in part.names {
+            names[name] = true
+        }
+        for failure in part.failures {
+            print("FAILED " + failure + "\n")
+            failures = failures + 1
+        }
+    }
+    print("" + tests.length + " cases in " + names.length + " tests, " + failures + " failures")
+    if failures > 0 or tests.is_empty() {
+        system.exit(1)
+    }
+}
+
+## The cases of a suite: a name for those written as code, and a file for the others.
+func suite_tests(setting Setting, suite string) string[] {
+    if suite == "cli" {
+        return cli_tests()
+    }
+    if suite == "packages" {
+        return package_tests()
+    }
+    if suite == "upgrade" {
+        return upgrade_tests()
+    }
+    if suite == "headers" {
+        return header_names()
+    }
+    local var tests string[] = []
+    if suite == "programs" {
+        add_tests(tests, join_path(setting.tests, "programs"), "", ".expect")
+    } else if suite == "transcripts" {
+        add_tests(tests, join_path(setting.tests, "transcripts"), "", ".txt")
+    } else {
+        local var suffix string = ".expect"
+        if suite == "stages" {
+            suffix = ".sar"
+        }
+        local const folder string = join_path(setting.tests, suite)
+        for part in directory.list(folder) {
+            add_tests(tests, join_path(folder, part), part + "/", suffix)
+        }
+    }
+    return tests
+}
+
+func add_tests(tests string[], folder string, prefix string, suffix string) {
+    for name in directory.list(folder) {
+        if name.ends_with(suffix) {
+            tests.add(prefix + slice(name, 0, name.length - suffix.length))
+        }
+    }
+}
+
+## Shares the tests out between threads and collects what each found.
+func run_all(setting Setting, tests string[], workers int64) Results[] {
+    local var jobs job[Results][] = []
+    local var worker int64 = 0
+    while worker < workers {
+        local var share string[] = []
+        local var index int64 = worker
+        while index < tests.length {
+            share.add(tests[index])
+            index = index + workers
+        }
+        local var own Setting = setting.duplicate()
+        own.work = join_path(setting.work, "worker-" + worker)
+        jobs.add(run run_share(own, share))
+        worker = worker + 1
+    }
+    local var results Results[] = []
+    for working in jobs {
+        results.add(working.wait())
+    }
+    return results
+}
+
+func run_share(setting Setting, tests string[]) Results {
+    local var results Results = Results.new()
+    # Programs are checked outside the repository, whose own sarlin.project would
+    # otherwise take them in.
+    ensure_folder(setting.work)
+    copy_folder(join_path(setting.tests, "programs"), join_path(setting.work, "programs"))
+    write_headers(join_path(setting.work, "programs"))
+    for test in tests {
+        local const suite string = test.split(" ")[0]
+        local const name string = after_prefix(test, suite + " ")
+        if suite == "programs" {
+            run_program_test(setting, name, results)
+        } else if suite == "compiler" {
+            run_compiler_test(setting, name, results)
+        } else if suite == "stages" {
+            run_stage_test(setting, name, results)
+        } else if suite == "headers" {
+            run_header_test(setting, name, results)
+        } else if suite == "transcripts" {
+            run_transcript_test(setting, name, results)
+        } else if suite == "cli" {
+            run_cli_test(setting, name, results)
+        } else if suite == "packages" {
+            run_package_test(setting, name, results)
+        } else {
+            run_upgrade_test(setting, name, results)
+        }
+    }
+    return results
+}

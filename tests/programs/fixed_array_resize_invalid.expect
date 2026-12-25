@@ -1,0 +1,3 @@
+test: program_fixed_array_resize_invalid
+build: fails
+error: 3:13: error: cannot call 'add' on a fixed array because its size cannot change

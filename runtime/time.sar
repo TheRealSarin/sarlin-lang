@@ -1,0 +1,279 @@
+## Clocks, countdowns and stopwatches, and the local time as text.
+
+external symbol func clock_gettime(clock int32, time address) int32
+external symbol func __wasi_clock_time_get(clock uint32, precision int64, time address) uint16
+external symbol func localtime_r(seconds address, parts address) address
+external symbol func _localtime64_s(parts address, seconds address) int32
+external symbol func QueryPerformanceFrequency(frequency address) int32
+external symbol func QueryPerformanceCounter(counter address) int32
+external symbol func GetSystemTimeAsFileTime(time address)
+
+## Reads a clock of a POSIX system in nanoseconds: the time of day, or one that only
+## moves forward.
+func sarlin_posix_clock(monotonic bool) uint64 {
+    local const time address = stack_space(16)
+    if target_is("wasi") {
+        local var clock uint32 = 0
+        if monotonic {
+            clock = 1
+        }
+        if __wasi_clock_time_get(clock, 1, time) == 0 {
+            return load_uint64(time, 0)
+        }
+    } else {
+        local var clock int32 = 0
+        if monotonic {
+            if target_is("macos") {
+                clock = 6
+            } else {
+                clock = 1
+            }
+        }
+        if clock_gettime(clock, time) == 0 {
+            return load_uint64(time, 0) * 1000000000 + load_uint64(time, 8)
+        }
+    }
+    if monotonic {
+        sarlin_fail(text_address("runtime error: could not read the monotonic clock"))
+    }
+    sarlin_fail(text_address("runtime error: could not read local time"))
+}
+
+func sarlin_monotonic_nanoseconds() uint64 {
+    if target_is("windows") {
+        local const memory address = stack_bytes(16)
+        if QueryPerformanceFrequency(memory) == 0 or QueryPerformanceCounter(address_add(memory, 8)) == 0 {
+            sarlin_fail(text_address("runtime error: could not read the monotonic clock"))
+        }
+        local const frequency uint64 = load_uint64(memory, 0)
+        local const counter uint64 = load_uint64(memory, 8)
+        # The whole seconds apart from the rest, so that the product does not overflow.
+        return counter / frequency * 1000000000 + counter % frequency * 1000000000 / frequency
+    } else {
+        return sarlin_posix_clock(true)
+    }
+}
+
+## Nanoseconds since the start of 1970.
+func sarlin_realtime_nanoseconds() uint64 {
+    if target_is("windows") {
+        # Windows counts steps of 100 nanoseconds since the start of 1601.
+        local const time address = stack_bytes(16)
+        GetSystemTimeAsFileTime(time)
+        return (load_uint64(time, 0) - 116444736000000000) * 100
+    } else {
+        return sarlin_posix_clock(false)
+    }
+}
+
+func sarlin_monotonic_ms() uint64 {
+    return sarlin_monotonic_nanoseconds() / 1000000
+}
+
+const sarlin_time_descriptor address = constant_data(0, 32, null, null)
+
+## A timer's state: 0 stopped, 1 running, 2 paused, 3 finished.
+func sarlin_time_new(limit uint64) address {
+    local const timer address = sarlin_pool_allocate(SARLIN_TIME_SIZE)
+    store_uint64(timer, SARLIN_TIME_REFERENCES, 1)
+    store_address(timer, SARLIN_TIME_DESCRIPTOR, sarlin_time_descriptor)
+    store_uint64(timer, SARLIN_TIME_LIMIT, limit)
+    store_uint64(timer, SARLIN_TIME_ACCUMULATED, 0)
+    store_uint64(timer, SARLIN_TIME_STARTED, 0)
+    store_uint64(timer, SARLIN_TIME_STATE, 0)
+    return timer
+}
+
+func sarlin_time_countdown(limit uint64) address {
+    return sarlin_time_new(limit)
+}
+
+func sarlin_time_stopwatch(limit uint64) address {
+    return sarlin_time_new(limit)
+}
+
+func sarlin_time_retain(timer address) {
+    store_uint64(timer, SARLIN_TIME_REFERENCES, load_uint64(timer, SARLIN_TIME_REFERENCES) + 1)
+}
+
+func sarlin_time_duplicate(timer address) address {
+    local const copy address = sarlin_pool_allocate(SARLIN_TIME_SIZE)
+    memory_copy(copy, timer, SARLIN_TIME_SIZE)
+    store_uint64(copy, SARLIN_TIME_REFERENCES, 1)
+    return copy
+}
+
+func sarlin_time_release(timer address) {
+    if timer == null {
+        return
+    }
+    local const references uint64 = load_uint64(timer, SARLIN_TIME_REFERENCES) - 1
+    store_uint64(timer, SARLIN_TIME_REFERENCES, references)
+    if references == 0 {
+        sarlin_pool_free(timer, SARLIN_TIME_SIZE)
+    }
+}
+
+func sarlin_time_elapsed(timer address) uint64 {
+    local const limit uint64 = load_uint64(timer, SARLIN_TIME_LIMIT)
+    local var elapsed uint64 = load_uint64(timer, SARLIN_TIME_ACCUMULATED)
+    if load_uint64(timer, SARLIN_TIME_STATE) == 1 {
+        elapsed = elapsed + sarlin_monotonic_ms() - load_uint64(timer, SARLIN_TIME_STARTED)
+    }
+    if elapsed >= limit {
+        store_uint64(timer, SARLIN_TIME_ACCUMULATED, limit)
+        store_uint64(timer, SARLIN_TIME_STATE, 3)
+        return limit
+    }
+    return elapsed
+}
+
+func sarlin_time_start(timer address) {
+    if load_uint64(timer, SARLIN_TIME_STATE) == 1 {
+        return
+    }
+    store_uint64(timer, SARLIN_TIME_ACCUMULATED, 0)
+    store_uint64(timer, SARLIN_TIME_STARTED, sarlin_monotonic_ms())
+    if load_uint64(timer, SARLIN_TIME_LIMIT) == 0 {
+        store_uint64(timer, SARLIN_TIME_STATE, 3)
+    } else {
+        store_uint64(timer, SARLIN_TIME_STATE, 1)
+    }
+}
+
+func sarlin_time_restart(timer address) {
+    sarlin_time_start(timer)
+}
+
+func sarlin_time_pause(timer address) {
+    if load_uint64(timer, SARLIN_TIME_STATE) != 1 {
+        return
+    }
+    store_uint64(timer, SARLIN_TIME_ACCUMULATED, sarlin_time_elapsed(timer))
+    if load_uint64(timer, SARLIN_TIME_STATE) != 3 {
+        store_uint64(timer, SARLIN_TIME_STATE, 2)
+    }
+}
+
+func sarlin_time_resume(timer address) {
+    if load_uint64(timer, SARLIN_TIME_STATE) != 2 {
+        return
+    }
+    store_uint64(timer, SARLIN_TIME_STARTED, sarlin_monotonic_ms())
+    store_uint64(timer, SARLIN_TIME_STATE, 1)
+}
+
+func sarlin_time_stop(timer address) {
+    store_uint64(timer, SARLIN_TIME_ACCUMULATED, 0)
+    store_uint64(timer, SARLIN_TIME_STARTED, 0)
+    store_uint64(timer, SARLIN_TIME_STATE, 0)
+}
+
+func sarlin_time_remaining(timer address) uint64 {
+    local const elapsed uint64 = sarlin_time_elapsed(timer)
+    return load_uint64(timer, SARLIN_TIME_LIMIT) - elapsed
+}
+
+inline func sarlin_time_is(timer address, state uint64) uint8 {
+    if load_uint64(timer, SARLIN_TIME_STATE) == state {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_time_running(timer address) uint8 {
+    sarlin_time_elapsed(timer)
+    return sarlin_time_is(timer, 1)
+}
+
+func sarlin_time_paused(timer address) uint8 {
+    return sarlin_time_is(timer, 2)
+}
+
+func sarlin_time_finished(timer address) uint8 {
+    sarlin_time_elapsed(timer)
+    return sarlin_time_is(timer, 3)
+}
+
+## Whether the text at a place, which ends in a zero byte, goes on with token.
+func sarlin_time_token(text address, token address) bool {
+    local var index int64 = 0
+    while load_uint8(token, index) != 0 {
+        if load_uint8(text, index) != load_uint8(token, index) {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+## Writes a number that is not negative with zeros before it up to width digits, and
+## gives how many bytes that took.
+func sarlin_time_write(target address, value int32, width int64) int64 {
+    local const buffer address = stack_bytes(32)
+    memory_fill(buffer, 48, 32)
+    local const end address = address_add(buffer, 32)
+    local var count int64 = 0 - sarlin_write_digits(end, value)
+    if count < width {
+        count = width
+    }
+    memory_copy(target, address_add(end, 0 - count), count)
+    return count
+}
+
+func sarlin_time_get_local(format address) address {
+    local const now uint64 = sarlin_realtime_nanoseconds()
+    local const seconds address = stack_bytes(16)
+    # C's struct tm, which is 56 bytes or less everywhere, starts with nine int32 parts.
+    local const parts address = stack_bytes(64)
+    store_uint64(seconds, 0, now / 1000000000)
+    local var known bool = false
+    if target_is("windows") {
+        known = _localtime64_s(parts, seconds) == 0
+    } else {
+        known = localtime_r(seconds, parts) != null
+    }
+    if not known {
+        sarlin_fail(text_address("runtime error: could not read local time"))
+    }
+    local const length uint64 = load_uint64(format, SARLIN_STRING_LENGTH)
+    local const text address = load_address(format, SARLIN_STRING_DATA)
+    local const year int32 = load_int32(parts, 20) + 1900
+    # No token writes more than twice its own length.
+    local const buffer address = sarlin_allocate(length * 4 + 32)
+    local var input uint64 = 0
+    local var output int64 = 0
+    while input < length {
+        local const at address = address_add(text, input)
+        local const target address = address_add(buffer, output)
+        local var consumed uint64 = 2
+        if sarlin_time_token(at, text_address("YYYY")) {
+            consumed = 4
+            output = output + sarlin_time_write(target, year, 4)
+        } else if sarlin_time_token(at, text_address("MON")) {
+            consumed = 3
+            output = output + sarlin_time_write(target, load_int32(parts, 16) + 1, 2)
+        } else if sarlin_time_token(at, text_address("MIN")) {
+            consumed = 3
+            output = output + sarlin_time_write(target, load_int32(parts, 4), 2)
+        } else if sarlin_time_token(at, text_address("YY")) {
+            output = output + sarlin_time_write(target, year % 100, 2)
+        } else if sarlin_time_token(at, text_address("DD")) {
+            output = output + sarlin_time_write(target, load_int32(parts, 12), 2)
+        } else if sarlin_time_token(at, text_address("HH")) {
+            output = output + sarlin_time_write(target, load_int32(parts, 8), 2)
+        } else if sarlin_time_token(at, text_address("SS")) {
+            output = output + sarlin_time_write(target, load_int32(parts, 0), 2)
+        } else if sarlin_time_token(at, text_address("MS")) {
+            output = output + sarlin_time_write(target, now / 1000000 % 1000, 3)
+        } else {
+            consumed = 1
+            store_uint8(target, 0, load_uint8(at, 0))
+            output = output + 1
+        }
+        input = input + consumed
+    }
+    local const result address = sarlin_string_from_memory(buffer, output)
+    free(buffer)
+    return result
+}

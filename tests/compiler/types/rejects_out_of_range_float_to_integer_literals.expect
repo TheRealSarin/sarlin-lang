@@ -1,0 +1,3 @@
+test: rejects_out_of_range_float_to_integer_literals
+check: fails
+first: numeric literal '500.5' does not fit in 'int8'. int8 Range is -128 -> 127

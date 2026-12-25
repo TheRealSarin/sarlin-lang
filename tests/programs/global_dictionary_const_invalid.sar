@@ -1,0 +1,5 @@
+const scores dictionary[string, int32] = ["Bob": 100]
+
+func main() {
+    scores["Bob"] = 200
+}

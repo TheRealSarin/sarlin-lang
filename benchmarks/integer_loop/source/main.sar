@@ -1,0 +1,18 @@
+#### Sarlin integer loop benchmark.
+
+func workload(iterations uint64) uint64 {
+    local var count uint64 = 0
+    local var state uint64 = 0
+
+    while count < iterations {
+        count = count + 1
+        state = state + count
+        state = state / 2
+    }
+
+    return state
+}
+
+func main() {
+    print(workload(500000000))
+}

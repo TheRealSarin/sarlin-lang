@@ -1,0 +1,12 @@
+Program 1:1:0-3:1:38
+  List "file documentation"
+    Doc "only a file comment"
+  List "globals"
+  List "functions"
+  List "external functions"
+  List "imports"
+  List "callables"
+  List "shapes"
+  List "signals"
+  List "defines"
+  List "classes"

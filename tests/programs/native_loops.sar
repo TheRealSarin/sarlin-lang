@@ -1,0 +1,35 @@
+#### Tests native while, break, continue, and nested loop targets.
+
+func main() {
+    local var count int32 = 0
+
+    while count < 10 {
+        count = count + 1
+
+        if count == 3 {
+            continue
+        }
+
+        if count == 8 {
+            break
+        }
+
+        print(count)
+    }
+
+    local var outer int32 = 0
+    local var completed int32 = 0
+
+    while outer < 3 {
+        outer = outer + 1
+        local var inner int32 = 0
+
+        while inner < 3 {
+            inner = inner + 1
+            completed = completed + 1
+            break
+        }
+    }
+
+    print(completed)
+}

@@ -1,0 +1,35 @@
+#### tests/stages: what one stage of the compiler makes of a file, compared byte for byte
+#### with the .golden file beside it: the tokens for lexer/, the syntax tree for parser/, and
+#### the problems, or the moves and borrows, for the other folders.
+#### tests/headers: the declarations read from each C header of the fixtures.
+
+func run_stage_test(setting Setting, name string, results Results) {
+    local var workspace Workspace = new_workspace(setting, "stage")
+    results.begin("stage " + name)
+    local const parts string[] = name.split("/")
+    local const folder string = join_path(join_path(setting.tests, "stages"), parts[0])
+    local var variable string = "SARLIN_CHECK_INPUT"
+    if parts[0] == "lexer" {
+        variable = "SARLIN_LEX_INPUT"
+    } else if parts[0] == "parser" {
+        variable = "SARLIN_PARSE_INPUT"
+    }
+    local const output Output = workspace.capture(Command.new(program: setting.compiler folder: folder variables: [variable, parts[1] + ".sar"]))
+    compare_golden(setting, join_path(folder, parts[1] + ".golden"), output, results)
+}
+
+func run_header_test(setting Setting, name string, results Results) {
+    local var workspace Workspace = new_workspace(setting, "header")
+    results.begin("header " + name)
+    local const output Output = workspace.capture(Command.new(program: setting.compiler folder: join_path(setting.work, "programs") variables: ["SARLIN_HEADER_INPUT", "c_headers/" + name, "SARLIN_HEADER_INCLUDES", "."]))
+    compare_golden(setting, join_path(join_path(setting.tests, "headers"), name.replace(".h", "") + ".golden"), output, results)
+}
+
+func compare_golden(setting Setting, golden string, output Output, results Results) {
+    results.expect(output.code == 0, "exit code " + output.code + "\n" + output.err)
+    if setting.record {
+        write_file(golden, output.out)
+        return
+    }
+    results.equal(output.out, read_file(golden).replace("\r\n", "\n"))
+}

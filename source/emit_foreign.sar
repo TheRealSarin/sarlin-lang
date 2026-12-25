@@ -1,0 +1,236 @@
+## The code for external C, C++ and Rust functions: one source for each language, compiled next to the program.
+
+## The start of every external C source.
+var C_PRELUDE string[] = [
+    "#include <stdbool.h>\n",
+    "#include <stddef.h>\n",
+    "#include <stdint.h>\n",
+    "#include <string.h>\n",
+    "const char *sarlin_c_text(void *value);\n",
+    "void *sarlin_c_string(const char *value);\n",
+    "void sarlin_c_store_text(void **slot, const char *value);\n",
+    "__attribute__((noreturn)) void sarlin_c_range_error(const char *what);\n",
+    "__attribute__((noreturn)) void sarlin_c_null_error(const char *what);\n",
+    "typedef struct {\n",
+    "    uint64_t managed_count;\n",
+    "    uint64_t payload_size;\n",
+    "    const uint64_t *managed_offsets;\n",
+    "    const uint8_t *managed_kinds;\n",
+    "} SarlinObjectDescriptor;\n",
+    "typedef struct SarlinCObject {\n",
+    "    uint64_t references;\n",
+    "    const SarlinObjectDescriptor *descriptor;\n",
+    "    void *address;\n",
+    "    struct SarlinCObject *owner;\n",
+    "    void *keep;\n",
+    "    void *reserved;\n",
+    "} SarlinCObject;\n",
+    "void *sarlin_object_allocate(const SarlinObjectDescriptor *descriptor);\n",
+    "void sarlin_c_keep_text(void *object, void *value);\n",
+    "void sarlin_c_keep_merge(void *target, void *source);\n",
+    "void *sarlin_c_view(void *view, void *owner, void *address);\n",
+    "#include <stdlib.h>\n",
+    "typedef struct {\n",
+    "    uint64_t references;\n",
+    "    uint64_t length;\n",
+    "    unsigned char *data;\n",
+    "} SarlinCArray;\n",
+    "void *sarlin_array_new(uint64_t length, uint64_t element_size, uint8_t element_kind);\n",
+    "void sarlin_object_release(void *object);\n",
+    "void sarlin_string_release(void *value);\n",
+    "void sarlin_c_keep_object(void *object, void *value);\n",
+    "void *sarlin_c_fixed_string(const char *text, uint64_t capacity);\n",
+    "void sarlin_c_store_fixed_text(char *target, uint64_t capacity, void *value, const char *what);\n",
+    "__attribute__((noreturn)) void sarlin_c_length_error(const char *what, uint64_t expected, uint64_t found);\n",
+    "__attribute__((noreturn)) void sarlin_array_index_error(int64_t index, uint64_t length);\n",
+    "__attribute__((noreturn)) void sarlin_c_callback_error(const char *what);\n",
+    "__attribute__((noreturn)) void sarlin_c_foreign_callable_error(const char *what);\n",
+    "static inline uint64_t sarlin_c_array_length(void *array) {\n",
+    "    return array == NULL ? 0 : ((SarlinCArray *)array)->length;\n",
+    "}\n",
+    "static inline void *sarlin_c_array_data(void *array) {\n",
+    "    return sarlin_c_array_length(array) == 0 ? NULL : ((SarlinCArray *)array)->data;\n",
+    "}\n",
+    "static inline void *sarlin_c_address(void *object) {\n",
+    "    return object == NULL ? NULL : ((SarlinCObject *)object)->address;\n",
+    "}\n",
+    "#ifdef __SIZEOF_INT128__\n",
+    "static inline int64_t sarlin_c_narrow_signed(__int128 value, const char *what) {\n",
+    "    if (value < INT64_MIN || value > INT64_MAX) sarlin_c_range_error(what);\n",
+    "    return (int64_t)value;\n",
+    "}\n",
+    "static inline uint64_t sarlin_c_narrow_unsigned(unsigned __int128 value, const char *what) {\n",
+    "    if (value > UINT64_MAX) sarlin_c_range_error(what);\n",
+    "    return (uint64_t)value;\n",
+    "}\n",
+    "#endif\n",
+    "static inline double sarlin_c_narrow_double(long double value, const char *what) {\n",
+    "    double narrowed = (double)value;\n",
+    "    if (value == value && !__builtin_isinf(value) && __builtin_isinf(narrowed)) sarlin_c_range_error(what);\n",
+    "    return narrowed;\n",
+    "}\n"
+]
+
+## The languages of external functions, in the order their sources are written.
+var FOREIGN_LANGUAGES string[] = ["C", "Cpp", "Rust"]
+
+## The code for one language: its name (C, Cpp or Rust), the file
+## extension and the text.
+class ForeignSource {
+    var language string = ""
+    var extension string = ""
+    var text string = ""
+}
+
+## The sources for the external functions of a program, in the order C, Cpp, Rust.
+## When a function uses a type C cannot take, BACKEND.failure says so.
+func emit_foreign_sources(parser Parser, types TypeCheck) ForeignSource[] {
+    local var sources ForeignSource[] = []
+    for language in FOREIGN_LANGUAGES {
+        local var functions int32[] = []
+        for function in types.external_nodes {
+            if foreign_language(parser, function) == language {
+                functions.add(function)
+            }
+        }
+        if functions.is_empty() {
+            continue
+        }
+        local var text TextBuilder = TextBuilder.new()
+        if language == "C" {
+            for line in C_PRELUDE {
+                text.add(line)
+            }
+            # What the C imports need: their headers, the classes made from C structs,
+            # the C code their callbacks share, then the code of each class.
+            for header in IMPORTS.headers {
+                text.add("#include \"" + header + "\"\n")
+            }
+            for class_node in types.class_nodes {
+                local const class_name string = parser.name_of(class_node)
+                if is_imported_class(class_name) {
+                    text.add(IMPORTS.classes[class_name].prototypes)
+                }
+            }
+            text.add("\n")
+            for support in IMPORTS.support {
+                text.add(support)
+            }
+            for class_node in types.class_nodes {
+                local const class_name string = parser.name_of(class_node)
+                if is_imported_class(class_name) {
+                    text.add(IMPORTS.classes[class_name].source)
+                }
+            }
+            text.add("\n")
+        } else if language == "Cpp" {
+            text.add("#include <stdint.h>\n\n")
+        }
+        for function in functions {
+            local const name string = parser.name_of(function)
+            if is_imported_function(name) {
+                text.add(IMPORTS.functions[name].source)
+                if is_variadic_import(name) {
+                    text.add(variadic_wrappers(name))
+                }
+            }
+        }
+        for function in functions {
+            local const name string = parser.name_of(function)
+            if is_imported_function(name) {
+                continue
+            }
+            local var parameters string[] = []
+            for parameter in parser.children(function) {
+                if parser.kinds[parameter] == NODE_PARAMETER {
+                    local const value_type string = foreign_type_name(language, type_name_of(parser, parameter))
+                    if value_type.length == 0 {
+                        return []
+                    }
+                    if language == "Rust" {
+                        parameters.add(parser.declared_name(parameter) + ": " + value_type)
+                    } else {
+                        parameters.add(value_type + " " + parser.declared_name(parameter))
+                    }
+                }
+            }
+            local var return_type string = ""
+            local const return_node int32 = parser.child_of_kind(function, NODE_TYPE)
+            if return_node >= 0 {
+                return_type = foreign_type_name(language, parser.token_text(parser.first_tokens[return_node]))
+                if return_type.length == 0 {
+                    return []
+                }
+            }
+            local const body string = parser.token_text(parser.first_tokens[parser.child_of_kind(function, NODE_BODY)])
+            local const parameter_text string = joined(parameters, ", ")
+            if language == "Rust" {
+                local var result string = ""
+                if return_type.length > 0 {
+                    result = " -> " + return_type
+                }
+                text.add("#[unsafe(no_mangle)]\npub extern \"C\" fn " + name + "(" + parameter_text + ")" + result + " {\n" + body + "}\n\n")
+            } else {
+                if return_type.length == 0 {
+                    return_type = "void"
+                }
+                local var linkage string = ""
+                if language == "Cpp" {
+                    linkage = "extern \"C\" "
+                }
+                text.add("#line 1 \"external " + language + " function '" + name + "'\"\n" + linkage + return_type + " " + name + "(" + parameter_text + ") {\n" + body + "}\n\n")
+            }
+        }
+        local var extension string = "c"
+        if language == "Cpp" {
+            extension = "cpp"
+        } else if language == "Rust" {
+            extension = "rs"
+        }
+        sources.add(ForeignSource.new(language: language extension: extension text: text.build()))
+    }
+    return sources
+}
+
+## The language an external function is written in: C, Cpp or Rust. It is the token
+## after 'external', two before the function's name.
+func foreign_language(parser Parser, function int32) string {
+    local const name_token int32 = parser.first_tokens[parser.child_of_kind(function, NODE_NAME)]
+    return parser.token_text(name_token - 2)
+}
+
+## The type a Sarlin type is in external code, or "" after recording the failure.
+func foreign_type_name(language string, name string) string {
+    local const c bool = language == "C" or language == "Cpp"
+    if c {
+        if name == "int32" {
+            return "int32_t"
+        } else if name == "uint32" {
+            return "uint32_t"
+        } else if name == "int64" {
+            return "int64_t"
+        } else if name == "uint64" {
+            return "uint64_t"
+        } else if name == "float32" {
+            return "float"
+        } else if name == "float64" {
+            return "double"
+        }
+    } else if language == "Rust" {
+        if name == "int32" {
+            return "i32"
+        } else if name == "uint32" {
+            return "u32"
+        } else if name == "int64" {
+            return "i64"
+        } else if name == "uint64" {
+            return "u64"
+        } else if name == "float32" {
+            return "f32"
+        } else if name == "float64" {
+            return "f64"
+        }
+    }
+    BACKEND.fail("type '" + name + "' cannot be used in external " + language + " functions")
+    return ""
+}

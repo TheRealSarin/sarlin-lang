@@ -1,0 +1,4 @@
+test: emits_numeric_binary_literals_using_the_other_operand_type
+check: ok
+ir: sdiv i64
+ir: srem i64

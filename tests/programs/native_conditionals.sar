@@ -1,0 +1,28 @@
+#### Tests native if, else if, else, assignments, nesting, and branch returns.
+
+func describe_health(health int32) int32 {
+    if health > 75 {
+        return 3
+    } else if health > 25 {
+        return 2
+    } else {
+        return 1
+    }
+}
+
+func main() {
+    local var result int32 = 0
+
+    if true {
+        result = describe_health(100)
+
+        if result == 3 {
+            print(result)
+        }
+    } else {
+        result = 99
+    }
+
+    print(describe_health(50))
+    print(describe_health(10))
+}

@@ -1,0 +1,6 @@
+test: thread_types_reject_misuse
+build: fails
+error: a job cannot be duplicated
+error: a job cannot be printed directly; print the result of '.wait()'
+error: function 'wait' does not return a value
+error: keep the job from 'run' in a variable, or start it inside 'together'

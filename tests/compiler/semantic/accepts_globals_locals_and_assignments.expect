@@ -1,0 +1,2 @@
+test: accepts_globals_locals_and_assignments
+check: ok

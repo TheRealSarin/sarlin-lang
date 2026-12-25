@@ -1,0 +1,7 @@
+#### A range loop takes one loop variable, not a value and a position.
+
+func main() {
+    for i, position in 1 to 3 {
+        print(i)
+    }
+}

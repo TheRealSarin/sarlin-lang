@@ -1,0 +1,8 @@
+test: guards_integer_division_and_modulo_failures
+check: ok
+ir: integer.zero.error
+ir: integer.overflow.error
+ir: call void @sarlin_integer_division_by_zero_error()
+ir: call void @sarlin_integer_division_overflow_error()
+ir: sdiv i64
+ir: srem i64

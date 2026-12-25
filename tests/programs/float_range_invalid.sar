@@ -1,0 +1,10 @@
+#### A float outside the destination integer range must fail instead of producing poison.
+
+func value(number float64) float64 {
+    return number
+}
+
+func main() {
+    local var result uint8 = value(256.0)
+    print(result)
+}

@@ -1,0 +1,7 @@
+test: text_to_number_rejects_invalid_literals_and_calls
+build: fails
+error: 'abc' cannot be converted to int32: not a whole number
+error: '300' cannot be converted to int8: outside the range of int8
+error: '-1' cannot be converted to uint8: negative number cannot be stored in an unsigned integer
+error: '1.5' cannot be converted to int32: not a whole number
+error: '1e50' cannot be converted to float32: outside the range of float32

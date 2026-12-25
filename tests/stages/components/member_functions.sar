@@ -1,0 +1,43 @@
+var limit int32 = 10
+const ratio float32 = 1.5
+
+define Counter {
+    var value int32 = 0
+    const minimum int32 = 0
+    func add(amount int32) { value = value + amount }
+    func increment() { add(1) add() add(1, 2) self.add(1) }
+    func change(minimum int32, take limit int32[]) { minimum = 1 }
+    func scope() {
+        local const step int32 = 1
+        if step > 0 { local var inner int32 = 1 inner = 2 } else if step < 0 { local const inner int32 = 3 } else { local var other int32 = inner }
+        while value < 3 { local const step int32 = 2 local const value int32 = 0 }
+        for item, position in [1, 2] { local const seen int32 = item + position + missing }
+        for index in 0 to value { print(index) }
+        step = 2
+        minimum = 3
+        value = 4
+        unknown = 5
+        local var ratio int32 = 1
+        print(file.exists("x") and Time.now() != null and missing_function(1))
+        print(undefined_name.length + values[undefined_index] - -not_here)
+        print(["a": unknown_key "b": 1] == [first, second])
+        emit changed(first_argument)
+        return result
+    }
+    func runs() int32 {
+        together {
+            first = run add(1)
+            run add(1, 2)
+        }
+        local var job int32 = run increment(9)
+        return run add(1)
+    }
+}
+
+class Shop [Counter as Till] {
+    var name string = ""
+    func sell() { till.add(1) name = "x" till = 4 Till.value = 3 Point.new(x: unknown_named) }
+}
+
+func add(left int32, right int32) int32 { return left + right }
+func main() {}

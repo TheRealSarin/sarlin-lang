@@ -1,0 +1,3 @@
+test: rejects_later_global_in_global_initializer
+check: fails
+first: global 'multiplier' cannot be used before it is initialized

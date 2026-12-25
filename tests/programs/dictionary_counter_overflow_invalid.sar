@@ -1,0 +1,10 @@
+#### Adding to a dictionary value in place checks for signed overflow like any other addition.
+
+func main() {
+    local var counts dictionary[string, int32] = ["hits": 2147483646]
+    local var key string = "hits"
+    counts[key] = counts[key] + 1
+    print(counts[key])
+    counts[key] = counts[key] + 1
+    print("unreachable")
+}

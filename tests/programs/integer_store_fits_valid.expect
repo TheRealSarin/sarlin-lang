@@ -1,0 +1,17 @@
+test: integers_keep_their_value_and_lengths_can_go_below_zero
+build: ok
+exit: 0
+stdout:
+|255
+|-128
+|9223372036854775807
+|-2147483648
+|32767
+|4294967295
+|3
+|255
+|-128
+|-1
+|-1
+|0
+|1

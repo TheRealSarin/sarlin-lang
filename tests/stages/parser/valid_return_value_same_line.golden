@@ -1,0 +1,30 @@
+Program 1:1:0-3:1:51
+  List "file documentation"
+  List "globals"
+  List "functions"
+    Function 1:1:0-1:28:27
+      List "documentation"
+      Name "f" 1:6:5-1:7:6
+      List "parameters"
+      Type "int32" 1:10:9-1:15:14
+        -
+        -
+        List "dimensions"
+      Block 1:16:15-1:28:27
+        Return 1:18:17-1:26:25
+          Integer "1" 1:25:24-1:26:25
+    Function 2:1:28-2:23:50
+      List "documentation"
+      Name "main" 2:6:33-2:10:37
+      List "parameters"
+      -
+      Block 2:13:40-2:23:50
+        Return 2:15:42-2:21:48
+          -
+  List "external functions"
+  List "imports"
+  List "callables"
+  List "shapes"
+  List "signals"
+  List "defines"
+  List "classes"

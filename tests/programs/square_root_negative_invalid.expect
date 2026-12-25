@@ -1,0 +1,5 @@
+test: program_square_root_negative_invalid
+build: ok
+exit: nonzero
+error: error: square_root cannot use a negative number
+stdout:

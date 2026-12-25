@@ -1,0 +1,359 @@
+## Text values. A string is one block of memory: its header, its bytes and a zero byte.
+## Its hash is 0 until a dictionary needs it.
+
+external symbol func flockfile(stream address)
+external symbol func funlockfile(stream address)
+
+inline func sarlin_string_allocate(length uint64) address {
+    if length == SARLIN_IMMORTAL {
+        sarlin_abort()
+    }
+    local const value address = sarlin_allocate(SARLIN_STRING_SIZE + length + 1)
+    local const data address = address_add(value, SARLIN_STRING_SIZE)
+    store_address(value, SARLIN_STRING_DATA, data)
+    store_uint64(value, SARLIN_STRING_REFERENCES, 1)
+    store_uint64(value, SARLIN_STRING_LENGTH, length)
+    store_uint64(value, SARLIN_STRING_HASH, 0)
+    store_uint64(value, SARLIN_STRING_CAPACITY, length)
+    store_uint8(data, length, 0)
+    return value
+}
+
+## A string of length bytes copied from memory.
+func sarlin_string_from_memory(bytes address, length uint64) address {
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(address_add(result, SARLIN_STRING_SIZE), bytes, length)
+    return result
+}
+
+func sarlin_string_concat(left address, right address) address {
+    local const left_length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
+    local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
+    local const result address = sarlin_string_allocate(left_length + right_length)
+    local const data address = address_add(result, SARLIN_STRING_SIZE)
+    memory_copy(data, load_address(left, SARLIN_STRING_DATA), left_length)
+    memory_copy(address_add(data, left_length), load_address(right, SARLIN_STRING_DATA), right_length)
+    return result
+}
+
+## Copies a byte at a time when there are few, which is faster than a call.
+inline func sarlin_copy_bytes(target address, source address, length uint64) {
+    if length <= 8 {
+        local var index uint64 = 0
+        while index < length {
+            store_uint8(target, index, load_uint8(source, index))
+            index = index + 1
+        }
+    } else {
+        memory_copy(target, source, length)
+    }
+}
+
+## The part of an append that needs a new block: left is shared, or has no room.
+cold func sarlin_string_append_slow(left address, right address) address {
+    local const left_length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
+    local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
+    local const right_data address = load_address(right, SARLIN_STRING_DATA)
+    local const length uint64 = left_length + right_length
+    if length < left_length or length == SARLIN_IMMORTAL {
+        sarlin_abort()
+    }
+    local var capacity uint64 = load_uint64(left, SARLIN_STRING_CAPACITY)
+    if capacity < 16 {
+        capacity = 16
+    }
+    while capacity < length {
+        local const grown uint64 = capacity + capacity / 2 + 1
+        if grown <= capacity or grown == SARLIN_IMMORTAL {
+            capacity = length
+        } else {
+            capacity = grown
+        }
+    }
+    local const shared bool = load_uint64(left, SARLIN_STRING_REFERENCES) != 1
+    # When a string is appended to itself, the block right is in may move.
+    local const itself bool = left == right
+    local var result address = null
+    if shared {
+        result = sarlin_allocate(SARLIN_STRING_SIZE + capacity + 1)
+    } else {
+        result = sarlin_reallocate(left, SARLIN_STRING_SIZE + capacity + 1)
+    }
+    local const data address = address_add(result, SARLIN_STRING_SIZE)
+    store_address(result, SARLIN_STRING_DATA, data)
+    if shared {
+        store_uint64(result, SARLIN_STRING_REFERENCES, 1)
+        memory_copy(data, load_address(left, SARLIN_STRING_DATA), left_length)
+    }
+    if itself and not shared {
+        memory_copy(address_add(data, left_length), data, right_length)
+    } else {
+        memory_copy(address_add(data, left_length), right_data, right_length)
+    }
+    store_uint64(result, SARLIN_STRING_LENGTH, length)
+    store_uint64(result, SARLIN_STRING_HASH, 0)
+    store_uint64(result, SARLIN_STRING_CAPACITY, capacity)
+    store_uint8(data, length, 0)
+    if shared {
+        sarlin_string_release(left)
+    }
+    return result
+}
+
+inline func sarlin_string_append_owned(left address, right address) address {
+    local const left_length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
+    local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
+    local const length uint64 = left_length + right_length
+    if load_uint64(left, SARLIN_STRING_REFERENCES) != 1 or length > load_uint64(left, SARLIN_STRING_CAPACITY) or length < left_length {
+        return sarlin_string_append_slow(left, right)
+    }
+    local const data address = load_address(left, SARLIN_STRING_DATA)
+    sarlin_copy_bytes(address_add(data, left_length), load_address(right, SARLIN_STRING_DATA), right_length)
+    store_uint64(left, SARLIN_STRING_LENGTH, length)
+    store_uint64(left, SARLIN_STRING_HASH, 0)
+    store_uint8(data, length, 0)
+    return left
+}
+
+func sarlin_string_retain(value address) {
+    local const references uint64 = load_uint64(value, SARLIN_STRING_REFERENCES)
+    if references == SARLIN_IMMORTAL {
+        return
+    }
+    if sarlin_threads_started != 0 {
+        atomic_add_uint64(value, SARLIN_STRING_REFERENCES, 1)
+    } else {
+        store_uint64(value, SARLIN_STRING_REFERENCES, references + 1)
+    }
+}
+
+func sarlin_string_release(value address) {
+    if value == null {
+        return
+    }
+    local var references uint64 = load_uint64(value, SARLIN_STRING_REFERENCES)
+    if references == SARLIN_IMMORTAL {
+        return
+    }
+    if sarlin_threads_started != 0 {
+        # Adding the largest number is taking one away.
+        references = atomic_add_uint64(value, SARLIN_STRING_REFERENCES, SARLIN_IMMORTAL)
+    } else {
+        store_uint64(value, SARLIN_STRING_REFERENCES, references - 1)
+    }
+    if references == 1 {
+        free(value)
+    }
+}
+
+func sarlin_string_equal(left address, right address) uint8 {
+    local const length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
+    if length != load_uint64(right, SARLIN_STRING_LENGTH) {
+        return 0
+    }
+    if memcmp(load_address(left, SARLIN_STRING_DATA), load_address(right, SARLIN_STRING_DATA), length) == 0 {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_string_length(value address) uint64 {
+    return load_uint64(value, SARLIN_STRING_LENGTH)
+}
+
+## Writes the text and a line end so that no other thread's output comes between them.
+func sarlin_string_print(value address) {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local const stream address = sarlin_stream(1)
+    if length < 256 {
+        local const line address = stack_space(256)
+        memory_copy(line, data, length)
+        store_uint8(line, length, 10)
+        fwrite(line, 1, length + 1, stream)
+        return
+    }
+    if target_is("windows") or target_is("wasi") {
+        fwrite(data, 1, length, stream)
+        fwrite(text_address("\n"), 1, 1, stream)
+    } else {
+        flockfile(stream)
+        fwrite(data, 1, length, stream)
+        fwrite(text_address("\n"), 1, 1, stream)
+        funlockfile(stream)
+    }
+}
+
+func sarlin_write_string(value address) {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    if length != 0 {
+        fwrite(load_address(value, SARLIN_STRING_DATA), 1, length, sarlin_stream(1))
+    }
+}
+
+## Where search is found in value, from start on, or -1.
+func sarlin_string_find(value address, search address, start uint64) int64 {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const wanted uint64 = load_uint64(search, SARLIN_STRING_LENGTH)
+    if wanted == 0 {
+        return start
+    }
+    if wanted > length or start > length - wanted {
+        return -1
+    }
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local const pattern address = load_address(search, SARLIN_STRING_DATA)
+    local const first int32 = load_uint8(pattern, 0)
+    # The places the text could still start at end here.
+    local const end uint64 = length - wanted + 1
+    local var position uint64 = start
+    while position < end {
+        local const found address = memchr(address_add(data, position), first, end - position)
+        if found == null {
+            return -1
+        }
+        if memcmp(address_add(found, 1), address_add(pattern, 1), wanted - 1) == 0 {
+            return address_difference(found, data)
+        }
+        position = address_difference(found, data) + 1
+    }
+    return -1
+}
+
+inline func sarlin_string_range(value address, start uint64, length uint64) address {
+    return sarlin_string_from_memory(address_add(load_address(value, SARLIN_STRING_DATA), start), length)
+}
+
+func sarlin_string_contains(value address, search address) uint8 {
+    if sarlin_string_find(value, search, 0) >= 0 {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_string_starts_with(value address, start address) uint8 {
+    local const count uint64 = load_uint64(start, SARLIN_STRING_LENGTH)
+    if count > load_uint64(value, SARLIN_STRING_LENGTH) {
+        return 0
+    }
+    if memcmp(load_address(value, SARLIN_STRING_DATA), load_address(start, SARLIN_STRING_DATA), count) == 0 {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_string_ends_with(value address, end address) uint8 {
+    local const count uint64 = load_uint64(end, SARLIN_STRING_LENGTH)
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    if count > length {
+        return 0
+    }
+    if memcmp(address_add(load_address(value, SARLIN_STRING_DATA), length - count), load_address(end, SARLIN_STRING_DATA), count) == 0 {
+        return 1
+    }
+    return 0
+}
+
+## A copy with the 26 letters from first on moved by step.
+inline func sarlin_string_change_case(value address, first uint8, step uint8) address {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const source address = load_address(value, SARLIN_STRING_DATA)
+    local const result address = sarlin_string_allocate(length)
+    local const data address = address_add(result, SARLIN_STRING_SIZE)
+    local var position uint64 = 0
+    while position < length {
+        local var byte uint8 = load_uint8(source, position)
+        local const letter uint8 = byte - first
+        if letter < 26 {
+            byte = byte + step
+        }
+        store_uint8(data, position, byte)
+        position = position + 1
+    }
+    return result
+}
+
+func sarlin_string_to_upper(value address) address {
+    return sarlin_string_change_case(value, 97, 224)
+}
+
+func sarlin_string_to_lower(value address) address {
+    return sarlin_string_change_case(value, 65, 32)
+}
+
+inline func sarlin_string_is_space(byte uint8) bool {
+    return byte == 32 or byte == 9 or byte == 10 or byte == 13
+}
+
+func sarlin_string_trim(value address) address {
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local var start uint64 = 0
+    local var end uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    while start < end and sarlin_string_is_space(load_uint8(data, start)) {
+        start = start + 1
+    }
+    while end > start and sarlin_string_is_space(load_uint8(data, end - 1)) {
+        end = end - 1
+    }
+    return sarlin_string_range(value, start, end - start)
+}
+
+func sarlin_string_replace(value address, old address, replacement address) address {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const old_length uint64 = load_uint64(old, SARLIN_STRING_LENGTH)
+    if old_length == 0 {
+        return sarlin_string_range(value, 0, length)
+    }
+    local const new_length uint64 = load_uint64(replacement, SARLIN_STRING_LENGTH)
+    local const new_data address = load_address(replacement, SARLIN_STRING_DATA)
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local var count uint64 = 0
+    local var found int64 = sarlin_string_find(value, old, 0)
+    while found >= 0 {
+        count = count + 1
+        found = sarlin_string_find(value, old, found + old_length)
+    }
+    # When the replacement is shorter, the difference wraps and takes away.
+    local const result address = sarlin_string_allocate(length + count * (new_length - old_length))
+    local const target address = address_add(result, SARLIN_STRING_SIZE)
+    local var source uint64 = 0
+    local var destination uint64 = 0
+    while count > 0 {
+        found = sarlin_string_find(value, old, source)
+        local const unchanged uint64 = found - source
+        memory_copy(address_add(target, destination), address_add(data, source), unchanged)
+        destination = destination + unchanged
+        memory_copy(address_add(target, destination), new_data, new_length)
+        destination = destination + new_length
+        source = found + old_length
+        count = count - 1
+    }
+    memory_copy(address_add(target, destination), address_add(data, source), length - source)
+    return result
+}
+
+## The bytes of a string for C, which ends text at the first zero byte.
+func sarlin_c_text(value address) address {
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    if load_uint8(data, length) != 0 {
+        store_uint8(data, length, 0)
+    }
+    if memchr(data, 0, length) != null {
+        sarlin_fail(text_address("runtime error: text passed to C contains a zero byte, which C would cut off"))
+    }
+    return data
+}
+
+func sarlin_c_string(text address) address {
+    if text == null {
+        return sarlin_string_allocate(0)
+    }
+    return sarlin_string_from_memory(text, strlen(text))
+}
+
+func sarlin_c_store_text(slot address, text address) {
+    local const replacement address = sarlin_c_string(text)
+    sarlin_string_release(load_address(slot, 0))
+    store_address(slot, 0, replacement)
+}

@@ -1,0 +1,11 @@
+test: program_native_loops
+build: ok
+exit: 0
+stdout:
+|1
+|2
+|4
+|5
+|6
+|7
+|3

@@ -1,0 +1,118 @@
+#### Small operations on text the tests share.
+
+## The bytes from start up to end, as text.
+func slice(text string, start int64, end int64) string {
+    local const bytes uint8[] = text.to_bytes()
+    local var part uint8[] = []
+    local var index int64 = start
+    while index < end and index < bytes.length {
+        part.add(bytes[index])
+        index = index + 1
+    }
+    return part.to_text()
+}
+
+## The text after a prefix it starts with.
+func after_prefix(text string, prefix string) string {
+    return slice(text, prefix.length, text.length)
+}
+
+## Where a text first holds another from a byte on, or -1.
+func find_text(text string, wanted string, start int64) int64 {
+    local const bytes uint8[] = text.to_bytes()
+    local const sought uint8[] = wanted.to_bytes()
+    local var at int64 = start
+    while at + sought.length <= bytes.length {
+        local var index int64 = 0
+        while index < sought.length and bytes[at + index] == sought[index] {
+            index = index + 1
+        }
+        if index == sought.length {
+            return at
+        }
+        at = at + 1
+    }
+    return -1
+}
+
+## How many times a text holds another, without overlaps.
+func count_text(text string, wanted string) int64 {
+    return text.split(wanted).length - 1
+}
+
+## The lines of a text without their line ends; a final line end adds no empty line.
+func lines_of(text string) string[] {
+    local var lines string[] = text.replace("\r\n", "\n").split("\n")
+    if lines.length > 0 and lines[lines.length - 1].length == 0 {
+        lines.remove_at(lines.length - 1)
+    }
+    return lines
+}
+
+func join_lines(lines string[]) string {
+    local var text TextBuilder = TextBuilder.new()
+    for line in lines {
+        text.add(line)
+        text.add("\n")
+    }
+    return text.build()
+}
+
+## Bytes as text. A program may write bytes that are not UTF-8: then every byte outside
+## ASCII becomes '?', so the text can still be shown and searched.
+func readable(bytes uint8[]) string {
+    if is_utf8(bytes) {
+        return bytes.to_text()
+    }
+    local var plain uint8[] = []
+    for byte in bytes {
+        if byte < 128 {
+            plain.add(byte)
+        } else {
+            plain.add(63)
+        }
+    }
+    return plain.to_text()
+}
+
+func is_utf8(bytes uint8[]) bool {
+    local var at int64 = 0
+    while at < bytes.length {
+        local const lead int64 = bytes[at]
+        local var more int64 = 0
+        if lead >= 240 and lead < 245 {
+            more = 3
+        } else if lead >= 224 and lead < 240 {
+            more = 2
+        } else if lead >= 194 and lead < 224 {
+            more = 1
+        } else if lead >= 128 {
+            return false
+        }
+        if at + more >= bytes.length and more > 0 {
+            return false
+        }
+        local var index int64 = 1
+        while index <= more {
+            local const next int64 = bytes[at + index]
+            if next < 128 or next > 191 {
+                return false
+            }
+            if index == 1 and ((lead == 224 and next < 160) or (lead == 237 and next > 159) or (lead == 240 and next < 144) or (lead == 244 and next > 143)) {
+                return false
+            }
+            index = index + 1
+        }
+        at = at + more + 1
+    }
+    return true
+}
+
+func is_digits(text string) bool {
+    for byte in text.to_bytes() {
+        if byte < 48 or byte > 57 {
+            return false
+        }
+    }
+    return text.length > 0
+}

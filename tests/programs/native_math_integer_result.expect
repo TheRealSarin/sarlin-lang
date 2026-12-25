@@ -1,0 +1,8 @@
+test: math_results_convert_into_integer_variables
+build: ok
+exit: 0
+stdout:
+|169075164
+|3
+|-3
+|1000000

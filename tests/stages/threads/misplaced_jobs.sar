@@ -1,0 +1,43 @@
+var kept job[int64] = run start()
+callable maker(value job) job[int64]
+signal done(value job)
+
+class Holder {
+    var pending job[int64] = run start()
+}
+
+define Keeper {
+    var waiting dictionary[string, job[int64]] = []
+}
+
+func start() int64 {
+    return 1
+}
+
+func quiet() {
+    print(0)
+}
+
+func idle() job {
+    return run quiet()
+}
+
+func hold(value job[int64]) job[int64] {
+    return value
+}
+
+func main() {
+    local var table dictionary[string, job[int64]] = []
+    local var nested job[job[int64]] = run hold(run start())
+    if true {
+        local var inner dictionary[string, job] = []
+    } else if false {
+        local var other job[job] = run idle()
+    }
+    while false {
+        local var looped dictionary[int64, job[int64]] = []
+    }
+    for value in 0 to 2 {
+        local var counted dictionary[int64, job] = []
+    }
+}

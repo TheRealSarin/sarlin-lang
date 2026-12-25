@@ -1,0 +1,10 @@
+func main() {
+    local var players dictionary[string, dictionary[string, int32]] = [
+        "Bob": ["Health": 100 "Score": 50]
+        "Alice": ["Health": 80 "Score": 90]
+    ]
+    local var deep dictionary[string, dictionary[string, int32]] = players.duplicate()
+    deep["Bob"]["Health"] = 25
+    print(players)
+    print(deep)
+}

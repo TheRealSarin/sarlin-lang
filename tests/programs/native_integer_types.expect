@@ -1,0 +1,12 @@
+test: program_native_integer_types
+build: ok
+exit: 0
+stdout:
+|-8
+|-1600
+|-320000
+|-3200000000
+|8
+|1600
+|320000
+|3200000000

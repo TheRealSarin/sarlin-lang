@@ -1,0 +1,1 @@
+class Item { var value int32 = 1 } func text() string { return "text" } func items() Item[] { return [Item.new()] } func lookup() dictionary[string, int32] { return ["a": 1] } func item() Item { return Item.new() } func main() { text() items() lookup() item() }

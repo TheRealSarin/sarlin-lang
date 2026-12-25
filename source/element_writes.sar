@@ -1,0 +1,356 @@
+## Which loops can borrow the elements they visit: a
+## loop keeps its elements when nothing in it, or in anything it calls, can replace an
+## element of an array, and keeps the lengths too when nothing can resize one.
+##
+## Routines are known by their name alone, functions and methods together, and the
+## construction of every class and define is the routine "#new".
+
+const CONSTRUCTORS string = "#new"
+
+## What a piece of code does.
+class Effects {
+    var writes bool = false
+    var resizes bool = false
+    var assigned dictionary[string, bool] = []
+    var callees dictionary[string, bool] = []
+}
+
+class ElementWrites {
+    var routines dictionary[string, bool] = []
+    var foreign dictionary[string, bool] = []
+    var shapes dictionary[string, bool] = []
+    var callable_names dictionary[string, bool] = []
+    var callable_fields dictionary[string, bool] = []
+    var writers dictionary[string, bool] = []
+    var resizers dictionary[string, bool] = []
+    var expression_types int32[] = []
+
+    ## What loop_effects found besides the names assigned.
+    var keeps_elements bool = false
+    var keeps_lengths bool = false
+
+    func prepare(parser Parser, types TypeCheck) {
+        expression_types = types.expression_types.duplicate()
+        for shape in types.shape_nodes {
+            shapes[parser.name_of(shape)] = true
+        }
+        for foreign_function in types.external_nodes {
+            foreign[parser.name_of(foreign_function)] = true
+        }
+        local var bodies int32[] = types.function_nodes.duplicate()
+        local var initializers int32[] = []
+        local var owners int32[] = types.define_nodes.duplicate()
+        for class_node in types.class_nodes {
+            owners.add(class_node)
+        }
+        for owner in owners {
+            for member in parser.children(owner) {
+                local const kind uint8 = parser.kinds[member]
+                if kind == NODE_VAR or kind == NODE_CONST {
+                    if shapes.contains(type_name_of(parser, member)) {
+                        callable_fields[parser.declared_name(member)] = true
+                    }
+                    local const parts int32[] = parser.children(member)
+                    initializers.add(parts[parts.length - 1])
+                }
+            }
+            for composition in parser.children(owner) {
+                if parser.kinds[composition] != NODE_COMPOSITION {
+                    continue
+                }
+                for configuration in parser.children(composition) {
+                    if parser.kinds[configuration] == NODE_CONFIGURE {
+                        initializers.add(parser.children(configuration)[1])
+                    }
+                }
+            }
+            for member in parser.children(owner) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    bodies.add(member)
+                }
+            }
+        }
+        for body in bodies {
+            routines[parser.name_of(body)] = true
+        }
+        collect_callable_names(parser, types, bodies)
+
+        local var writes dictionary[string, bool] = []
+        local var resizes dictionary[string, bool] = []
+        local var callees dictionary[string, string[]] = []
+        for body in bodies {
+            local var effects Effects = Effects.new()
+            block(parser, parser.child_of_kind(body, NODE_BLOCK), effects)
+            local const name string = parser.name_of(body)
+            writes[name] = writes.get(name, false) or effects.writes
+            resizes[name] = resizes.get(name, false) or effects.resizes
+            local var known string[] = []
+            if callees.contains(name) {
+                known = callees[name].duplicate()
+            }
+            for callee in effects.callees.keys() {
+                known.add(callee)
+            }
+            callees[name] = known
+        }
+        local var constructor Effects = Effects.new()
+        for initializer in initializers {
+            expression(parser, initializer, constructor)
+        }
+        writes[CONSTRUCTORS] = constructor.writes
+        resizes[CONSTRUCTORS] = constructor.resizes
+        callees[CONSTRUCTORS] = constructor.callees.keys()
+
+        writers = reaching(writes, callees)
+        local var writes_or_resizes dictionary[string, bool] = []
+        for name in writes.keys() {
+            writes_or_resizes[name] = writes[name] or resizes[name]
+        }
+        resizers = reaching(writes_or_resizes, callees)
+    }
+
+    ## The names assigned in a loop body, with keeps_elements and keeps_lengths set.
+    func loop_effects(parser Parser, body int32) dictionary[string, bool] {
+        local var effects Effects = Effects.new()
+        block(parser, body, effects)
+        keeps_elements = not effects.writes and not calls_into(effects, writers)
+        keeps_lengths = keeps_elements and not effects.resizes and not calls_into(effects, resizers)
+        return effects.assigned.duplicate()
+    }
+
+    func calls_into(effects Effects, targets dictionary[string, bool]) bool {
+        for callee in effects.callees.keys() {
+            if targets.contains(callee) {
+                return true
+            }
+        }
+        return false
+    }
+
+    func collect_callable_names(parser Parser, types TypeCheck, bodies int32[]) {
+        for shortcut in types.callable_nodes {
+            callable_names[parser.token_text(parser.first_tokens[parser.children(shortcut)[0]])] = true
+        }
+        for global in types.global_nodes {
+            declaration_name(parser, global)
+        }
+        for body in bodies {
+            for part in parser.children(body) {
+                if (parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER) and shapes.contains(type_name_of(parser, part)) {
+                    callable_names[parser.declared_name(part)] = true
+                }
+            }
+            block_callable_names(parser, parser.child_of_kind(body, NODE_BLOCK))
+        }
+    }
+
+    func declaration_name(parser Parser, declaration int32) {
+        if shapes.contains(type_name_of(parser, declaration)) {
+            callable_names[parser.declared_name(declaration)] = true
+        }
+    }
+
+    func block_callable_names(parser Parser, block_node int32) {
+        for statement in parser.children(block_node) {
+            local const kind uint8 = parser.kinds[statement]
+            local const parts int32[] = parser.children(statement)
+            if kind == NODE_VAR or kind == NODE_CONST {
+                declaration_name(parser, statement)
+            } else if kind == NODE_CALLABLE {
+                callable_names[parser.token_text(parser.first_tokens[parts[0]])] = true
+            } else if kind == NODE_IF {
+                block_callable_names(parser, parts[1])
+                if parts.length > 2 {
+                    if parser.kinds[parts[2]] == NODE_IF {
+                        block_callable_names_of_if(parser, parts[2])
+                    } else {
+                        block_callable_names(parser, parts[2])
+                    }
+                }
+            } else if kind == NODE_WHILE or kind == NODE_FOR {
+                block_callable_names(parser, parts[parts.length - 1])
+            }
+        }
+    }
+
+    func block_callable_names_of_if(parser Parser, statement int32) {
+        local const parts int32[] = parser.children(statement)
+        block_callable_names(parser, parts[1])
+        if parts.length > 2 {
+            if parser.kinds[parts[2]] == NODE_IF {
+                block_callable_names_of_if(parser, parts[2])
+            } else {
+                block_callable_names(parser, parts[2])
+            }
+        }
+    }
+
+    func block(parser Parser, block_node int32, effects Effects) {
+        for statement in parser.children(block_node) {
+            statement_effects(parser, statement, effects)
+        }
+    }
+
+    func statement_effects(parser Parser, statement int32, effects Effects) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_ASSIGN {
+            effects.assigned[parser.token_text(parser.first_tokens[parts[0]])] = true
+            expression(parser, parts[1], effects)
+        } else if kind == NODE_ASSIGN_MEMBER {
+            if parser.kinds[parts[0]] == NODE_INDEX and replaces_array_element(parser.children(parts[0])[0]) {
+                effects.writes = true
+            }
+            expression(parser, parts[0], effects)
+            expression(parser, parts[1], effects)
+        } else if kind == NODE_VAR or kind == NODE_CONST {
+            expression(parser, parts[parts.length - 1], effects)
+        } else if kind == NODE_IF {
+            expression(parser, parts[0], effects)
+            block(parser, parts[1], effects)
+            if parts.length > 2 {
+                if parser.kinds[parts[2]] == NODE_IF {
+                    statement_effects(parser, parts[2], effects)
+                } else {
+                    block(parser, parts[2], effects)
+                }
+            }
+        } else if kind == NODE_WHILE {
+            expression(parser, parts[0], effects)
+            block(parser, parts[1], effects)
+        } else if kind == NODE_FOR {
+            local var at int64 = 1
+            if parser.kinds[parts[1]] == NODE_NAME {
+                at = 2
+            }
+            expression(parser, parts[at], effects)
+            if at + 2 < parts.length {
+                expression(parser, parts[at + 1], effects)
+            }
+            block(parser, parts[parts.length - 1], effects)
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                expression(parser, parts[0], effects)
+            }
+        } else if kind == NODE_EMIT or kind == NODE_TOGETHER {
+            effects.writes = true
+        } else if kind != NODE_BREAK and kind != NODE_CONTINUE and kind != NODE_CALLABLE {
+            expression(parser, statement, effects)
+        }
+    }
+
+    func expression(parser Parser, expression_node int32, effects Effects) {
+        local const kind uint8 = parser.kinds[expression_node]
+        if kind == NODE_CALL {
+            call(parser, expression_node, effects)
+        } else if kind == NODE_RUN {
+            effects.writes = true
+        } else if kind == NODE_MEMBER {
+            expression(parser, parser.children(expression_node)[0], effects)
+        } else if kind == NODE_DICTIONARY {
+            for entry in parser.children(expression_node) {
+                for part in parser.children(entry) {
+                    expression(parser, part, effects)
+                }
+            }
+        } else if kind == NODE_ARRAY or kind == NODE_INDEX or kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parser.children(expression_node) {
+                expression(parser, part, effects)
+            }
+        }
+    }
+
+    ## Whether storing into an element of this collection can replace a value that
+    ## something else may be borrowing.
+    func replaces_array_element(collection int32) bool {
+        local const found int32 = expression_types[collection]
+        if found == NO_TYPE {
+            return true
+        }
+        if TYPES.is_dictionary(found) {
+            return false
+        }
+        if TYPES.is_array(found) {
+            return TYPES.firsts[found] > TYPE_BOOL
+        }
+        return true
+    }
+
+    func call(parser Parser, call_node int32, effects Effects) {
+        local const parts int32[] = parser.children(call_node)
+        local const callee int32 = parts[0]
+        local const callee_type int32 = expression_types[callee]
+        if callee_type != NO_TYPE and (TYPES.kinds[callee_type] == TYPE_CALLABLE or TYPES.kinds[callee_type] == TYPE_SHAPE) {
+            effects.writes = true
+        }
+        local const callee_kind uint8 = parser.kinds[callee]
+        if callee_kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if callable_names.contains(name) {
+                effects.writes = true
+            } else if routines.contains(name) {
+                effects.callees[name] = true
+            } else if not foreign.contains(name) and not is_built_in_function(name) {
+                effects.writes = true
+            }
+        } else if callee_kind == NODE_MEMBER {
+            local const member_parts int32[] = parser.children(callee)
+            local const name string = parser.token_text(parser.first_tokens[member_parts[1]])
+            if name == "new" {
+                effects.callees[CONSTRUCTORS] = true
+            }
+            if name == "add" or name == "insert" or name == "remove_at" or name == "clear" {
+                effects.resizes = true
+            }
+            if callable_fields.contains(name) {
+                effects.writes = true
+            } else if routines.contains(name) {
+                effects.callees[name] = true
+            }
+            expression(parser, member_parts[0], effects)
+        } else {
+            effects.writes = true
+        }
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] == NODE_NAMED {
+                expression(parser, parser.children(parts[index])[1], effects)
+            } else {
+                expression(parser, parts[index], effects)
+            }
+            index = index + 1
+        }
+    }
+}
+
+## The routines that do something directly, or call one that does, at any depth.
+func reaching(direct dictionary[string, bool], callees dictionary[string, string[]]) dictionary[string, bool] {
+    local var found dictionary[string, bool] = []
+    for name in direct.keys() {
+        if direct[name] {
+            found[name] = true
+        }
+    }
+    local var growing bool = true
+    while growing {
+        growing = false
+        for name in callees.keys() {
+            if found.contains(name) {
+                continue
+            }
+            for callee in callees[name].duplicate() {
+                if found.contains(callee) {
+                    found[name] = true
+                    growing = true
+                    break
+                }
+            }
+        }
+    }
+    return found
+}
+
+## The name a declaration or parameter's type is written with.
+func type_name_of(parser Parser, declaration int32) string {
+    return parser.token_text(parser.first_tokens[parser.child_of_kind(declaration, NODE_TYPE)])
+}

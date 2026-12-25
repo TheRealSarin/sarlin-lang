@@ -1,0 +1,139 @@
+## Puts the runtime into a program's module: the runtime functions the program uses, and
+## what those use, written by the compiler for system Sarlin.
+
+var RUNTIME SystemCompiler = SystemCompiler.new()
+
+## Reads the runtime, before the program's IR is written so that no name of the program
+## takes the symbol of a library function.
+func load_runtime() {
+    RUNTIME = SystemCompiler.new()
+    local var names string[] = []
+    local var texts string[] = []
+    local const folder string = system.environment("SARLIN_RUNTIME_FOLDER")
+    if folder.length > 0 {
+        for name in directory.list(folder) {
+            if name.ends_with(".sar") {
+                names.add(name)
+                texts.add(file.read(path_join(folder, name)))
+            }
+        }
+    }
+    if names.is_empty() {
+        names = runtime_file_names()
+        texts = runtime_file_texts()
+    }
+    RUNTIME.load(names, texts)
+}
+
+## What marks a definition nothing outside the module uses, so LLVM may inline it and drop
+## it. Without the runtime the IR is only looked at, and has no marks.
+func module_linkage() string {
+    if RUNTIME.functions.is_empty() {
+        return ""
+    }
+    return "internal "
+}
+
+## The symbol of a program's own function or variable, kept apart from the runtime's.
+func program_symbol(name string) string {
+    if RUNTIME.library_names.contains(name) or RUNTIME.functions.contains(name) or RUNTIME.variables.contains(name) {
+        return name + ".program"
+    }
+    return name
+}
+
+## The symbol a "declare" line declares.
+func declared_symbol(line string) string {
+    local const bytes uint8[] = line.to_bytes()
+    local const start int64 = index_of_byte(bytes, 64)
+    if start < 0 {
+        return ""
+    }
+    return symbol_at(bytes, start)
+}
+
+## The symbol that starts at a byte, up to the first byte that cannot be part of one.
+func symbol_at(bytes uint8[], start int64) string {
+    local var end int64 = start + 1
+    while end < bytes.length and (is_identifier_continue(bytes[end]) or bytes[end] == 46) {
+        end = end + 1
+    }
+    return slice_bytes(bytes, start, end).to_text()
+}
+
+## Asks the runtime for every name in a text that starts with "sarlin_" after one of the
+## marks before it; in C code any place counts.
+func need_runtime_names(text string, in_c bool) {
+    local const bytes uint8[] = text.to_bytes()
+    local const size int64 = bytes.length
+    local var index int64 = 0
+    while index + 8 < size {
+        if bytes[index] == 115 and bytes[index + 6] == 95 and bytes[index + 1] == 97 and bytes[index + 2] == 114 and bytes[index + 3] == 108 and bytes[index + 4] == 105 and bytes[index + 5] == 110 and index > 0 {
+            local const before int64 = bytes[index - 1]
+            if (in_c and not is_identifier_continue(before)) or (not in_c and before == 64) {
+                local const name string = symbol_at(bytes, index)
+                if RUNTIME.functions.contains(name) {
+                    RUNTIME.need(name)
+                    if in_c {
+                        RUNTIME.exported[name] = true
+                    }
+                }
+                index = index + name.length
+                continue
+            }
+            index = index + 7
+            continue
+        }
+        index = index + 1
+    }
+}
+
+## The program's module with the runtime it needs. c_code is the C that is built with it.
+func attach_runtime(llvm string, c_code string[]) string {
+    if RUNTIME.failure.length > 0 {
+        BACKEND.fail(RUNTIME.failure)
+        return llvm
+    }
+    if RUNTIME.functions.is_empty() {
+        return llvm
+    }
+    local const all_declarations string = joined(module_declarations(), "")
+    local var program string = llvm.replace(all_declarations, "\n")
+    local const marked string = sanitizer_attribute(RUNTIME.sanitizers)
+    if marked.length > 0 {
+        program = program.replace(") {\nentry:\n", ")" + marked + " {\nentry:\n")
+    }
+    local var output TextBuilder = TextBuilder.new()
+    # Named, or the temporary file's name would end up in the executable.
+    output.add("source_filename = \"sarlin\"\n")
+    for line in module_declarations() {
+        local const symbol string = declared_symbol(line)
+        if symbol.starts_with("@sarlin_") {
+            if not RUNTIME.defines(symbol.replace("@", "")) {
+                output.add(line)
+                RUNTIME.declared[symbol] = true
+            }
+        } else {
+            output.add(line)
+            RUNTIME.declared[symbol] = true
+        }
+    }
+    for text in c_code {
+        need_runtime_names(text, true)
+    }
+    need_runtime_names(program, false)
+    if system.environment("SARLIN_RUNTIME_ALL").length > 0 {
+        RUNTIME.need_everything()
+    }
+    RUNTIME.finish()
+    if RUNTIME.failure.length > 0 {
+        BACKEND.fail(RUNTIME.failure)
+        return llvm
+    }
+    output.add(RUNTIME.globals.build())
+    output.add(RUNTIME.declarations.build())
+    output.add(program)
+    output.add("\n")
+    output.add(RUNTIME.definitions.build())
+    return output.build()
+}

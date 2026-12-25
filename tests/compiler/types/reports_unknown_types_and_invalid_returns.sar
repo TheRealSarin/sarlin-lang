@@ -1,0 +1,1 @@
+func missing() int32 {} func wrong(value mystery) { return value } func main() {}

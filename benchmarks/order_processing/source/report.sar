@@ -1,0 +1,15 @@
+class Report [OrderTotals] {
+    var batches int64 = 0
+
+    func process(product Product, quantity int32) {
+        order_totals.record(product, quantity)
+    }
+
+    func complete_batch() {
+        batches = batches + 1
+    }
+
+    func checksum(hardware_units int64, accessory_units int64) int64 {
+        return order_totals.gross + order_totals.net + order_totals.units + batches + hardware_units + accessory_units
+    }
+}

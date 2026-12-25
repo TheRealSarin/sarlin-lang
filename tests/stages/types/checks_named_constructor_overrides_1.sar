@@ -1,0 +1,1 @@
+define Health { var current int32 = 100 const minimum int32 = 0 } class Player [Health] { var name string = "Unknown" } func main() { local var start int16 = 80 local var player Player = Player.new(name: "Bob" health.current: start health.minimum: 10) print(player.name) }

@@ -1,0 +1,54 @@
+#### Assignments must evaluate the new value before releasing or addressing the destination.
+
+class Box {
+    var name string = "start"
+}
+
+class Inner {
+    var tag string = "inner"
+}
+
+class Outer {
+    var inner Inner = Inner.new()
+}
+
+func grow(values string[]) string {
+    values.add("added")
+    return values[0] + "!"
+}
+
+func main() {
+    local var text string = "a"
+    local var text_alias string = text
+    text = text + "b" + "c"
+    print(text)
+    print(text_alias)
+
+    local var box Box = Box.new()
+    box.name = "he" + "llo"
+    box.name = box.name + "!"
+    print(box.name)
+
+    local var first Box = Box.new()
+    first.name = "shared" + " value"
+    local var alias Box = first.duplicate()
+    first.name = alias.name
+    print(first.name)
+
+    local var outer Outer = Outer.new()
+    outer.inner = outer.inner.duplicate()
+    print(outer.inner.tag)
+
+    local var words string[] = ["seed"]
+    words[0] = "he" + "llo"
+    words[0] = words[0] + "!"
+    print(words[0])
+
+    local var values string[] = ["a", "b"]
+    values[0] = grow(values)
+    print(values)
+
+    local var nested string[][] = [["a"], ["b"]]
+    nested[0] = nested[0].duplicate()
+    print(nested)
+}

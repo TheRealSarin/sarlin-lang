@@ -1,0 +1,20 @@
+#### Range loops reject non-integer bounds and the value and position form.
+
+func main() {
+    local var flag bool = true
+    local var name string = "Ada"
+    local var values int32[] = [1, 2]
+    local var ratio float32 = 1.5
+    for i in 1 to ratio {
+        print(i)
+    }
+    for i in name to 3 {
+        print(i)
+    }
+    for i in 1 to flag {
+        print(i)
+    }
+    for i in values to 3 {
+        print(i)
+    }
+}

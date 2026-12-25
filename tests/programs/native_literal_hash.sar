@@ -1,0 +1,12 @@
+#### Keys built at runtime find entries whose literal keys were hashed by the compiler.
+
+func main() {
+    local var built string = "vector" + "isation" + "s"
+    local var short string = "i" + "o"
+    local var empty string = "" + ""
+    local var counts dictionary[string, int64] = ["vectorisations": 1 "io": 2 "": 3 "exactly8": 4]
+    print(counts[built])
+    print(counts[short])
+    print(counts[empty])
+    print(counts["exactly" + "8"])
+}

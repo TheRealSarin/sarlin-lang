@@ -1,0 +1,15 @@
+var speed float32 = 5.5
+var lives uint8 = 3
+
+func add(a int32, b int32) int32 {
+    return a + b
+}
+
+func main() {
+    local var result int32 = add(5, 10)
+    local var alive bool = true
+    local var name string = "John Smith"
+    print(result)
+    print(alive)
+    print(name)
+}

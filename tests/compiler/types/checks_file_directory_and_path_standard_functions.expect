@@ -1,0 +1,2 @@
+test: checks_file_directory_and_path_standard_functions
+check: ok

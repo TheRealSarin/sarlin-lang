@@ -1,0 +1,1 @@
+func main() { local var a int8 = -128 local var b int16 = -32768 local var c int32 = -2147483648 local var d int64 = -9223372036854775808 }

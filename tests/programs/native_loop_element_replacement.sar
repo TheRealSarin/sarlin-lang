@@ -1,0 +1,78 @@
+callable Replace(values Item[])
+
+var shared Item[] = []
+
+class Item {
+    var name string = "item"
+
+    func label() string {
+        return name + "!"
+    }
+}
+
+func make(name string) Item {
+    return Item.new(name: name + "")
+}
+
+func replace_first(values Item[]) {
+    values[0] = make("replaced")
+}
+
+func replace_shared() {
+    shared[0] = make("shared replaced")
+}
+
+func nested_replace(values Item[]) {
+    replace_first(values)
+}
+
+func total(values Item[]) int64 {
+    local var count int64 = 0
+    for item in values {
+        if item.label() != "" {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+func main() {
+    local var items Item[] = [make("a"), make("b")]
+    for item in items {
+        items[0] = make("direct")
+        print(item.label())
+    }
+
+    items = [make("c"), make("d")]
+    for item in items {
+        replace_first(items)
+        print(item.label())
+    }
+
+    items = [make("e"), make("f")]
+    for item in items {
+        nested_replace(items)
+        print(item.label())
+    }
+
+    shared = [make("g"), make("h")]
+    for item in shared {
+        replace_shared()
+        print(item.label())
+    }
+
+    local var action Replace = replace_first
+    items = [make("i"), make("j")]
+    for item in items {
+        action(items)
+        print(item.label())
+    }
+
+    local var words string[] = ["k" + "", "l" + ""]
+    for word in words {
+        words[1] = "m" + ""
+        print(word + "?")
+    }
+
+    print(total(items))
+}

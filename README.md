@@ -5,7 +5,7 @@ Sarlin is an experimental general-purpose programming language designed to be ea
 I wanted to learn more about compilers, how they work and if I could make one. I also wanted a language that could do things the way I want it. 
 So I made Sarlin. Sarlin is an acronym for my name, Florin Sarca and it's close enough to Starling to make me make the S out of birds for the logo. 
 
-It's quite a decent little thing and thought why not share it with people
+It's quite a decent little thing and thought why not share it with people. The compiler and the runtime every program links with are written in Sarlin itself, and all of it is in this repository.
 
 ```sarlin
 func greet(name string) string {
@@ -19,7 +19,7 @@ func main() {
 
 Sarlin includes explicit numeric types, strings with escape sequences, a `TextBuilder` for building text in place, raw bytes as `uint8[]` with exact binary output, arrays, dictionaries, functions, classes assembled from reusable defines, callables, signals, checked arithmetic, random numbers, basic TCP networking, project-wide source files, direct calls into C libraries by importing their headers (structs, pointers, callbacks, unions, variadic functions and macros included, with libraries linked or built from source through `sarlin.project`), and embedded C, C++, and Rust functions. Memory is managed without a garbage collector: every value has a single owner that the compiler checks, and threads started with `run` and `together` cannot share data, so programs are free of data races.
 
-Sarlin is still experimental. Its syntax and behaviour may change before a stable release, and it is not yet intended for production use.
+Sarlin is still experimental. Its syntax and behaviour may change before a stable release, and it is not yet intended for production use. [Why Sarlin, and when not to use it](docs/why-sarlin.md) says plainly what it is good at and what is missing.
 
 ## Download
 
@@ -58,6 +58,8 @@ Run `sarlin --help` to see all compiler commands. Passing a source file or proje
 Native builds are optimized by default. Add `--debug` for an unoptimized build with debug information, or `--output <path>` to choose the executable location.
 
 Builds target a baseline processor of their architecture so the executable runs on any machine of that kind. Add `--cpu native` to optimize for the machine doing the build, or name a target such as `--cpu x86-64-v3` or `--cpu znver4` to use its instructions on every machine that supports them. The executable may not start on older processors. `--cpu baseline` keeps the default.
+
+To see what the compiler gives LLVM, run `sarlin build <file-or-project> --emit-llvm`. It writes the program and the runtime functions it uses as LLVM IR instead of an executable; `--output <path>` names the file.
 
 ## Upgrading
 
@@ -113,30 +115,37 @@ Plug 'TheRealSarin/sarlin-editors', { 'rtp': 'vim' }
 
 lazy.nvim and manual installation are covered in [the editor repository README](https://github.com/TheRealSarin/sarlin-editors#vim-and-neovim), which also holds the extension source.
 
-## Compiler development
+## Building from source
 
-Since 0.1.8 the compiler that is released is written in Sarlin, in `selfhost/`. The Rust compiler in `src/` builds it once, then it builds itself; both must read, check and build every program the same way, and the Sarlin compiler must build itself to the same bytes on every platform. Only the C runtime that programs link with is written in C. See [selfhost/README.md](selfhost/README.md).
-
-The repository keeps Rust formatting, Clippy, native runtime regressions, C warnings, platform builds, and the Sarlin compiler's own build and tests on every platform as CI gates. On Linux or macOS, run the full Sarlin/Rust benchmark comparison with:
+The compiler is an ordinary Sarlin project, so building it takes an installed Sarlin release and clang. There is nothing else to install.
 
 ```sh
-./benchmarks/run.sh
+git clone https://github.com/TheRealSarin/sarlin-lang.git
+cd sarlin-lang
+sarlin build . -o stage1
+./stage1 build . -o stage2
+./stage2 build . -o stage3
+cmp stage2 stage3
 ```
 
-Pass benchmark names to run a subset, or use `./benchmarks/run.sh --build-only` to validate every benchmark without executing the workloads.
+The installed release builds the first stage, and the compiler then builds itself. The last two stages must be the same byte for byte. [docs/bootstrapping.md](docs/bootstrapping.md) says which release can build the current source, and what to do without one.
+
+| Folder | Contents |
+| --- | --- |
+| `source/` | The compiler |
+| `runtime/` | The runtime that is built into every program |
+| `tests/` | The test programs and the tests that run them |
+| `tools/` | Development tools, written in Sarlin |
+| `docs/` | Guides for people working with or on the compiler |
 
 ## Documentation
 
-Read the current language guide and standard-library reference at [sarlin-lang.org](https://sarlin-lang.org/).
+The language guide and standard library reference are at [sarlin-lang.org](https://sarlin-lang.org/). The guides in this repository are listed in [docs/README.md](docs/README.md); start with [docs/architecture.md](docs/architecture.md) to find your way around the compiler.
 
-## Issues and source availability
+## Contributing
 
-Use the [public issue tracker](https://github.com/TheRealSarin/sarlin-lang/issues) for bugs and feature requests. The compiler source and development history remain private; public releases contain the compiler executable and license texts.
+Bug reports, ideas and pull requests are welcome. I started this by myself as a passion project, and I would like it to be something other people can shape too. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to set up, what a change needs and how it is reviewed. Bugs and feature requests go in the [issue tracker](https://github.com/TheRealSarin/sarlin-lang/issues).
 
 ## License
 
-Released binaries and the public distribution repository are available under your choice of the [MIT License](https://github.com/TheRealSarin/sarlin-lang/blob/main/LICENSE-MIT) or the [Apache License 2.0](https://github.com/TheRealSarin/sarlin-lang/blob/main/LICENSE-APACHE): `MIT OR Apache-2.0`.
-
-## Contributions
-
-At the moment I am working on it by myself, not quite sure what I should do in the future, if it gets a huge comunity one day I will probably make the compiler open-source as well so people can contribute. But for now it is a passion project
+The source, the released binaries and the documentation are available under your choice of the [MIT License](LICENSE-MIT) or the [Apache License 2.0](LICENSE-APACHE): `MIT OR Apache-2.0`.

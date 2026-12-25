@@ -1,0 +1,8 @@
+test: runtime_and_literal_string_hashes_agree
+build: ok
+exit: 0
+stdout:
+|1
+|2
+|3
+|4

@@ -1,0 +1,3 @@
+func main() {
+    print(file.read("build/this_file_must_not_exist.sarlin-test"))
+}

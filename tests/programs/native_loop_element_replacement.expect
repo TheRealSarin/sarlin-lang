@@ -1,0 +1,17 @@
+test: loop_values_survive_element_replacement_in_the_body
+build: ok
+exit: 0
+stdout:
+|a!
+|b!
+|c!
+|d!
+|e!
+|f!
+|g!
+|h!
+|i!
+|j!
+|k?
+|m?
+|2

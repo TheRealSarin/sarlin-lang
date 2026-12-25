@@ -1,0 +1,20 @@
+#### Tests the Time standard type, duration literals, timer conditions, and local formatting.
+
+func main() {
+    local var countdown Time = Time.countdown(10)
+    print(countdown.remaining)
+    countdown.start()
+    while countdown {
+    }
+    print(countdown.finished)
+    print(countdown.elapsed)
+
+    local var stopwatch Time = Time.stopwatch(01:00:000)
+    stopwatch.start()
+    stopwatch.pause()
+    print(stopwatch.paused)
+    stopwatch.resume()
+    stopwatch.stop()
+    print(stopwatch.running)
+    print(Time.get_local("DD/MON/YYYY HH:MIN:SS.MS").length)
+}

@@ -1,0 +1,28 @@
+test: the_system_library_reaches_processes_folders_and_files
+build: ok
+exit: 3
+error: no line end, then more
+stdout:
+|true
+|true
+|true
+|true
+|0
+|false
+|0
+|a b
+|true
+|0
+|7
+|true
+|true
+|true
+|true
+|false
+|first
+|false
+|true
+|false
+|false
+|true
+|true true 137

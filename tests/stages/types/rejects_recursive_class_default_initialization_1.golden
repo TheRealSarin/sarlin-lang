@@ -1,0 +1,1 @@
+error 1:30:29-1:40:39 class default initialization is recursive: 'Node' constructs 'Node' while that initialization is already active

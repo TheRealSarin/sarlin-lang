@@ -1,0 +1,7 @@
+external Rust func rust_subtract(left int32, right int32) int32
+    return left - right;
+end external
+
+func main() {
+    print(rust_subtract(50, 8))
+}

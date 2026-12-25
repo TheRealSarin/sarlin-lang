@@ -1,0 +1,3 @@
+test: rejects_a_variable_and_function_with_the_same_name
+check: fails
+message-contains: global name 'name_change' is already declared

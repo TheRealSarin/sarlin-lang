@@ -1,0 +1,5 @@
+test: integers_that_do_not_fit_stop_the_program
+build: ok
+exit: 1
+error: runtime error: 18446744073709551615 does not fit in int64, which holds -9223372036854775808 to 9223372036854775807
+stdout:

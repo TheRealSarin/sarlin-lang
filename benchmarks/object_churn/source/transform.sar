@@ -1,0 +1,23 @@
+#### Position and velocity advanced once per update.
+
+define Transform {
+    var x int64 = 0
+    var y int64 = 0
+    var vx int64 = 1
+    var vy int64 = 1
+
+    func step() {
+        x = x + vx
+        y = y + vy
+
+        if x > 1000 {
+            x = 1000
+            vx = 0 - vx
+        }
+
+        if y > 1000 {
+            y = 1000
+            vy = 0 - vy
+        }
+    }
+}

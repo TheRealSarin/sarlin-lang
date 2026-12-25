@@ -1,0 +1,417 @@
+## The types the type checker works with.
+##
+## Every type is stored once in TYPES and named by its position there, its type id. So
+## two types are the same exactly when their ids are equal, and a type that holds other
+## types, such as an array, points at their ids. NO_TYPE stands for no type at all
+## Function types (a callable's or a signal's) are kept the same way in a
+## table of signatures.
+
+const NO_TYPE int32 = -1
+
+## Kinds of type. The first sixteen are the types written by name, and their type ids
+## are their kinds.
+const TYPE_INT8 uint8 = 0
+const TYPE_INT16 uint8 = 1
+const TYPE_INT32 uint8 = 2
+const TYPE_INT64 uint8 = 3
+const TYPE_UINT8 uint8 = 4
+const TYPE_UINT16 uint8 = 5
+const TYPE_UINT32 uint8 = 6
+const TYPE_UINT64 uint8 = 7
+const TYPE_FLOAT32 uint8 = 8
+const TYPE_FLOAT64 uint8 = 9
+const TYPE_BOOL uint8 = 10
+const TYPE_STRING uint8 = 11
+const TYPE_TIME uint8 = 12
+const TYPE_CONNECTION uint8 = 13
+const TYPE_TEXT_BUILDER uint8 = 14
+const TYPE_SERVER uint8 = 15
+## ARRAY: first is the element; length is its fixed length or -1
+const TYPE_ARRAY uint8 = 16
+## DICTIONARY: first is the key, second the value; length is its fixed length or -1
+const TYPE_DICTIONARY uint8 = 17
+## CLASS, DEFINE, NAMESPACE, SHAPE: the name says which one
+const TYPE_CLASS uint8 = 18
+const TYPE_DEFINE uint8 = 19
+const TYPE_NAMESPACE uint8 = 20
+const TYPE_SHAPE uint8 = 21
+## CALLABLE, SIGNAL: first is a signature
+const TYPE_CALLABLE uint8 = 22
+const TYPE_SIGNAL uint8 = 23
+## JOB: first is the result type, or NO_TYPE for a job that returns nothing
+const TYPE_JOB uint8 = 24
+
+## The names of the types written by name, and of the kinds whose name is fixed.
+var TYPE_NAMES string[] = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "bool", "string", "Time", "Connection", "TextBuilder", "Server", "array", "dictionary", "", "", "", "", "callable", "signal", "job"]
+
+class TypeTable {
+    var kinds uint8[] = []
+    var firsts int32[] = []
+    var seconds int32[] = []
+    var lengths int64[] = []
+    var names string[] = []
+    ## Each stored type by its parts, so a type is never stored twice. The common kinds
+    ## are found by a number made of their parts, or by their name, which is faster than
+    ## building the text key known uses for the rest.
+    var known dictionary[string, int32] = []
+    var known_arrays dictionary[int64, int32] = []
+    var known_dictionaries dictionary[int64, int32] = []
+    var known_jobs dictionary[int32, int32] = []
+    var known_callables dictionary[int32, int32] = []
+    var known_signals dictionary[int32, int32] = []
+    var known_classes dictionary[string, int32] = []
+    var known_defines dictionary[string, int32] = []
+    var known_namespaces dictionary[string, int32] = []
+    var known_shapes dictionary[string, int32] = []
+
+    ## A signature is its parameters, a run of parameter_types, and its return type.
+    var parameter_starts int32[] = []
+    var parameter_counts int32[] = []
+    var parameter_types int32[] = []
+    var return_types int32[] = []
+    var known_signatures dictionary[string, int32] = []
+
+    ## The type with these parts, stored the first time it is asked for.
+    func type_of(kind uint8, first int32, second int32, length int64, name string) int32 {
+        if kinds.is_empty() {
+            prepare()
+        }
+        # The types written by name were stored first, so their ids are their kinds.
+        if kind <= 15 and first == NO_TYPE and second == NO_TYPE and length == -1 and name.length == 0 {
+            return kind
+        }
+        local const key string = "" + kind + ":" + first + ":" + second + ":" + length + ":" + name
+        if known.contains(key) {
+            return known[key]
+        }
+        local const id int32 = store(kind, first, second, length, name)
+        known[key] = id
+        return id
+    }
+
+    ## Adds a type with these parts and gives its id.
+    func store(kind uint8, first int32, second int32, length int64, name string) int32 {
+        if kinds.is_empty() {
+            prepare()
+        }
+        local const id int32 = kinds.length
+        kinds.add(kind)
+        firsts.add(first)
+        seconds.add(second)
+        lengths.add(length)
+        names.add(name)
+        return id
+    }
+
+    ## The type of kind with only a first part, kept in by_first.
+    func type_by_first(kind uint8, first int32, by_first dictionary[int32, int32]) int32 {
+        if by_first.contains(first) {
+            return by_first[first]
+        }
+        local const id int32 = store(kind, first, NO_TYPE, -1, "")
+        by_first[first] = id
+        return id
+    }
+
+    ## The type of kind with only a name, kept in by_name.
+    func type_by_name(kind uint8, name string, by_name dictionary[string, int32]) int32 {
+        if by_name.contains(name) {
+            return by_name[name]
+        }
+        local const id int32 = store(kind, NO_TYPE, NO_TYPE, -1, name)
+        by_name[name] = id
+        return id
+    }
+
+    ## Stores the types written by name, so their ids are their kinds.
+    func prepare() {
+        local var kind int64 = 0
+        while kind <= 15 {
+            local const key string = "" + kind + ":-1:-1:-1:"
+            kinds.add(kind)
+            firsts.add(NO_TYPE)
+            seconds.add(NO_TYPE)
+            lengths.add(-1)
+            names.add("")
+            known[key] = kind
+            kind = kind + 1
+        }
+    }
+
+    func array_of(element int32, length int64) int32 {
+        if element < 0 or element >= 1073741824 or length >= 4294967295 {
+            return type_of(TYPE_ARRAY, element, NO_TYPE, length, "")
+        }
+        local const key int64 = element * 4294967296 + length + 1
+        if known_arrays.contains(key) {
+            return known_arrays[key]
+        }
+        local const id int32 = store(TYPE_ARRAY, element, NO_TYPE, length, "")
+        known_arrays[key] = id
+        return id
+    }
+
+    func dictionary_of(key int32, value int32, length int64) int32 {
+        if key < 0 or key >= 1048576 or value < 0 or value >= 1048576 or length >= 4194303 {
+            return type_of(TYPE_DICTIONARY, key, value, length, "")
+        }
+        local const parts int64 = (key * 1048576 + value) * 4194304 + length + 1
+        if known_dictionaries.contains(parts) {
+            return known_dictionaries[parts]
+        }
+        local const id int32 = store(TYPE_DICTIONARY, key, value, length, "")
+        known_dictionaries[parts] = id
+        return id
+    }
+
+    func named(kind uint8, name string) int32 {
+        if kind == TYPE_CLASS {
+            return type_by_name(kind, name, known_classes)
+        }
+        if kind == TYPE_DEFINE {
+            return type_by_name(kind, name, known_defines)
+        }
+        if kind == TYPE_NAMESPACE {
+            return type_by_name(kind, name, known_namespaces)
+        }
+        if kind == TYPE_SHAPE {
+            return type_by_name(kind, name, known_shapes)
+        }
+        return type_of(kind, NO_TYPE, NO_TYPE, -1, name)
+    }
+
+    func job_of(result int32) int32 {
+        return type_by_first(TYPE_JOB, result, known_jobs)
+    }
+
+    func callable_of(signature int32) int32 {
+        return type_by_first(TYPE_CALLABLE, signature, known_callables)
+    }
+
+    func signal_of(signature int32) int32 {
+        return type_by_first(TYPE_SIGNAL, signature, known_signals)
+    }
+
+    ## The signature with these parameter types and return type, stored once.
+    func signature_of(parameters int32[], return_type int32) int32 {
+        local var key string = "" + return_type + ":"
+        for parameter in parameters {
+            key = key + parameter + ","
+        }
+        if known_signatures.contains(key) {
+            return known_signatures[key]
+        }
+        local const id int32 = parameter_starts.length
+        parameter_starts.add(parameter_types.length)
+        parameter_counts.add(parameters.length)
+        for parameter in parameters {
+            parameter_types.add(parameter)
+        }
+        return_types.add(return_type)
+        known_signatures[key] = id
+        return id
+    }
+
+    ## The parameter types of a signature.
+    func parameters_of(signature int32) int32[] {
+        local var found int32[] = []
+        local var index int32 = 0
+        while index < parameter_counts[signature] {
+            found.add(parameter_types[parameter_starts[signature] + index])
+            index = index + 1
+        }
+        return found
+    }
+
+    ## A type's name.
+    func name(type_id int32) string {
+        local const kind uint8 = kinds[type_id]
+        if kind >= TYPE_CLASS and kind <= TYPE_SHAPE {
+            return names[type_id]
+        }
+        return TYPE_NAMES[kind]
+    }
+
+    ## A type as it is written: int32[], job[string].
+    func describe(type_id int32) string {
+        local const kind uint8 = kinds[type_id]
+        if kind == TYPE_ARRAY {
+            if lengths[type_id] < 0 {
+                return describe(firsts[type_id]) + "[]"
+            }
+            return describe(firsts[type_id]) + "[" + lengths[type_id] + "]"
+        }
+        if kind == TYPE_DICTIONARY {
+            local const pair string = "dictionary[" + describe(firsts[type_id]) + ", " + describe(seconds[type_id])
+            if lengths[type_id] < 0 {
+                return pair + "]"
+            }
+            return pair + ", " + lengths[type_id] + "]"
+        }
+        if kind == TYPE_JOB and firsts[type_id] != NO_TYPE {
+            return "job[" + describe(firsts[type_id]) + "]"
+        }
+        return name(type_id)
+    }
+
+    ## A signature as it is written: (int32, string) bool.
+    func describe_signature(signature int32) string {
+        local var text string = "("
+        local var index int32 = 0
+        while index < parameter_counts[signature] {
+            if index > 0 {
+                text = text + ", "
+            }
+            text = text + describe(parameter_types[parameter_starts[signature] + index])
+            index = index + 1
+        }
+        text = text + ")"
+        if return_types[signature] != NO_TYPE {
+            text = text + " " + describe(return_types[signature])
+        }
+        return text
+    }
+
+    func is_integer(type_id int32) bool {
+        return type_id != NO_TYPE and kinds[type_id] <= TYPE_UINT64
+    }
+
+    func is_float(type_id int32) bool {
+        return type_id != NO_TYPE and (kinds[type_id] == TYPE_FLOAT32 or kinds[type_id] == TYPE_FLOAT64)
+    }
+
+    func is_numeric(type_id int32) bool {
+        return type_id != NO_TYPE and kinds[type_id] <= TYPE_FLOAT64
+    }
+
+    func is_array(type_id int32) bool {
+        return type_id != NO_TYPE and kinds[type_id] == TYPE_ARRAY
+    }
+
+    func is_dictionary(type_id int32) bool {
+        return type_id != NO_TYPE and kinds[type_id] == TYPE_DICTIONARY
+    }
+
+    func contains_job(type_id int32) bool {
+        local const kind uint8 = kinds[type_id]
+        if kind == TYPE_JOB {
+            return true
+        }
+        if kind == TYPE_ARRAY {
+            return contains_job(firsts[type_id])
+        }
+        if kind == TYPE_DICTIONARY {
+            return contains_job(firsts[type_id]) or contains_job(seconds[type_id])
+        }
+        return false
+    }
+
+    ## How many bits an integer type has.
+    func integer_bits(type_id int32) int64 {
+        local const kind uint8 = kinds[type_id]
+        if kind == TYPE_INT8 or kind == TYPE_UINT8 {
+            return 8
+        }
+        if kind == TYPE_INT16 or kind == TYPE_UINT16 {
+            return 16
+        }
+        if kind == TYPE_INT32 or kind == TYPE_UINT32 {
+            return 32
+        }
+        return 64
+    }
+
+    func is_signed(type_id int32) bool {
+        return kinds[type_id] <= TYPE_INT64
+    }
+
+    ## Whether every value of the integer type source also fits in this integer type.
+    func holds_every_integer_of(type_id int32, source int32) bool {
+        if not is_integer(type_id) or not is_integer(source) {
+            return true
+        }
+        if is_signed(type_id) and not is_signed(source) {
+            return integer_bits(type_id) > integer_bits(source)
+        }
+        if not is_signed(type_id) and is_signed(source) {
+            return false
+        }
+        return integer_bits(type_id) >= integer_bits(source)
+    }
+
+    ## Orders numeric types from narrowest to widest: any float is wider than any
+    ## integer, and more bits are wider than fewer.
+    func numeric_rank(type_id int32) int64 {
+        local const kind uint8 = kinds[type_id]
+        if kind == TYPE_FLOAT32 {
+            return 1032
+        }
+        if kind == TYPE_FLOAT64 {
+            return 1064
+        }
+        if is_integer(type_id) {
+            return integer_bits(type_id)
+        }
+        return 0
+    }
+
+    ## The wider of two numeric types, the first when they are equally wide. A type that
+    ## is not numeric is returned as it is, so the caller can report it.
+    func wider_type(first int32, second int32) int32 {
+        if first == NO_TYPE {
+            return second
+        }
+        if second == NO_TYPE {
+            return first
+        }
+        if not is_numeric(first) {
+            return first
+        }
+        if not is_numeric(second) or numeric_rank(second) > numeric_rank(first) {
+            return second
+        }
+        return first
+    }
+
+    ## The type two operands are combined in: the wider one, or for an unsigned and a
+    ## signed integer a signed type that holds every value of both, when there is one.
+    func operand_type(left int32, right int32) int32 {
+        if is_integer(left) and is_integer(right) and is_signed(left) != is_signed(right) {
+            local var unsigned_bits int64 = integer_bits(left)
+            local var signed_bits int64 = integer_bits(right)
+            if is_signed(left) {
+                unsigned_bits = integer_bits(right)
+                signed_bits = integer_bits(left)
+            }
+            if unsigned_bits < 64 {
+                local var bits int64 = unsigned_bits * 2
+                if signed_bits > bits {
+                    bits = signed_bits
+                }
+                if bits == 16 {
+                    return TYPE_INT16
+                }
+                if bits == 32 {
+                    return TYPE_INT32
+                }
+                return TYPE_INT64
+            }
+        }
+        return wider_type(left, right)
+    }
+}
+
+## The one table of types.
+var TYPES TypeTable = TypeTable.new()
+
+## The type written by name, such as int32 or Time, or NO_TYPE for any other name.
+func primitive_type(name string) int32 {
+    local var kind int32 = 0
+    while kind <= TYPE_SERVER {
+        if TYPE_NAMES[kind] == name {
+            return TYPES.type_of(kind, NO_TYPE, NO_TYPE, -1, "")
+        }
+        kind = kind + 1
+    }
+    return NO_TYPE
+}

@@ -1,0 +1,1 @@
+class Item { const name string = "item" var count int32 = 0 } func main() { local var item Item = Item.new() item.name = "other" item.count = "wrong" }

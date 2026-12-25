@@ -1,0 +1,1 @@
+func main() { local var text string = "12" local var a int8 = text.to_int8() local var b uint32 = text.to_uint32() local var c float32 = text.to_float32() print(a) print(b) print(c) }

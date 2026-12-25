@@ -1,0 +1,4 @@
+func main() {
+    local var text string = "abc"
+    print(text.to_int32())
+}

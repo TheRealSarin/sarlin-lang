@@ -1,0 +1,10 @@
+test: program_while_valid
+build: ok
+exit: 0
+stdout:
+|1
+|2
+|4
+|5
+|6
+|7

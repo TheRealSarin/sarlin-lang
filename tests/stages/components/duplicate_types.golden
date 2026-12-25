@@ -1,0 +1,4 @@
+error 2:10:43-2:14:47 type 'Step' is already declared
+error 4:8:114-4:14:120 type 'Health' is already declared
+error 5:7:152-5:11:156 type 'Step' is already declared
+error 7:7:224-7:13:230 type 'Player' is already declared

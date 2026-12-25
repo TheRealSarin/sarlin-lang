@@ -1,0 +1,73 @@
+## The functions of the standard library that only take and give plain values: the
+## types of their parameters, then "->" and the type they give, if any. The runtime has
+## each one as sarlin_<namespace>_<name>.
+var LIBRARY_FUNCTIONS dictionary[string, string] = [
+    "file.exists": "string->bool" "file.read": "string->string" "file.write": "string,string->"
+    "file.append": "string,string->" "file.append_line": "string,string->" "file.ensure": "string->"
+    "file.remove": "string->" "file.read_bytes": "string->uint8[]" "file.write_bytes": "string,uint8[]->"
+    "file.size": "string->uint64" "file.rename": "string,string->bool"
+    "file.set_mode": "string,int32->bool" "file.is_link": "string->bool"
+    "directory.exists": "string->bool" "directory.create": "string->" "directory.ensure": "string->"
+    "directory.remove": "string->" "directory.list": "string->string[]" "directory.current": "->string"
+    "directory.temporary": "->string"
+    "path.join": "string,string->string" "path.name": "string->string" "path.extension": "string->string"
+    "path.parent": "string->string" "path.absolute": "string->string" "path.real": "string->string"
+    "system.arguments": "->string[]" "system.run": "string->int32" "system.exit": "int32->"
+    "system.error": "string->" "system.environment": "string->string"
+    "system.has_environment": "string->bool" "system.set_environment": "string,string->"
+    "system.platform": "->string" "system.architecture": "->string" "system.process_id": "->int64"
+    "system.sleep": "int64->" "system.executable_path": "->string"
+]
+
+func library_parameters(key string) string[] {
+    local const parameters string = LIBRARY_FUNCTIONS[key].split("->")[0]
+    if parameters.length == 0 {
+        return []
+    }
+    return parameters.split(",")
+}
+
+## The type a library function gives, or "" for none.
+func library_result(key string) string {
+    return LIBRARY_FUNCTIONS[key].split("->")[1]
+}
+
+func library_native(name string) int32 {
+    if name == "string[]" {
+        return NATIVE.with_depth(NATIVE.from_name("string"), 1)
+    }
+    if name == "uint8[]" {
+        return NATIVE.bytes_type()
+    }
+    return NATIVE.from_name(name)
+}
+
+## Every library function as the runtime defines it.
+func library_declarations() string[] {
+    local var lines string[] = []
+    for key in LIBRARY_FUNCTIONS.keys() {
+        local var parameters string[] = []
+        for parameter in library_parameters(key) {
+            parameters.add(library_llvm(parameter))
+        }
+        local var result string = "void"
+        if library_result(key).length > 0 {
+            result = library_llvm(library_result(key))
+        }
+        lines.add("declare " + result + " @sarlin_" + key.replace(".", "_") + "(" + joined(parameters, ", ") + ")\n")
+    }
+    return lines
+}
+
+func library_llvm(name string) string {
+    if name == "bool" {
+        return "i8"
+    }
+    if name == "int32" {
+        return "i32"
+    }
+    if name == "int64" or name == "uint64" {
+        return "i64"
+    }
+    return "ptr"
+}

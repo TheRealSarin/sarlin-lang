@@ -1,0 +1,1 @@
+class Box { var size int32 = 0 func grow() { local const step int32 = 1 while size < 3 { local const step int32 = 2 local const size int32 = 0 } } } func main() {}

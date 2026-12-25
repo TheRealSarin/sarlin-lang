@@ -1,0 +1,2 @@
+signal changed(value int32
+func main() {}

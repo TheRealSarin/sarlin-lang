@@ -1,0 +1,17 @@
+test: program_native_standard_library_files
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|true
+|first second third
+|
+|19
+|["notes.txt", "other.log"]
+|notes.txt
+|txt
+|build/sarlin_standard_library_test/nested
+|true
+|false
+|false

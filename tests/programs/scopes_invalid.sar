@@ -1,0 +1,7 @@
+var score int32 = 100
+const limit int32 = 10
+
+func main() {
+    local var score int32 = 5
+    limit = 20
+}

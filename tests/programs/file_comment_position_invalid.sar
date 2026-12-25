@@ -1,0 +1,6 @@
+var value int32 = 100
+
+#### This is too late because a declaration already appeared.
+func main() {
+    print(value)
+}

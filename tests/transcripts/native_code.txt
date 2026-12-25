@@ -1,0 +1,176 @@
+# C sources built with a project: include folders, macros, links and the cache of objects.
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> include: c/include
+> native: c/*.c
+> macro: SCALE=3 EXTRA
+> link: m lib/extra.o
+> link windows: gdi32
+write native/c/include/offset.h
+> #define OFFSET 1
+write native/c/scale.c
+> #include "offset.h"
+> #include <math.h>
+> int scaled(int value) {
+> #ifdef EXTRA
+>     return (int)sqrt((double)(value * value)) * SCALE + OFFSET;
+> #else
+>     return 0;
+> #endif
+> }
+write extra.c
+> int extra(void) { return 100; }
+write native/source/main.sar
+> external C func scaled_twice(value int32) int32
+>     int scaled(int value);
+>     int extra(void);
+>     return scaled(scaled(value)) + extra();
+> end external
+>
+> func main() {
+>     print(scaled_twice(2))
+> }
+object extra.c native/lib/extra.o
+cache first
+$ build native -o program
+| built native executable: program
+= 0
+% program
+| 122
+= 0
+objects
+| 1
+$ build native -o program
+| built native executable: program
+= 0
+% program
+| 122
+= 0
+objects
+| 1
+write native/c/scale.c
+> int scaled(int value) { return value +; }
+$- build native -o program
+= 1
+
+# Settings that are refused.
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> include: missing
+$ check native
+! native: error: sarlin.project names include folder 'missing', but 'native/missing' is not a folder
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> include: ../outside
+$ check native
+! native: error: sarlin.project line 3: 'include' path '../outside' must be relative to the project and stay inside it, using '/' between folders
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> include: /etc
+$ check native
+! native: error: sarlin.project line 3: 'include' path '/etc' must be relative to the project and stay inside it, using '/' between folders
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> native: c/*.h
+$ check native
+! native: error: sarlin.project names native sources 'c/*.h', but no file matches
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> native: c/*/*.c
+$ check native
+! native: error: native source pattern 'c/*/*.c' may use '*' only in the file name
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> native: c/*a*.c
+$ check native
+! native: error: native source pattern 'c/*a*.c' may use '*' only once
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> native: missing/*.c
+$ check native
+! native: error: could not read native source folder 'native/missing': No such file or directory (os error 2)
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> native: c/none.c
+$ check native
+! native: error: sarlin.project names native sources 'c/none.c', but no file matches
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> macro: 9LIVES
+$ check native
+! native: error: sarlin.project line 3: '9LIVES' is not a macro; write NAME or NAME=VALUE with letters, digits, '_', '.', '+' and '-'
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> macro: NAME=$(rm)
+$ check native
+! native: error: sarlin.project line 3: 'NAME=$(rm)' is not a macro; write NAME or NAME=VALUE with letters, digits, '_', '.', '+' and '-'
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link: -Wl,evil
+$ check native
+! native: error: sarlin.project line 3: '-Wl,evil' is not a library name; use letters, digits, '_', '.', '+' and '-'
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link: lib/missing.a
+$ check native
+! native: error: sarlin.project links 'lib/missing.a', but 'native/lib/missing.a' is not a file
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link: framework Cocoa
+$ check native
+! native: error: sarlin.project line 3: frameworks only exist on macOS; write them on a 'link macos:' line
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link macos: framework
+$ check native
+! native: error: sarlin.project line 3: 'framework' needs a framework name after it
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link beos: x
+$ check native
+! native: error: sarlin.project line 3: unknown platform 'beos'; expected 'link linux', 'link windows' or 'link macos'
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> linker: x
+$ check native
+! native: error: sarlin.project line 3: unknown setting 'linker'; expected 'name', 'entry', 'language', 'require', 'include', 'link', 'native' or 'macro'
+= 1
+write native/sarlin.project
+> name: native
+> entry: source/main.sar
+> link: lib\x.a
+$ check native
+! native: error: sarlin.project line 3: 'link' path 'lib\x.a' must be relative to the project and stay inside it, using '/' between folders
+= 1

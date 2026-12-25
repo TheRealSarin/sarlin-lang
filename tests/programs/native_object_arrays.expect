@@ -1,0 +1,7 @@
+test: object_arrays_print_every_element
+build: ok
+exit: 0
+stdout:
+|[<object>, <object>]
+|2
+|7

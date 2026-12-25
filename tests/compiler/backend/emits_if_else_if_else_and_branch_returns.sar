@@ -1,0 +1,1 @@
+func classify(value int32) int32 { if value > 75 { return 3 } else if value > 25 { return 2 } else { return 1 } } func main() { print(classify(50)) }

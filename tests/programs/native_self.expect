@@ -1,0 +1,14 @@
+test: self_refers_to_the_current_class_object
+build: ok
+exit: 0
+stdout:
+|16
+|16
+|true
+|false
+|32
+|true
+|0
+|16
+|116
+|false

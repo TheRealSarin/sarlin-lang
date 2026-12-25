@@ -1,0 +1,7 @@
+func main() {
+    local var encoded string = JSON.stringify("x")
+    local var pieces string[] = encoded.split("x")
+    local var malformed string = pieces[0] + "unterminated"
+    local var rows string[][] = CSV.parse(malformed)
+    print(rows)
+}

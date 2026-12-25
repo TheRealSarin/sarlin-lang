@@ -1,0 +1,5 @@
+test: combines_dictionary_read_add_write_into_one_lookup_for_call_free_operands
+check: ok
+section: define void @update
+count: 1 @sarlin_dictionary_get_string(
+count: 0 @sarlin_dictionary_set(

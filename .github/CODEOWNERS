@@ -1,0 +1,14 @@
+# The owner approves every pull request for now. When maintainers join, areas move to
+# them here; the lines below the first stay with the owner.
+* @TheRealSarin
+
+/.github/ @TheRealSarin
+/runtime/ @TheRealSarin
+/tools/ @TheRealSarin
+/source/upgrade.sar @TheRealSarin
+/source/packages.sar @TheRealSarin
+/source/sha256.sar @TheRealSarin
+/source/platform.sar @TheRealSarin
+/LICENSE* @TheRealSarin
+/GOVERNANCE.md @TheRealSarin
+/SECURITY.md @TheRealSarin

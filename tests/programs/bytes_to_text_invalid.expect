@@ -1,0 +1,3 @@
+test: only_byte_arrays_convert_to_text
+build: fails
+error: 5:19: error: 'to_text' is only available on uint8[], found 'int32[]'

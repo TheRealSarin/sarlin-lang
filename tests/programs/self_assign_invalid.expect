@@ -1,0 +1,3 @@
+test: self_cannot_be_assigned_to
+build: fails
+error: 'self' cannot be assigned to

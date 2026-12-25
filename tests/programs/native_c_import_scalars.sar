@@ -1,0 +1,28 @@
+external C "c_headers/scalars.h"
+
+func main() {
+    print(negate_small(5))
+    print(wrap_byte(255))
+    print(add_short(1200, 34))
+    print(double_unsigned_short(30000))
+    print(add_points(40, 2))
+    print(half_unsigned(4000000000))
+    print(scale_long(123456))
+    print(top_bit())
+    print(scale_float(3.0))
+    print(divide(1.0, 4.0))
+    print(widen(2.25))
+    print(is_even(10))
+    print(invert(true))
+    print(MODE_IDLE)
+    print(MODE_STOP)
+    print(MODE_BACK)
+    print(mode_value(MODE_RUN))
+    print(LIMIT_LARGE)
+    print(text_length("sarlin"))
+    print(greeting(true))
+    print(greeting(false) + "!")
+    print(nothing() == "")
+    print(first_letter("A"))
+    print(huge(40))
+}

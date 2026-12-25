@@ -1,0 +1,6 @@
+#### The first Sarlin program compiled to native machine code.
+
+## Prints an integer from a native executable.
+func main() {
+    print(100)
+}

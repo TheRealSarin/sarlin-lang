@@ -1,0 +1,10 @@
+test: random_values_stay_inside_their_ranges
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|7
+|true
+|true
+|true

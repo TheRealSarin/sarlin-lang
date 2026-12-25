@@ -1,0 +1,6 @@
+func main() {
+    local var roll int32 = random_int(1, 6)
+    local var chance float32 = random_float()
+    print(roll)
+    print(chance)
+}

@@ -1,0 +1,3 @@
+test: integer_stores_do_not_warn_because_they_are_checked_when_the_program_runs
+check: ok
+no-warnings:

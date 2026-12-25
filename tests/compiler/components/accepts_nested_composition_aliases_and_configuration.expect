@@ -1,0 +1,2 @@
+test: accepts_nested_composition_aliases_and_configuration
+check: ok

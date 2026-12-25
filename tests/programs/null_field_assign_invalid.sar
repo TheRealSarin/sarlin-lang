@@ -1,0 +1,11 @@
+#### Assigning a field of a null object must stop the program with a runtime error.
+
+class Item {
+    var value int32 = 5
+}
+
+func main() {
+    local var item Item = null
+    item.value = 1
+    print("unreachable")
+}

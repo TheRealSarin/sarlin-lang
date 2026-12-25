@@ -1,0 +1,6 @@
+test: emits_global_array_initialization_and_cleanup
+check: ok
+ir: @scores = global ptr null
+ir: call ptr @sarlin_array_new
+ir: ptr @scores
+ir: call void @sarlin_array_release

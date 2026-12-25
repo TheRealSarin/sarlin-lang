@@ -1,0 +1,3 @@
+error 1:12:11-1:29:28 'take' only applies to arrays, dictionaries and class instances; 'int64' is always copied
+error 13:9:270-13:13:274 'data' cannot receive a result while a thread in this 'together' block uses it
+error 14:9:300-14:14:305 'other' cannot receive a result while a thread in this 'together' block uses it

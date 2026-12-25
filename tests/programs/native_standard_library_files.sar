@@ -1,0 +1,35 @@
+#### Exercises the text file, directory, and path standard-library namespaces.
+
+func main() {
+    local const root string = "build/sarlin_standard_library_test"
+    local const nested string = path.join(root, "nested")
+    local const notes string = path.join(nested, "notes.txt")
+    local const other string = path.join(nested, "other.log")
+
+    directory.create(root)
+    directory.ensure(nested)
+    print(directory.exists(root))
+    print(directory.exists(nested))
+
+    file.write(notes, "first")
+    file.append(notes, " second")
+    file.append_line(notes, " third")
+    file.ensure(other)
+
+    print(file.exists(notes))
+    print(file.read(notes))
+    print(file.size(notes))
+    print(directory.list(nested))
+
+    print(path.name(notes))
+    print(path.extension(notes))
+    print(path.parent(notes))
+    print(path.absolute(notes).ends_with(notes))
+
+    file.remove(notes)
+    file.remove(other)
+    directory.remove(nested)
+    directory.remove(root)
+    print(file.exists(notes))
+    print(directory.exists(root))
+}

@@ -1,0 +1,1 @@
+func signed(left int32, right int32) int32 { return left * right + left - right } func unsigned(left uint64, right uint64) uint64 { return left * right + left - right } func main() { print(signed(2, 3)) print(unsigned(2, 3)) }

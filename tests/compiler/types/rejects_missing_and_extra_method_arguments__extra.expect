@@ -1,0 +1,3 @@
+test: rejects_missing_and_extra_method_arguments
+check: fails
+first: function 'total' expects 1 argument(s), but 3 were provided

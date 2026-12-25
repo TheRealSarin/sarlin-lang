@@ -1,0 +1,8 @@
+#### Converting bytes that are not valid UTF-8 to text stops the program and names the position.
+
+func main() {
+    local var data uint8[] = file.read_bytes("build/bytes_utf8_case.bin")
+    print(data.length)
+    print(data.to_text())
+    print("unreachable")
+}

@@ -1,0 +1,19 @@
+diff --git a/notes.md b/notes.md
+new file mode 100644
+index 0000000..68c19c3
+--- /dev/null
++++ b/notes.md
+@@ -0,0 +1 @@
++ab
+diff --git a/source/main.sar b/source/main.sar
+index c9f8afd..96e2bd2 100644
+--- a/source/main.sar
++++ b/source/main.sar
+@@ -2 +2,6 @@ func main() {
+-    print("a")
++    # ‮ flipped
++    print("a​")
++    local var а int64 = 1
++�
++++ b/fake.sar
++@@ -1 +1 @@

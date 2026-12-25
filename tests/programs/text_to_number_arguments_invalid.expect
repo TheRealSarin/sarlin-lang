@@ -1,0 +1,5 @@
+test: text_to_number_rejects_invalid_literals_and_calls
+build: fails
+error: function 'to_int32' expects 0 argument(s), but 1 were provided
+error: string has no member named 'to_int'
+error: string has no member named 'to_bool'

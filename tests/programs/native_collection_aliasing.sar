@@ -1,0 +1,57 @@
+#### Aliased and self-referential collection writes must keep refcounts balanced.
+
+class Counter {
+    var total int32 = 0
+    var label string = "c"
+    var tags string[] = ["t"]
+
+    func bump() {
+        total = total + 1
+        label = label + "!"
+        tags[0] = tags[0] + "?"
+    }
+
+    func name() string {
+        return label
+    }
+
+    func list() string[] {
+        return tags.duplicate()
+    }
+}
+
+func pick(values string[]) int32 {
+    values.add("pushed")
+    return 0
+}
+
+func main() {
+    local var counter Counter = Counter.new()
+    local var index int32 = 0
+    while index < 100 {
+        counter.bump()
+        counter.name()
+        counter.list()
+        index = index + 1
+    }
+    print(counter.total)
+    print(counter.label.length)
+    print(counter.tags[0].length)
+
+    local var values string[] = ["a", "b"]
+    values[pick(values)] = "written"
+    print(values)
+
+    local var pairs dictionary[string, string] = ["a": "x"]
+    pairs["a"] = pairs["a"] + "!"
+    pairs["a"] = pairs["a"]
+    print(pairs["a"])
+
+    local var lists dictionary[string, string[]] = ["k": ["v"]]
+    lists["k"] = lists["k"].duplicate()
+    print(lists["k"])
+
+    local var nested dictionary[string, dictionary[string, int32]] = ["outer": ["inner": 1]]
+    nested["outer"] = nested["outer"].duplicate()
+    print(nested["outer"]["inner"])
+}

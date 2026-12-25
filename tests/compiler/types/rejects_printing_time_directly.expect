@@ -1,0 +1,3 @@
+test: rejects_printing_time_directly
+check: fails
+message-contains: Time cannot be printed directly

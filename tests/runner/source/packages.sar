@@ -1,0 +1,369 @@
+#### Adding, removing and updating packages, collisions between them, and the commands that
+#### look packages up.
+
+func basics_manifest() string {
+    return "name: Basics\nentry: source/basics.sar\n"
+}
+
+func basics_source() string {
+    return "define Health { var current int32 = 1 }\n"
+}
+
+func package_tests() string[] {
+    return ["adds_the_newest_version_and_a_pinned_version", "adding_twice_changes_nothing", "adds_directly_from_a_github_repository", "removes_a_package_and_restores_the_manifest", "updates_every_package_to_its_newest_version", "resolves_transitive_requirements_into_one_flat_lock", "rejects_version_conflicts_and_cycles", "reports_missing_packages_and_bad_names_or_versions", "rejects_malformed_require_lines_with_line_numbers", "builds_and_runs_a_program_that_uses_a_package_class", "builds_offline_from_the_lock_and_refetches_a_missing_cache", "rejects_a_pinned_commit_that_cannot_be_fetched", "rejects_packages_that_contain_symbolic_links", "rejects_a_package_that_defines_main", "leaves_projects_without_requirements_alone", "diagnostics_inside_a_package_name_the_package", "collisions_reports_a_clean_project", "collisions_reports_duplicates_and_exits_with_failure", "adding_a_colliding_package_warns_but_succeeds", "collisions_flags_a_package_that_defines_main", "update_check_reports_one_newer_package", "update_check_reports_several_packages_in_manifest_order", "update_check_reports_when_nothing_is_newer", "update_check_handles_a_project_without_requires", "update_check_uses_version_tags_for_direct_github_requires", "update_check_changes_no_files_and_fetches_no_packages", "update_check_does_not_create_a_missing_lock", "update_check_accepts_the_option_before_or_after_the_project", "update_rejects_unknown_options", "check_option_is_rejected_by_other_commands", "search_lists_every_package_in_aligned_columns", "search_filters_by_name_and_description_ignoring_case", "search_handles_an_empty_index_and_bad_arguments", "search_sanitises_the_text_and_descriptions", "info_shows_the_details_of_a_package", "info_reports_missing_license_and_description", "info_compares_with_the_project_requirement", "info_works_without_a_project", "info_rejects_bad_requests", "list_reports_an_empty_project", "list_shows_availability_descriptions_and_direct_requires", "list_handles_one_package_without_a_catalogue", "list_uses_the_cached_index_when_the_nook_is_unreachable", "list_shows_names_and_versions_when_no_index_is_available", "old_indexes_without_a_catalogue_still_work", "a_catalogue_with_a_wrong_header_is_ignored", "discovery_commands_change_no_project_files_and_fetch_no_packages", "list_outside_a_project_points_to_package_search", "project_commands_outside_a_project_say_how_to_create_one"]
+}
+
+func run_package_test(setting Setting, name string, results Results) {
+    results.begin(name)
+    local var fixture Fixture = new_fixture(setting)
+    if name.starts_with("search_") or name.starts_with("info_") or name.starts_with("list_") or name.starts_with("old_") or name.starts_with("a_catalogue") or name.starts_with("discovery_") or name.starts_with("project_commands") {
+        run_discovery_test(name, fixture, results)
+    } else if name.starts_with("update_check") or name == "check_option_is_rejected_by_other_commands" or name == "update_rejects_unknown_options" {
+        run_update_check_test(name, fixture, results)
+    } else {
+        run_requirement_test(name, fixture, results)
+    }
+}
+
+func run_requirement_test(name string, fixture Fixture, results Results) {
+    if name == "adds_the_newest_version_and_a_pinned_version" {
+        local const old string = fixture.acras("0.2.0")
+        local const newest string = fixture.acras("0.10.0")
+        local const place string = fixture.repository("acras")
+        results.holds(succeeded(fixture.sarlin(["add", "acras"]), results), "added acras 0.10.0")
+        results.equal(fixture.manifest(), demo_project() + "require: acras 0.10.0\n")
+        results.equal(fixture.lock(), "sarlin-lock 1\nacras 0.10.0 " + place + " " + newest + "\n")
+        results.expect(file.exists(fixture.folder("cache/packages/acras-0.10.0-" + slice(newest, 0, 12) + "/source/player.sar")), "the package is not in the cache")
+        results.holds(succeeded(fixture.sarlin(["add", "acras@0.2.0"]), results), "changed acras from 0.10.0 to 0.2.0")
+        results.equal(fixture.manifest(), demo_project() + "require: acras 0.2.0\n")
+        results.equal(fixture.lock(), "sarlin-lock 1\nacras 0.2.0 " + place + " " + old + "\n")
+    } else if name == "adding_twice_changes_nothing" {
+        fixture.acras("0.3.0")
+        succeeded(fixture.sarlin(["add", "acras"]), results)
+        local const manifest string = fixture.manifest()
+        local const lock string = fixture.lock()
+        results.holds(succeeded(fixture.sarlin(["add", "acras"]), results), "already required")
+        results.equal(fixture.manifest(), manifest)
+        results.equal(fixture.lock(), lock)
+    } else if name == "adds_directly_from_a_github_repository" {
+        fixture.tool("1.0.0")
+        local const newest string = fixture.tool("1.1.0")
+        results.holds(succeeded(fixture.sarlin(["add", "github.com/owner/tool"]), results), "added acras_tool 1.1.0")
+        results.equal(fixture.manifest(), demo_project() + "require: acras_tool 1.1.0 https://github.com/owner/tool\n")
+        results.equal(fixture.lock(), "sarlin-lock 1\nacras_tool 1.1.0 https://github.com/owner/tool " + newest + "\n")
+        results.holds(succeeded(fixture.sarlin(["check", "."]), results), "checked")
+    } else if name == "removes_a_package_and_restores_the_manifest" {
+        fixture.acras("0.3.0")
+        succeeded(fixture.sarlin(["add", "acras"]), results)
+        results.holds(succeeded(fixture.sarlin(["remove", "acras"]), results), "removed acras")
+        results.equal(fixture.manifest(), demo_project())
+        results.expect(not fixture.has_lock(), "sarlin.lock must go")
+        results.holds(failed(fixture.sarlin(["remove", "acras"]), results), "'acras' is not required")
+    } else if name == "updates_every_package_to_its_newest_version" {
+        fixture.acras("0.2.0")
+        local const newest string = fixture.acras("0.3.0")
+        fixture.requires("require: acras 0.2.0\n")
+        results.holds(succeeded(fixture.sarlin(["update"]), results), "updated acras from 0.2.0 to 0.3.0")
+        results.equal(fixture.manifest(), demo_project() + "require: acras 0.3.0\n")
+        results.holds(fixture.lock(), newest)
+        results.holds(succeeded(fixture.sarlin(["update"]), results), "up to date")
+    } else if name == "resolves_transitive_requirements_into_one_flat_lock" {
+        fixture.release("basics", "1.0.0", ["sarlin.project", basics_manifest(), "source/basics.sar", basics_source()], true)
+        fixture.release("acras", "0.3.0", ["sarlin.project", "name: Acras\nentry: source/player.sar\nrequire: basics 1.0.0\n", "source/player.sar", player_source()], true)
+        succeeded(fixture.sarlin(["add", "acras"]), results)
+        local const lines string[] = lines_of(fixture.lock())
+        results.expect(lines.length == 3 and lines[1].starts_with("acras ") and lines[2].starts_with("basics "), "unexpected lock: " + fixture.lock())
+        results.lacks(fixture.manifest(), "basics")
+    } else if name == "rejects_version_conflicts_and_cycles" {
+        fixture.release("basics", "1.0.0", ["sarlin.project", basics_manifest(), "source/basics.sar", basics_source()], true)
+        fixture.release("basics", "2.0.0", ["sarlin.project", basics_manifest(), "source/basics.sar", basics_source()], true)
+        fixture.release("acras", "0.3.0", ["sarlin.project", "name: Acras\nentry: source/player.sar\nrequire: basics 1.0.0\n", "source/player.sar", player_source()], true)
+        fixture.requires("require: acras 0.3.0\nrequire: basics 2.0.0\n")
+        local const conflict string = failed(fixture.sarlin(["check", "."]), results)
+        results.holds(conflict, "version conflict for package 'basics'")
+        results.holds(conflict, "acras 0.3.0")
+        results.holds(conflict, "your project")
+        fixture.release("ping", "1.0.0", ["sarlin.project", "name: ping\nentry: source/ping.sar\nrequire: pong 1.0.0\n", "source/ping.sar", "define ping_data { var value int32 = 1 }\n"], true)
+        fixture.release("pong", "1.0.0", ["sarlin.project", "name: pong\nentry: source/pong.sar\nrequire: ping 1.0.0\n", "source/pong.sar", "define pong_data { var value int32 = 1 }\n"], true)
+        fixture.requires("require: ping 1.0.0\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "dependency cycle: ping 1.0.0 -> pong 1.0.0 -> ping 1.0.0")
+    } else if name == "reports_missing_packages_and_bad_names_or_versions" {
+        fixture.acras("0.3.0")
+        results.holds(failed(fixture.sarlin(["add", "nothing_here"]), results), "package 'nothing_here' is not in the Nook")
+        local const version string = failed(fixture.sarlin(["add", "acras@9.9.9"]), results)
+        results.holds(version, "no version '9.9.9'")
+        results.holds(version, "available: 0.3.0")
+        results.holds(failed(fixture.sarlin(["add", "Bad-Name"]), results), "invalid package name")
+        results.holds(failed(fixture.sarlin(["add", "acras@1.2"]), results), "invalid version")
+        results.holds(failed(fixture.sarlin(["add", "github.com/owner"]), results), "not a GitHub address")
+        results.equal(fixture.manifest(), demo_project())
+    } else if name == "rejects_malformed_require_lines_with_line_numbers" {
+        fixture.requires("require: acras 1.0.0 http://example.test/x\n")
+        local const strict Output = fixture.workspace.capture(Command.new(program: fixture.compiler arguments: ["check", "."] folder: fixture.folder("project") removed: ["SARLIN_NOOK_INDEX"]))
+        results.holds(failed(strict, results), "line 6: repository")
+        local const lines string[] = ["require: acras", "require: Acras 1.0.0", "require: acras 1.0", "require: acras 1.0.0\nrequire: acras 1.0.0"]
+        local const messages string[] = ["line 6: 'require' expects", "line 6: invalid package name", "line 6: invalid version", "line 7: 'acras' is already required on line 6"]
+        for line, index in lines {
+            fixture.requires(line + "\n")
+            results.holds(failed(fixture.sarlin(["check", "."]), results), messages[index])
+        }
+    } else if name == "builds_and_runs_a_program_that_uses_a_package_class" {
+        fixture.acras("0.3.0")
+        succeeded(fixture.sarlin(["add", "acras"]), results)
+        results.holds(succeeded(fixture.sarlin(["run", "."]), results), "Bob")
+    } else if name == "builds_offline_from_the_lock_and_refetches_a_missing_cache" {
+        fixture.acras("0.3.0")
+        fixture.requires("require: acras 0.3.0\n")
+        succeeded(fixture.sarlin(["check", "."]), results)
+        local const lock string = fixture.lock()
+        results.expect(lock.starts_with("sarlin-lock 1\nacras 0.3.0 "), "unexpected lock: " + lock)
+        remove_folder(fixture.folder("cache"))
+        remove_folder(fixture.folder("nook"))
+        results.holds(succeeded(fixture.sarlin(["check", "."]), results), "checked")
+        results.equal(fixture.lock(), lock)
+        results.expect(not directory.exists(fixture.folder("cache/index")), "the index must not be fetched")
+    } else if name == "rejects_a_pinned_commit_that_cannot_be_fetched" {
+        fixture.acras("0.3.0")
+        fixture.requires("require: acras 0.3.0\n")
+        write_file(fixture.folder("project/sarlin.lock"), "sarlin-lock 1\nacras 0.3.0 " + fixture.repository("acras") + " 1111111111111111111111111111111111111111\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "could not fetch")
+        local const packages string = fixture.folder("cache/packages")
+        results.expect(not directory.exists(packages) or directory.list(packages).is_empty(), "a failed fetch left files")
+    } else if name == "rejects_packages_that_contain_symbolic_links" {
+        if on_windows() {
+            return
+        }
+        fixture.release("acras", "0.3.0", ["sarlin.project", package_manifest(), "source/player.sar", player_source()], false)
+        system.run("ln -s /etc/hostname " + quoted(join_path(fixture.repository("acras"), "source/linked.sar")))
+        fixture.commit("acras", "0.3.1", true)
+        fixture.requires("require: acras 0.3.1\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "symbolic link")
+    } else if name == "rejects_a_package_that_defines_main" {
+        fixture.release("acras", "0.3.0", ["sarlin.project", package_manifest(), "source/player.sar", player_source(), "source/extra.sar", "func main() {\n    print(\"no\")\n}\n"], true)
+        fixture.requires("require: acras 0.3.0\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "package acras 0.3.0 defines 'func main' in source/extra.sar")
+    } else if name == "leaves_projects_without_requirements_alone" {
+        local const output Output = fixture.workspace.capture(Command.new(program: fixture.compiler arguments: ["check", "."] folder: fixture.folder("project") variables: ["SARLIN_NOOK_INDEX", fixture.folder("missing"), "SARLIN_NOOK_HOME", fixture.folder("cache"), "PATH", ""]))
+        results.holds(output.err, "Player")
+        results.expect(not directory.exists(fixture.folder("cache")), "no cache may be made")
+        results.expect(not fixture.has_lock(), "no lock may be made")
+        results.equal(fixture.manifest(), demo_project())
+    } else if name == "diagnostics_inside_a_package_name_the_package" {
+        fixture.release("acras", "0.3.0", ["sarlin.project", package_manifest(), "source/player.sar", "class Player {\n    var name string = \"x\"\n    func broken() {\n        missing_call()\n    }\n}\n"], true)
+        fixture.requires("require: acras 0.3.0\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "acras 0.3.0: source/player.sar:4:")
+    } else if name == "collisions_reports_a_clean_project" {
+        fixture.acras("0.3.0")
+        succeeded(fixture.sarlin(["add", "acras"]), results)
+        results.equal(succeeded(fixture.sarlin(["collisions"]), results).trim(), "no collisions found")
+    } else if name == "collisions_reports_duplicates_and_exits_with_failure" {
+        fixture.acras("0.3.0")
+        fixture.requires("require: acras 0.3.0\n")
+        write_file(fixture.folder("project/source/extra.sar"), player_source())
+        local const output Output = fixture.sarlin(["collisions", "."])
+        results.expect(output.code == 1, "exit code " + output.code)
+        results.equal(output.out, "warning: 'Player' is defined by acras 0.3.0 (source/player.sar:1) and by your project (source/extra.sar:1)\n1 collision found. The build will fail until they are resolved.\n")
+        results.holds(failed(fixture.sarlin(["check", "."]), results), "already declared")
+    } else if name == "adding_a_colliding_package_warns_but_succeeds" {
+        fixture.acras("0.3.0")
+        write_file(fixture.folder("project/source/extra.sar"), player_source())
+        local const out string = succeeded(fixture.sarlin(["add", "acras"]), results)
+        results.holds(out, "added acras 0.3.0")
+        results.holds(out, "warning: 'Player' is defined by acras 0.3.0")
+        results.holds(out, "1 collision found.")
+    } else if name == "collisions_flags_a_package_that_defines_main" {
+        fixture.release("acras", "0.3.0", ["sarlin.project", package_manifest(), "source/player.sar", player_source(), "source/extra.sar", "func main() {\n}\n"], true)
+        fixture.requires("require: acras 0.3.0\n")
+        local const output Output = fixture.sarlin(["collisions"])
+        results.expect(output.code == 1, "exit code " + output.code)
+        results.holds(output.err, "error: package acras 0.3.0 defines 'func main' in source/extra.sar")
+    } else {
+        results.fail("unknown test")
+    }
+}
+
+func run_update_check_test(name string, fixture Fixture, results Results) {
+    if name == "update_check_handles_a_project_without_requires" {
+        results.equal(succeeded(fixture.sarlin(["update", "--check"]), results), "this project requires no packages\n")
+        return
+    }
+    if name == "update_rejects_unknown_options" {
+        results.holds(failed(fixture.sarlin(["update", "--bogus"]), results), "error: unknown update option '--bogus'")
+        return
+    }
+    if name == "check_option_is_rejected_by_other_commands" {
+        fixture.acras("0.3.0")
+        failed(fixture.sarlin(["add", "acras", "--check"]), results)
+        failed(fixture.sarlin(["remove", "acras", "--check"]), results)
+        failed(fixture.sarlin(["collisions", "--check"]), results)
+        results.equal(fixture.manifest(), demo_project())
+        results.expect(not fixture.has_lock(), "no lock may be made")
+        return
+    }
+    if name == "update_check_uses_version_tags_for_direct_github_requires" {
+        fixture.tool("1.0.0")
+        fixture.tool("1.1.0")
+        fixture.requires("require: acras_tool 1.0.0 https://github.com/owner/tool\n")
+        results.equal(succeeded(fixture.sarlin(["update", "--check"]), results), "acras_tool 1.0.0 can be updated to 1.1.0\n1 package can be updated; run 'sarlin update' to apply\n")
+        return
+    }
+    local const old string = fixture.acras("0.2.0")
+    local const newest string = fixture.acras("0.3.0")
+    fixture.requires("require: acras 0.2.0\n")
+    if name == "update_check_reports_one_newer_package" {
+        results.equal(succeeded(fixture.sarlin(["update", "--check"]), results), "acras 0.2.0 can be updated to 0.3.0\n1 package can be updated; run 'sarlin update' to apply\n")
+    } else if name == "update_check_reports_several_packages_in_manifest_order" {
+        local const files string[] = ["sarlin.project", "name: Zeta\nentry: source/zeta.sar\n", "source/zeta.sar", "class Zeta {\n}\n"]
+        fixture.release("zeta", "1.0.0", files, true)
+        fixture.release("zeta", "1.4.0", files, true)
+        fixture.requires("require: zeta 1.0.0\nrequire: acras 0.2.0\n")
+        results.equal(succeeded(fixture.sarlin(["update", "--check"]), results), "zeta 1.0.0 can be updated to 1.4.0\nacras 0.2.0 can be updated to 0.3.0\n2 packages can be updated; run 'sarlin update' to apply\n")
+    } else if name == "update_check_reports_when_nothing_is_newer" {
+        fixture.requires("require: acras 0.3.0\n")
+        results.equal(succeeded(fixture.sarlin(["update", "--check"]), results), "all required packages are up to date\n")
+    } else if name == "update_check_changes_no_files_and_fetches_no_packages" {
+        local const lock string = "sarlin-lock 1\nacras 0.2.0 " + fixture.repository("acras") + " " + old + "\n"
+        write_file(fixture.folder("project/sarlin.lock"), lock)
+        local const manifest string = fixture.manifest()
+        succeeded(fixture.sarlin(["update", "--check"]), results)
+        results.equal(fixture.manifest(), manifest)
+        results.equal(fixture.lock(), lock)
+        results.expect(not directory.exists(fixture.folder("cache/packages/acras-0.3.0-" + slice(newest, 0, 12))), "the new version must not be fetched")
+        results.expect(not directory.exists(fixture.folder("cache/packages")), "no package may be fetched")
+    } else if name == "update_check_does_not_create_a_missing_lock" {
+        succeeded(fixture.sarlin(["update", "--check"]), results)
+        results.expect(not fixture.has_lock(), "no lock may be made")
+    } else if name == "update_check_accepts_the_option_before_or_after_the_project" {
+        local const project string = fixture.folder("project")
+        local const first string = succeeded(fixture.sarlin_in(fixture.folder("repos"), ["update", "--check", project]), results)
+        local const second string = succeeded(fixture.sarlin_in(fixture.folder("repos"), ["update", project, "--check"]), results)
+        results.equal(second, first)
+        results.holds(first, "acras 0.2.0 can be updated to 0.3.0")
+    } else {
+        results.fail("unknown test")
+    }
+}
+
+func run_discovery_test(name string, fixture Fixture, results Results) {
+    if name == "search_handles_an_empty_index_and_bad_arguments" {
+        results.equal(succeeded(fixture.sarlin(["package-search"]), results), "no packages are listed in the Nook yet\n")
+        results.holds(failed(fixture.sarlin(["package-search", "a", "b"]), results), "error: package-search takes at most one search text")
+        results.holds(failed(fixture.sarlin(["package-search", "--x"]), results), "error: unknown package-search option '--x'")
+        return
+    }
+    if name == "search_sanitises_the_text_and_descriptions" {
+        fixture.acras("0.1.0")
+        local const escape_bytes uint8[] = [27]
+        local const escape string = escape_bytes.to_text()
+        local const override_bytes uint8[] = [226, 128, 174]
+        fixture.catalogue("nook-catalogue 1\nacras\tMIT\t" + escape + "[31mred" + override_bytes.to_text() + "\rtext\n")
+        results.equal(succeeded(fixture.sarlin(["package-search"]), results), "acras  0.1.0  [31mred text\n1 package\n")
+        results.equal(succeeded(fixture.sarlin(["package-search", escape + "[2Jzzz"]), results), "no packages match '[2Jzzz'\n")
+        return
+    }
+    if name == "list_handles_one_package_without_a_catalogue" {
+        fixture.acras("0.1.0")
+        fixture.requires("require: acras 0.1.0\n")
+        results.equal(succeeded(fixture.sarlin(["package-list"]), results), "acras 0.1.0\n1 package\n")
+        return
+    }
+    if name == "old_indexes_without_a_catalogue_still_work" {
+        fixture.acras("0.1.0")
+        fixture.acras("0.2.0")
+        fixture.requires("require: acras 0.1.0\n")
+        results.equal(succeeded(fixture.sarlin(["package-search"]), results), "acras  0.2.0\n1 package\n")
+        local const info string = succeeded(fixture.sarlin(["package-info", "acras"]), results)
+        results.expect(info.starts_with("acras 0.2.0\nno description\n"), info)
+        results.holds(info, "license:     not stated\n")
+        results.expect(info.ends_with("in this project: 0.1.0 (0.2.0 available)\n"), info)
+        results.equal(succeeded(fixture.sarlin(["package-list"]), results), "acras 0.1.0 (0.2.0 available)\n1 package\n")
+        return
+    }
+    if name == "a_catalogue_with_a_wrong_header_is_ignored" {
+        fixture.acras("0.1.0")
+        fixture.catalogue("nook-catalogue 9\nacras\tMIT\tHidden\n")
+        results.equal(succeeded(fixture.sarlin(["package-search"]), results), "acras  0.1.0\n1 package\n")
+        return
+    }
+    fill_nook(fixture)
+    if name == "search_lists_every_package_in_aligned_columns" {
+        results.equal(succeeded(fixture.sarlin(["package-search"]), results), "acras  0.2.0  Player classes for games\ncsv    0.1.0  CSV tables with named columns\nzed    1.0.0  Zebra Helper\n3 packages\n")
+    } else if name == "search_filters_by_name_and_description_ignoring_case" {
+        results.equal(succeeded(fixture.sarlin(["package-search", "CS"]), results), "csv  0.1.0  CSV tables with named columns\n1 package\n")
+        results.equal(succeeded(fixture.sarlin(["package-search", "zebra"]), results), "zed  1.0.0  Zebra Helper\n1 package\n")
+        results.equal(succeeded(fixture.sarlin(["package-search", "nothing"]), results), "no packages match 'nothing'\n")
+        results.equal(succeeded(fixture.sarlin(["package-search", "a.*"]), results), "no packages match 'a.*'\n")
+    } else if name == "info_shows_the_details_of_a_package" {
+        results.equal(succeeded(fixture.sarlin(["package-info", "acras"]), results), "acras 0.2.0\nPlayer classes for games\nlicense:     MIT\nrepository:  " + fixture.repository("acras") + "\nversions:    0.2.0, 0.1.0\n")
+    } else if name == "info_reports_missing_license_and_description" {
+        fixture.release("plain", "0.3.0", ["sarlin.project", package_manifest()], true)
+        results.holds(succeeded(fixture.sarlin(["package-info", "zed"]), results), "license:     not stated\n")
+        local const plain string = succeeded(fixture.sarlin(["package-info", "plain"]), results)
+        results.expect(plain.starts_with("plain 0.3.0\nno description\n"), plain)
+        results.holds(plain, "license:     not stated\n")
+    } else if name == "info_compares_with_the_project_requirement" {
+        fixture.requires("require: acras 0.1.0\n")
+        local const older string = succeeded(fixture.sarlin(["package-info", "acras"]), results)
+        results.expect(older.ends_with("in this project: 0.1.0 (0.2.0 available)\n"), older)
+        fixture.requires("require: acras 0.2.0\n")
+        local const current string = succeeded(fixture.sarlin(["package-info", "acras"]), results)
+        results.expect(current.ends_with("in this project: 0.2.0 (up to date)\n"), current)
+        results.lacks(succeeded(fixture.sarlin(["package-info", "csv"]), results), "in this project")
+    } else if name == "info_works_without_a_project" {
+        local const info string = succeeded(fixture.sarlin_in(fixture.folder("repos"), ["package-info", "csv"]), results)
+        results.expect(info.starts_with("csv 0.1.0\n"), info)
+        results.lacks(info, "in this project")
+    } else if name == "info_rejects_bad_requests" {
+        results.holds(failed(fixture.sarlin(["package-info", "nope"]), results), "error: package 'nope' is not in the Nook")
+        results.holds(failed(fixture.sarlin(["package-info", "Bad-Name"]), results), "error: invalid package name 'Bad-Name'")
+        results.holds(failed(fixture.sarlin(["package-info", "github.com/owner/repo"]), results), "error: package-info only looks up packages in the Nook")
+        results.holds(failed(fixture.sarlin(["package-info"]), results), "expected a package name after 'package-info'")
+        results.holds(failed(fixture.sarlin(["package-info", "csv", "--x"]), results), "unknown package-info option '--x'")
+    } else if name == "list_reports_an_empty_project" {
+        results.equal(succeeded(fixture.sarlin(["package-list"]), results), "this project requires no packages\n")
+    } else if name == "list_shows_availability_descriptions_and_direct_requires" {
+        fixture.requires("require: acras 0.1.0\nrequire: csv 0.1.0\nrequire: direct 1.0.0 https://github.com/owner/direct\nrequire: ghost 1.0.0\n")
+        results.equal(succeeded(fixture.sarlin(["package-list"]), results), "acras 0.1.0 (0.2.0 available)                        Player classes for games\ncsv 0.1.0                                            CSV tables with named columns\ndirect 1.0.0 (from https://github.com/owner/direct)\nghost 1.0.0\n4 packages\n")
+    } else if name == "list_uses_the_cached_index_when_the_nook_is_unreachable" {
+        fixture.requires("require: acras 0.1.0\n")
+        succeeded(fixture.sarlin(["package-list"]), results)
+        fixture.go_offline()
+        local const output Output = fixture.sarlin(["package-list"])
+        results.equal(succeeded(output, results), "acras 0.1.0 (0.2.0 available)  Player classes for games\n1 package\n")
+        results.holds(output.err, "warning: could not refresh the Nook index (")
+    } else if name == "list_shows_names_and_versions_when_no_index_is_available" {
+        fixture.requires("require: acras 0.1.0\nrequire: csv 0.1.0\n")
+        fixture.go_offline()
+        local const output Output = fixture.sarlin(["package-list"])
+        results.equal(succeeded(output, results), "acras 0.1.0\ncsv 0.1.0\n2 packages\n")
+        results.expect(output.err.starts_with("warning: could not read the Nook index ("), output.err)
+        results.holds(output.err, "); showing names and versions only")
+    } else if name == "discovery_commands_change_no_project_files_and_fetch_no_packages" {
+        fixture.requires("require: acras 0.1.0\n")
+        local const manifest string = fixture.manifest()
+        write_file(fixture.folder("project/sarlin.lock"), "sarlin-lock 1\n")
+        succeeded(fixture.sarlin(["package-search"]), results)
+        succeeded(fixture.sarlin(["package-search", "csv"]), results)
+        succeeded(fixture.sarlin(["package-info", "acras"]), results)
+        succeeded(fixture.sarlin(["package-list"]), results)
+        results.equal(fixture.manifest(), manifest)
+        results.equal(fixture.lock(), "sarlin-lock 1\n")
+        results.expect(not directory.exists(fixture.folder("cache/packages")), "no package may be fetched")
+    } else if name == "list_outside_a_project_points_to_package_search" {
+        ensure_folder(fixture.folder("empty"))
+        local const error string = failed(fixture.sarlin(["package-list", fixture.folder("empty")]), results)
+        results.holds(error, "no sarlin.project found in")
+        results.holds(error, "sarlin package-search")
+    } else if name == "project_commands_outside_a_project_say_how_to_create_one" {
+        local const empty string = fixture.folder("empty")
+        ensure_folder(empty)
+        local const commands string[][] = [["add", "csv", empty], ["remove", "csv", empty], ["update", empty], ["collisions", empty]]
+        for arguments in commands {
+            local const error string = failed(fixture.sarlin(arguments), results)
+            results.holds(error, "no sarlin.project found in")
+            results.holds(error, "sarlin new <name>")
+        }
+    } else {
+        results.fail("unknown test")
+    }
+}

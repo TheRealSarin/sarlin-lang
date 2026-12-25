@@ -1,0 +1,5 @@
+#### write only accepts strings and uint8[]; print formats other values.
+
+func main() {
+    write(42)
+}

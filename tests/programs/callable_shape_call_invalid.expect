@@ -1,0 +1,4 @@
+test: callable_shapes_reject_invalid_use
+build: fails
+error: function 'action' expects 1 argument(s), but 2 were provided
+error: expected 'int32', found 'string'

@@ -1,0 +1,6 @@
+#### A hexadecimal literal that does not fit its type is rejected.
+
+func main() {
+    local var small uint8 = 0x100
+    print(small)
+}

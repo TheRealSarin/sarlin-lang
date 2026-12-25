@@ -1,0 +1,329 @@
+## Calls: functions, class functions, constructors, print and write.
+
+## The positional arguments of a call, after its callee.
+func call_arguments(parser Parser, parts int32[]) int32[] {
+    local var found int32[] = []
+    local var index int64 = 1
+    while index < parts.length {
+        if parser.kinds[parts[index]] != NODE_NAMED {
+            found.add(parts[index])
+        }
+        index = index + 1
+    }
+    return found
+}
+
+func emit_call(g Generator, parser Parser, call int32, expected int32) Value {
+    local const parts int32[] = parser.children(call)
+    local const callee int32 = parts[0]
+    local const arguments int32[] = call_arguments(parser, parts)
+    local const shape string = shape_signature(known_type(g, parser, callee))
+    if shape.length > 0 {
+        local const target Value = emit_expression(g, parser, callee, NO_NATIVE)
+        return emit_direct_call(g, parser, target.operand, "", arguments, BACKEND.signature_parameters[shape].duplicate(), BACKEND.signature_returns[shape])
+    }
+    if parser.kinds[callee] == NODE_MEMBER {
+        return emit_member_call(g, parser, call, parts, arguments, expected)
+    }
+    if parser.kinds[callee] != NODE_IDENTIFIER {
+        BACKEND.fail("internal compiler error: an unsupported call target reached LLVM code generation")
+        return g.void_value()
+    }
+    local const name string = parser.token_text(parser.first_tokens[callee])
+    local var callee_name string = name
+    if g.callable_aliases.contains(name) {
+        callee_name = g.callable_aliases[name]
+    }
+    callee_name = function_symbol(callee_name)
+    if is_random_function(name) {
+        return random_call(g, parser, slice_bytes(name.to_bytes(), 7, name.length).to_text(), arguments)
+    }
+    if name == "random_seed" {
+        return random_seed_call(g, parser, arguments)
+    }
+    if name == "wrapping" {
+        g.wrapping_depth = g.wrapping_depth + 1
+        local const value Value = emit_expression(g, parser, arguments[0], expected)
+        g.wrapping_depth = g.wrapping_depth - 1
+        return value
+    }
+    if BIT_FUNCTIONS.contains(name) {
+        local const bits Value = bit_call(g, parser, name, arguments, expected)
+        if expected != NO_NATIVE and NATIVE.is_numeric(expected) and expected != bits.value_type {
+            return convert_numeric(g, bits, expected)
+        }
+        return bits
+    }
+    if is_math_function(name) {
+        local const value Value = math_call(g, parser, name, arguments, expected)
+        if expected != NO_NATIVE and NATIVE.is_numeric(expected) and expected != value.value_type {
+            return convert_numeric(g, value, expected)
+        }
+        return value
+    }
+    if g.owner.length > 0 and BACKEND.has_method(g.owner + "." + name) {
+        local const key string = g.owner + "." + name
+        return emit_direct_call(g, parser, "@" + key, "ptr %self", arguments, BACKEND.method_parameters[key].duplicate(), BACKEND.method_returns[key])
+    }
+    local const own_write bool = g.owner.length > 0 and BACKEND.has_method(g.owner + ".write")
+    if name == "write" and not own_write {
+        local const value Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
+        local var function string = "sarlin_write_string"
+        if NATIVE.is_array(value.value_type) {
+            function = "sarlin_write_bytes"
+        }
+        g.put("  call void @" + function + "(ptr " + value.operand + ")\n")
+        g.release_value(value)
+        return g.void_value()
+    }
+    if name == "print" {
+        if arguments.length != 1 {
+            BACKEND.fail("native print requires one argument")
+            return g.void_value()
+        }
+        local const value Value = emit_expression(g, parser, arguments[0], expected)
+        local const value_type int32 = value.value_type
+        if NATIVE.is_array(value_type) {
+            g.put("  call void @sarlin_array_print(ptr " + value.operand + ")\n")
+            g.release_value(value)
+        } else if NATIVE.is_dictionary(value_type) {
+            g.put("  call void @sarlin_dictionary_print(ptr " + value.operand + ")\n")
+            g.release_value(value)
+        } else if NATIVE.boolean[value_type] {
+            local const text string = g.temporary()
+            g.put("  " + text + " = select i1 " + value.operand + ", ptr @.bool_true, ptr @.bool_false\n")
+            local const result string = g.temporary()
+            g.put("  " + result + " = call i32 (ptr, ...) @printf(ptr @.fmt_string, ptr " + text + ")\n")
+        } else if NATIVE.floating[value_type] {
+            local var argument string = value.operand
+            if NATIVE.bits[value_type] == 32 {
+                argument = g.temporary()
+                g.put("  " + argument + " = fpext float " + value.operand + " to double\n")
+            }
+            local const result string = g.temporary()
+            g.put("  " + result + " = call i32 (ptr, ...) @printf(ptr @.fmt_float, double " + argument + ")\n")
+        } else if NATIVE.string[value_type] {
+            g.put("  call void @sarlin_string_print(ptr " + value.operand + ")\n")
+            g.release_value(value)
+        } else {
+            print_integer(g, value)
+        }
+        return g.void_value()
+    }
+    if not BACKEND.has_signature(name) {
+        BACKEND.fail("native function '" + name + "' was not found")
+        return g.void_value()
+    }
+    if is_variadic_import(name) {
+        return emit_variadic_call(g, parser, name, arguments)
+    }
+    return emit_direct_call(g, parser, "@" + callee_name, "", arguments, BACKEND.signature_parameters[name].duplicate(), BACKEND.signature_returns[name])
+}
+
+## Calls a function with the arguments given, each evaluated for its parameter's type,
+## then releases the arguments. first is an argument passed before them, or "".
+func emit_direct_call(g Generator, parser Parser, target string, first string, arguments int32[], parameters int32[], return_type int32) Value {
+    local var passed string[] = []
+    if first.length > 0 {
+        passed.add(first)
+    }
+    local var values Value[] = []
+    local var index int64 = 0
+    while index < arguments.length and index < parameters.length {
+        local const value Value = emit_expression(g, parser, arguments[index], parameters[index])
+        passed.add(NATIVE.llvm(parameters[index]) + " " + value.operand)
+        values.add(value)
+        index = index + 1
+    }
+    local var result Value = g.void_value()
+    if return_type != NO_NATIVE {
+        local const operand string = g.temporary()
+        g.put("  " + operand + " = call " + NATIVE.llvm(return_type) + " " + target + "(" + joined(passed, ", ") + ")\n")
+        result = Value.new(operand: operand value_type: return_type)
+    } else {
+        g.put("  call void " + target + "(" + joined(passed, ", ") + ")\n")
+    }
+    for value in values {
+        g.release_value(value)
+    }
+    return result
+}
+
+func print_integer(g Generator, value Value) {
+    local const value_type int32 = value.value_type
+    local const bits int64 = NATIVE.bits[value_type]
+    local const signed_value bool = NATIVE.signed[value_type]
+    local var format string = ""
+    local var argument string = ""
+    if bits == 8 or bits == 16 {
+        local const extended string = g.temporary()
+        g.put("  " + extended + " = " + pick(signed_value, "sext", "zext") + " " + NATIVE.llvm(value_type) + " " + value.operand + " to i32\n")
+        format = pick(signed_value, "@.fmt_signed32", "@.fmt_unsigned32")
+        argument = "i32 " + extended
+    } else if bits == 32 {
+        format = pick(signed_value, "@.fmt_signed32", "@.fmt_unsigned32")
+        argument = "i32 " + value.operand
+    } else if bits == 64 {
+        format = pick(signed_value, "@.fmt_signed64", "@.fmt_unsigned64")
+        argument = "i64 " + value.operand
+    } else {
+        BACKEND.fail("internal compiler error: unsupported integer width reached LLVM code generation")
+        return
+    }
+    local const result string = g.temporary()
+    g.put("  " + result + " = call i32 (ptr, ...) @printf(ptr " + format + ", " + argument + ")\n")
+}
+
+func emit_member_call(g Generator, parser Parser, call int32, parts int32[], arguments int32[], expected int32) Value {
+    local const callee int32 = parts[0]
+    local const object int32 = parser.children(callee)[0]
+    local const member string = parser.name_of(callee)
+    local var namespace string = ""
+    if parser.kinds[object] == NODE_IDENTIFIER {
+        namespace = parser.token_text(parser.first_tokens[object])
+    }
+    if namespace.length > 0 and not g.names_a_value(namespace) {
+        if BACKEND.has_signature("signal:" + namespace) and (member == "connect" or member == "disconnect") {
+            return signal_connection(g, parser, namespace, member, arguments)
+        }
+        if namespace == "Time" {
+            return time_static_call(g, parser, member, arguments)
+        }
+        if namespace == "Network" {
+            return network_static_call(g, parser, member, arguments)
+        }
+        if namespace == "JSON" or namespace == "CSV" {
+            return serialization_call(g, parser, namespace, member, arguments, expected)
+        }
+        if LIBRARY_FUNCTIONS.contains(namespace + "." + member) {
+            return standard_library_call(g, parser, namespace, member, arguments)
+        }
+    }
+    if member == "new" and namespace == "TextBuilder" and not g.local_addresses.contains("TextBuilder") {
+        local var capacity string = "0"
+        local const named int32 = parser.child_of_kind(call, NODE_NAMED)
+        if named >= 0 {
+            local const value Value = emit_expression(g, parser, parser.children(named)[1], NATIVE.from_name("int64"))
+            capacity = integer_to_i64(g, value)
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_text_builder_new(i64 " + capacity + ")\n")
+        return Value.new(operand: result value_type: NATIVE.from_name("TextBuilder"))
+    }
+    if member == "new" and namespace.length > 0 and BACKEND.has_layout(namespace) {
+        if is_imported_class(namespace) {
+            return imported_constructor(g, parser, namespace, parts)
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @new." + namespace + "()\n")
+        for argument in parts {
+            if parser.kinds[argument] != NODE_NAMED {
+                continue
+            }
+            local const pair int32[] = parser.children(argument)
+            local const offset int64 = constructor_offset(parser, namespace, pair[0])
+            if offset < 0 {
+                return g.void_value()
+            }
+            local const value_type int32 = BACKEND.constructor_type
+            local const value Value = emit_expression(g, parser, pair[1], value_type)
+            local const address string = g.object_payload_address(result, offset)
+            if NATIVE.is_managed(value_type) {
+                local const previous string = g.temporary()
+                g.put("  " + previous + " = load ptr, ptr " + address + "\n")
+                g.release_operand(previous, value_type)
+            }
+            g.store(value, address)
+        }
+        return Value.new(operand: result value_type: NATIVE.from_name(namespace))
+    }
+    local const array Value = emit_expression(g, parser, object, NO_NATIVE)
+    local const value_type int32 = array.value_type
+    local const owner_name string = NATIVE.objects[value_type]
+    local const plain_object bool = not NATIVE.is_array(value_type)
+    if member == "wait" and NATIVE.is_job(value_type) {
+        return job_wait(g, array)
+    }
+    if member == "duplicate" and NATIVE.is_object(value_type) and plain_object and not g.is_component(value_type) and not BACKEND.has_method(owner_name + ".duplicate") {
+        local var function string = "sarlin_object_duplicate"
+        if owner_name == "Time" {
+            function = "sarlin_time_duplicate"
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @" + function + "(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        return Value.new(operand: result value_type: value_type)
+    }
+    if plain_object and owner_name == "Time" {
+        g.put("  call void @sarlin_time_" + member + "(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        return g.void_value()
+    }
+    if plain_object and (owner_name == "Connection" or owner_name == "Server") {
+        return network_method_call(g, parser, member, arguments, array)
+    }
+    if plain_object and owner_name == "TextBuilder" {
+        return text_builder_call(g, parser, member, arguments, array)
+    }
+    if NATIVE.is_object(value_type) {
+        g.require_object(array, 2, member)
+        local const key string = owner_name + "." + member
+        if not BACKEND.has_method(key) {
+            BACKEND.fail("native method '" + key + "' was not found")
+            return g.void_value()
+        }
+        local const result Value = emit_direct_call(g, parser, "@" + key, "ptr " + array.operand, arguments, BACKEND.method_parameters[key].duplicate(), BACKEND.method_returns[key])
+        g.release_value(array)
+        return result
+    }
+    if NATIVE.is_array(value_type) {
+        return array_call(g, parser, member, arguments, array)
+    }
+    if NATIVE.is_dictionary(value_type) {
+        return dictionary_call(g, parser, member, arguments, array)
+    }
+    if NATIVE.string[value_type] {
+        return string_call(g, parser, member, arguments, array)
+    }
+    BACKEND.fail("internal compiler error: typed method '" + member + "' has no LLVM implementation")
+    return g.void_value()
+}
+
+## The offset of the field a constructor argument names, through components for a
+## dotted path, with its type left in BACKEND.constructor_type; -1 when it is not found.
+func constructor_offset(parser Parser, class_name string, path int32) int64 {
+    local var segments string[] = []
+    local var node int32 = path
+    while parser.kinds[node] == NODE_MEMBER {
+        segments.insert(0, parser.name_of(node))
+        node = parser.children(node)[0]
+    }
+    segments.insert(0, parser.token_text(parser.first_tokens[node]))
+    local var owner string = class_name
+    local var base int64 = 0
+    local var position int64 = 0
+    while position < segments.length {
+        if not BACKEND.has_layout(owner) {
+            BACKEND.fail("native layout for '" + owner + "' was not found")
+            return -1
+        }
+        local const key string = owner + "." + segments[position]
+        if position + 1 == segments.length {
+            if not BACKEND.field_offsets.contains(key) {
+                BACKEND.fail("native constructor field '" + joined(segments, ".") + "' was not found")
+                return -1
+            }
+            BACKEND.constructor_type = BACKEND.field_types[key]
+            return base + BACKEND.field_offsets[key]
+        }
+        if not BACKEND.component_offsets.contains(key) {
+            BACKEND.fail("native constructor component '" + segments[position] + "' was not found")
+            return -1
+        }
+        base = base + BACKEND.component_offsets[key]
+        owner = BACKEND.component_defines[key]
+        position = position + 1
+    }
+    BACKEND.fail("native constructor argument must name a field")
+    return -1
+}

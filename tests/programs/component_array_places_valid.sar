@@ -1,0 +1,29 @@
+define Grid {
+    var cells int64[] = [1, 2, 3]
+    func touch() {
+        cells[0] = cells[0] + 1
+        cells[-1] = 9
+    }
+}
+class Board [
+    Grid
+] {
+    var rows int64[][] = [[1, 2], [3, 4]]
+    func set(at int64, value int64) {
+        grid.cells[at] = value
+        rows[at][1] = value
+        print(grid.cells[at])
+    }
+}
+var SHARED uint8[] = [1, 2]
+func main() {
+    local var board Board = Board.new()
+    board.set(1, 7)
+    board.grid.touch()
+    board.rows[0][0] = board.rows[1][1] * 2
+    board.rows[-1][-1] = 5
+    SHARED[1] = 200
+    print(board.rows)
+    print(board.grid.cells)
+    print(SHARED)
+}

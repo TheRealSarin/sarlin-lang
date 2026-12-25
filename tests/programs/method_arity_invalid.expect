@@ -1,0 +1,4 @@
+test: program_method_arity_invalid
+build: fails
+error: 12:11: error: function 'discounted_total' expects 1 argument(s), but 3 were provided
+error: 13:11: error: function 'discounted_total' expects 1 argument(s), but 0 were provided

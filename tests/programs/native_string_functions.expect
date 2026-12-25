@@ -1,0 +1,14 @@
+test: program_native_string_functions
+build: ok
+exit: 0
+stdout:
+|17
+|true
+|false
+|true
+|true
+|  HELLO, SARLIN  
+|  hello, sarlin  
+|Hello, Sarlin
+|  Hello, world  
+|["red", "green", "blue"]

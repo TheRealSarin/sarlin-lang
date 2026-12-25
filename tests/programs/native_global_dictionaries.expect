@@ -1,0 +1,11 @@
+test: program_native_global_dictionaries
+build: ok
+exit: 0
+stdout:
+|["Bob": 100, "Alice": 80]
+|["Bob": 120, "Alice": 80, "Carl": 40]
+|75
+|Bob: 120
+|Alice: 80
+|Carl: 40
+|["Danny": 50]

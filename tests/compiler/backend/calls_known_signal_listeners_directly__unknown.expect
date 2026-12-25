@@ -1,0 +1,3 @@
+test: calls_known_signal_listeners_directly
+check: ok
+no-ir: call void @observe(i64 1)

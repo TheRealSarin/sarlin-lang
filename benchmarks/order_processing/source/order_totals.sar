@@ -1,0 +1,11 @@
+define OrderTotals {
+    var gross int64 = 0
+    var net int64 = 0
+    var units int64 = 0
+
+    func record(product Product, quantity int32) {
+        gross = gross + product.pricing.price * quantity
+        net = net + product.pricing.discounted_total(quantity)
+        units = units + quantity
+    }
+}

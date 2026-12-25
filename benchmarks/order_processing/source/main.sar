@@ -1,0 +1,57 @@
+func main() {
+    local var products Product[] = [
+        Product.new(
+            name: "Keyboard"
+            category: "hardware"
+            pricing.price: 7500
+            pricing.discount_percent: 10
+        ),
+        Product.new(
+            name: "Monitor"
+            category: "hardware"
+            pricing.price: 12500
+            pricing.discount_percent: 20
+        ),
+        Product.new(
+            name: "Mouse"
+            category: "accessory"
+            pricing.price: 2500
+            pricing.discount_percent: 0
+        ),
+        Product.new(
+            name: "Dock"
+            category: "hardware"
+            pricing.price: 30000
+            pricing.discount_percent: 15
+        )
+    ]
+    local var category_units dictionary[string, int64] = [
+        "hardware": 0
+        "accessory": 0
+    ]
+    local var report Report = Report.new()
+    local var batch int64 = 0
+
+    while batch < 2500000 {
+        for product, position in products {
+            local var quantity int32 = position + 1
+            local var category string = product.category
+            report.process(product, quantity)
+            category_units[category] = category_units[category] + quantity
+        }
+        report.complete_batch()
+        batch = batch + 1
+    }
+
+    local var hardware_units int64 = category_units["hardware"]
+    local var accessory_units int64 = category_units["accessory"]
+
+    print(products[0].name.to_upper())
+    print(report.order_totals.gross)
+    print(report.order_totals.net)
+    print(report.order_totals.units)
+    print(report.batches)
+    print(hardware_units)
+    print(accessory_units)
+    print(report.checksum(hardware_units, accessory_units))
+}

@@ -1,0 +1,6 @@
+test: null_is_rejected_for_non_class_types
+build: fails
+error: 'null' can only be used with class types, found 'int32'
+error: 'null' can only be used with class types, found 'string'
+error: 'null' can only be used with class types, found 'int32[]'
+error: 'null' requires a class type context

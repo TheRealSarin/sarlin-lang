@@ -1,0 +1,5 @@
+error 1:36:35-1:57:56 member 'level' is already declared in 'Stats'
+error 1:63:62-1:68:67 member 'level' is already declared in 'Stats'
+error 1:94:93-1:98:97 member 'grow' is already declared in 'Stats'
+error 2:43:147-2:64:168 member 'name' is already declared in 'Hero'
+error 2:70:174-2:74:178 member 'name' is already declared in 'Hero'

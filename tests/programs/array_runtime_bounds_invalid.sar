@@ -1,0 +1,5 @@
+func main() {
+    local var values int32[] = [10, 20, 30]
+    local var position int32 = 3
+    print(values[position])
+}

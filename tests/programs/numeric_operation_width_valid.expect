@@ -1,0 +1,15 @@
+test: operations_never_narrow_their_operands_to_the_destination
+build: ok
+exit: 0
+stdout:
+|6000000000
+|3
+|true
+|true
+|true
+|3
+|31
+|128
+|258
+|400
+|2

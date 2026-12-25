@@ -1,0 +1,37 @@
+test: network_connections_exchange_text_over_loopback
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|connected
+|true
+|false
+|true
+|true
+|hello
+|true
+|world
+|true
+|ping
+|true
+|[<object>]
+|true
+|true
+|false
+|[]
+|[]
+|false
+|true
+|true
+|no connection
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|[]

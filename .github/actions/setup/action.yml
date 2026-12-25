@@ -1,0 +1,45 @@
+name: Set up clang and the seed compiler
+description: >-
+  Installs clang, downloads the pinned seed, checks its SHA-256 and sets SEED to the
+  compiler that starts the build. This is shell because no Sarlin compiler exists yet.
+runs:
+  using: composite
+  steps:
+    - name: Install the oldest supported clang on Linux
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install --yes -qq clang-15 lld-15
+        echo "/usr/lib/llvm-15/bin" >> "$GITHUB_PATH"
+
+    - name: Download and verify the seed
+      shell: bash
+      run: |
+        set -euo pipefail
+        seed="$(tr -d '[:space:]' < .github/seed)"
+        case "$RUNNER_OS" in Linux) system=linux ;; macOS) system=macos ;; Windows) system=windows ;; esac
+        case "$RUNNER_ARCH" in X64) machine=x86_64 ;; ARM64) machine=aarch64 ;; esac
+        suffix=""; archive=tar.gz
+        if [ "$system" = windows ]; then suffix=.exe; archive=zip; fi
+        case "$seed" in bootstrap-*) asset="sarlin-$system-$machine.ll" ;; *) asset="sarlin-$system-$machine.$archive" ;; esac
+        mkdir -p build/seed
+        cd build/seed
+        curl --fail --silent --show-error --location --retry 5 --retry-all-errors --proto '=https' \
+          --output "$asset" "https://github.com/TheRealSarin/sarlin-lang/releases/download/$seed/$asset"
+        grep "  $asset\$" "../../.github/seeds/$seed.sha256" | shasum -a 256 --check -
+        case "$asset" in
+          *.ll)
+            case "$system" in
+              linux) flags="-static -lm -pthread" ;;
+              macos) flags="-lm -pthread" ;;
+              windows) flags="-fuse-ld=lld -lws2_32 -llegacy_stdio_definitions" ;;
+            esac
+            # shellcheck disable=SC2086
+            clang -O1 -Wno-override-module -x ir "$asset" -x none -o "sarlin$suffix" $flags ;;
+          *.zip) /c/Windows/System32/tar.exe -xf "$asset" ;;
+          *) tar -xzf "$asset" ;;
+        esac
+        "./sarlin$suffix" --version
+        echo "SEED=build/seed/sarlin$suffix" >> "$GITHUB_ENV"
+        echo "SUFFIX=$suffix" >> "$GITHUB_ENV"

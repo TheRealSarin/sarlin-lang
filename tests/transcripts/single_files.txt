@@ -1,0 +1,195 @@
+# One source file through every command, with options that are missing or wrong.
+write ok.sar
+> func main() {
+>     print("hi")
+> }
+write bad.sar
+> func main() {
+>     local const x int32 = "a"
+> }
+write unknown_character.sar
+> func main() {
+>   print(é)
+> }
+write no_main.sar
+> func helper() {
+> }
+write crash.sar
+> func main() {
+>     print(1)
+>     print(1 / 0)
+> }
+$
+! usage: {sarlin} <source-file-or-project>
+!        {sarlin} check <source-file-or-project>
+!        {sarlin} build <source-file-or-project> [--debug] [--output <path>] [--cpu <target>] [--emit-llvm]
+!        {sarlin} run <source-file-or-project> [--debug] [--output <path>] [--cpu <target>]
+!        {sarlin} new <project-name>
+!        {sarlin} add <package>[@<version>] [project]
+!        {sarlin} add github.com/<owner>/<repo> [project]
+!        {sarlin} remove <package> [project]
+!        {sarlin} update [--check] [project]
+!        {sarlin} package-search [text]
+!        {sarlin} package-info <name> [project]
+!        {sarlin} package-list [project]
+!        {sarlin} collisions [project]
+!        {sarlin} upgrade
+!        {sarlin} upgrade --check
+= 1
+$ help
+| Sarlin compiler {version}
+|
+| usage: {sarlin} <command> [arguments]
+|        {sarlin} <source-file-or-project>    shorthand for '{sarlin} check'
+|
+| Projects:
+|   new <name>                     Create a new Sarlin project
+|   check <file-or-project>        Check source without producing an executable (the default command)
+|   build <file-or-project>        Compile source to a native executable
+|   run <file-or-project>          Compile and run a native executable
+|
+| Packages:
+|   add <package>[@<version>]      Add a package from the Nook to the project
+|   add github.com/<owner>/<repo>  Add a package straight from a GitHub repository
+|   remove <package>               Remove a package from the project
+|   update [--check]               Move every required package to its newest version (--check only reports)
+|   collisions                     Report names defined more than once across the project and its packages
+|   package-search [text]          List the packages in the Nook, or search them by name or description
+|   package-info <name>            Show a package's description, license, repository and versions
+|   package-list                   List the packages the project requires and which of them can be updated
+|
+| Compiler:
+|   upgrade [--check]              Replace this compiler with the newest release (--check only reports)
+|   help                           Show this help
+|
+| Options:
+|   --debug                        Build without native optimization and include debug information (build, run)
+|   -o, --output <path>            Set the native executable path (build, run)
+|   --cpu <target>                 Optimize for a processor: baseline (default), native or a name such as x86-64-v3 (build, run)
+|   --emit-llvm                    Write the program as LLVM IR to a .ll file instead of building an executable (build)
+|   --check                        Only report what would change, change nothing (update, upgrade)
+|   -h, --help                     Show this help
+|   -V, --version                  Show the compiler version
+|
+| Commands that work on a project use the one in the current folder; give a project folder as the last argument to use another one.
+| Documentation: https://sarlin-lang.org
+= 0
+$ --help extra
+! error: help does not accept additional arguments
+= 1
+$ --version
+| sarlin {version}
+= 0
+$ -V extra
+! error: version does not accept additional arguments
+= 1
+$ ok.sar
+| checked 0 define(s), 0 class(es), 1 top-level function(s), and 0 external function(s)
+= 0
+$ check ok.sar
+| checked 0 define(s), 0 class(es), 1 top-level function(s), and 0 external function(s)
+= 0
+$ check
+! error: expected a source file or project after 'check'
+= 1
+$ check ok.sar extra
+! error: check expects exactly one source file or project
+= 1
+$ bad.sar
+! bad.sar:2:27: error: expected 'int32', found 'string'
+= 1
+$ unknown_character.sar
+! unknown_character.sar:2:9: error: unexpected character 'é'
+= 1
+$ missing.sar
+! missing.sar: error: could not read 'missing.sar': No such file or directory (os error 2)
+= 1
+$ build ok.sar --bogus
+! error: unknown build option '--bogus'
+= 1
+$ build ok.sar --cpu
+! error: '--cpu' requires a target such as native, baseline or x86-64-v3
+= 1
+$ build ok.sar --cpu -x
+! error: '-x' is not a processor target; use native, baseline or a name such as x86-64-v3
+= 1
+$ build ok.sar -o
+! error: '-o' requires an executable path
+= 1
+$ build no_main.sar -o program
+! no_main.sar:1:1: error: executable program requires a 'main' function
+= 1
+$ build ok.sar -o program
+| built native executable: program
+= 0
+% program
+| hi
+= 0
+$ build ok.sar -o program --debug
+| built native executable: program
+= 0
+% program
+| hi
+= 0
+$ build ok.sar -o program --cpu baseline
+| built native executable: program
+= 0
+% program
+| hi
+= 0
+$ run ok.sar -o program
+| built native executable: program
+! error: could not run 'program': No such file or directory (os error 2)
+= 1
+$ run crash.sar -o program
+| built native executable: program
+! error: could not run 'program': No such file or directory (os error 2)
+= 1
+$ run ok.sar -o ./program
+| built native executable: ./program
+| hi
+= 0
+$ run crash.sar -o ./program
+| built native executable: ./program
+| 1
+! error: an integer cannot be divided by zero
+! error: './program' exited with status exit status: 1
+= 1
+$ build ok.sar --emit-llvm
+| wrote LLVM IR: build/ok.ll
+= 0
+$ build ok.sar --emit-llvm -o named.ll
+| wrote LLVM IR: named.ll
+= 0
+$ run ok.sar --emit-llvm
+! error: '--emit-llvm' only works with 'build'; it writes LLVM IR and makes no executable
+= 1
+$ check ok.sar --emit-llvm
+! error: '--emit-llvm' only works with 'build'; it writes LLVM IR and makes no executable
+= 1
+$ new
+! error: project name must contain at least one letter or number
+= 1
+$ new "  ##  "
+! error: project name must contain at least one letter or number
+= 1
+$ new "My Cool App"
+| created Sarlin project: my_cool_app
+= 0
+show my_cool_app/sarlin.project
+| name: My Cool App
+| entry: source/main.sar
+| language: 1
+show my_cool_app/source/main.sar
+| func main() {
+|     print("Hello from Sarlin")
+| }
+show my_cool_app/.gitignore
+| /output/
+$ run my_cool_app
+| built native executable: my_cool_app/output/my_cool_app
+| Hello from Sarlin
+= 0
+$ new my_cool_app
+! error: 'my_cool_app' already exists
+= 1

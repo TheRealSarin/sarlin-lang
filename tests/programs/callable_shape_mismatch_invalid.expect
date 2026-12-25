@@ -1,0 +1,4 @@
+test: callable_shapes_reject_invalid_use
+build: fails
+error: 'shout' does not match callable 'Action': expected (int32) int32, found (string) string
+error: 'shout' does not match callable 'Notify': expected (string), found (string) string

@@ -1,0 +1,499 @@
+## sarlin upgrade: find the newest release, download its archive
+## and checksum with curl, check the SHA-256, take the binary out with tar, make sure it
+## reports the new version, then put it in place of the running compiler.
+##
+## When something fails, these functions record the message in UPGRADE_FAILURE and give
+## false or an empty value.
+
+const RELEASE_BASE string = "https://github.com/TheRealSarin/sarlin-lang"
+
+var UPGRADE_FAILURE string = ""
+
+func upgrade_fail(message string) bool {
+    UPGRADE_FAILURE = message
+    return false
+}
+
+## A release version: three whole numbers written without leading zeros, compared as
+## numbers of any length.
+class ReleaseVersion {
+    var parts string[] = []
+
+    func text() string {
+        return joined(parts, ".")
+    }
+
+    ## Below zero when this version is older than other, zero when equal, above when newer.
+    func compare(other ReleaseVersion) int64 {
+        local var index int64 = 0
+        while index < 3 {
+            local const left string = parts[index]
+            local const right string = other.parts[index]
+            if left.length != right.length {
+                return left.length - right.length
+            }
+            local const order int64 = compare_bytes(left.to_bytes(), right.to_bytes())
+            if order != 0 {
+                return order
+            }
+            index = index + 1
+        }
+        return 0
+    }
+}
+
+## Whether a number fits in 64 bits without a sign.
+func fits_unsigned(digits string) bool {
+    if digits.length != 20 {
+        return digits.length < 20
+    }
+    return compare_bytes(digits.to_bytes(), "18446744073709551615".to_bytes()) <= 0
+}
+
+## A version written major.minor.patch, or one with no parts.
+func parse_release_version(text string) ReleaseVersion {
+    local const pieces string[] = text.split(".")
+    if pieces.length != 3 {
+        return ReleaseVersion.new()
+    }
+    for piece in pieces {
+        local const bytes uint8[] = piece.to_bytes()
+        if bytes.length == 0 or (bytes.length > 1 and bytes[0] == 48) or not fits_unsigned(piece) {
+            return ReleaseVersion.new()
+        }
+        for byte in bytes {
+            if byte < 48 or byte > 57 {
+                return ReleaseVersion.new()
+            }
+        }
+    }
+    return ReleaseVersion.new(parts: pieces)
+}
+
+## The version in the last part of the address the latest release page moves to.
+func tag_from_redirect(url string) ReleaseVersion {
+    local const segments string[] = url.trim().split("/")
+    local const segment string = segments[segments.length - 1]
+    if not segment.starts_with("v") {
+        return ReleaseVersion.new()
+    }
+    return parse_release_version(slice_bytes(segment.to_bytes(), 1, segment.length).to_text())
+}
+
+## Where releases are downloaded from.
+class ReleaseSource {
+    var base string = ""
+    var relaxed bool = false
+
+    func latest_page() string {
+        return base + "/releases/latest"
+    }
+
+    func asset_url(tag string, asset string) string {
+        return base + "/releases/download/" + tag + "/" + asset
+    }
+
+    func curl() string {
+        if relaxed {
+            return "curl"
+        }
+        return "curl --proto =https --tlsv1.2 --proto-redir =https"
+    }
+
+    ## The address the latest release page moves to, or false with UPGRADE_FAILURE set.
+    func redirect_target() string {
+        return tool_output("curl", curl() + " -sS --max-time 30 -o " + null_device() + " -w " + shell_quoted("%{redirect_url}") + " -- " + shell_quoted(latest_page())).trim()
+    }
+
+    func download(url string, destination string) bool {
+        tool_output("curl", curl() + " -fsSL --max-time 600 -o " + shell_quoted(destination) + " -- " + shell_quoted(url))
+        return UPGRADE_FAILURE.length == 0
+    }
+}
+
+## What a command writes, or "" with UPGRADE_FAILURE set when it fails, naming the program
+## and the last line it wrote to its errors.
+func tool_output(program string, command string) string {
+    local const folder string = directory.temporary()
+    local const output string = path_join(folder, "sarlin-tool-" + system.process_id() + ".out")
+    local const errors string = path_join(folder, "sarlin-tool-" + system.process_id() + ".err")
+    local const status int32 = system.run(command + " < " + null_device() + " > " + shell_quoted(output) + " 2> " + shell_quoted(errors))
+    local var text string = ""
+    if file.exists(output) {
+        text = file.read(output)
+        remove_temporary(output)
+    }
+    local var error_text string = ""
+    if file.exists(errors) {
+        error_text = file.read(errors)
+        remove_temporary(errors)
+    }
+    if status == 0 {
+        return text
+    }
+    if not command_exists(program) {
+        upgrade_fail("could not start " + program + ": it was not found; install " + program + " and run 'sarlin upgrade' again")
+        return ""
+    }
+    local var reason string = "it failed without a message"
+    for line in text_lines(error_text) {
+        if line.trim().length > 0 {
+            reason = line.trim()
+        }
+    }
+    upgrade_fail(program + " failed: " + reason)
+    return ""
+}
+
+func run_upgrade(arguments string[]) int32 {
+    local var check_only bool = false
+    if arguments.length == 1 and arguments[0] == "--check" {
+        check_only = true
+    } else if not arguments.is_empty() {
+        error_line("error: unknown upgrade option '" + arguments[0] + "'")
+        return 1
+    }
+    UPGRADE_FAILURE = ""
+    if upgrade(check_only) {
+        return 0
+    }
+    error_line("error: " + UPGRADE_FAILURE)
+    return 1
+}
+
+func release_source() ReleaseSource {
+    local const base string = system.environment("SARLIN_RELEASE_BASE")
+    if base.length > 0 {
+        error_line("warning: using the release address from SARLIN_RELEASE_BASE: " + base)
+        local var trimmed uint8[] = base.to_bytes()
+        while trimmed.length > 0 and trimmed[trimmed.length - 1] == 47 {
+            trimmed.remove_at(trimmed.length - 1)
+        }
+        return ReleaseSource.new(base: trimmed.to_text() relaxed: true)
+    }
+    return ReleaseSource.new(base: RELEASE_BASE)
+}
+
+func upgrade(check_only bool) bool {
+    local const installed ReleaseVersion = parse_release_version(SARLIN_VERSION)
+    if installed.parts.is_empty() {
+        return upgrade_fail("the running version '" + SARLIN_VERSION + "' is not a plain version number")
+    }
+    local const source ReleaseSource = release_source()
+    local const redirect string = source.redirect_target()
+    if UPGRADE_FAILURE.length > 0 {
+        return false
+    }
+    local const newest ReleaseVersion = tag_from_redirect(redirect)
+    if newest.parts.is_empty() {
+        local var shown string = redirect
+        if redirect.length == 0 {
+            shown = source.latest_page()
+        }
+        return upgrade_fail("could not read the newest version from " + shown)
+    }
+    local const order int64 = installed.compare(newest)
+    if order == 0 {
+        print("sarlin " + SARLIN_VERSION + " is up to date")
+        return true
+    }
+    if order > 0 {
+        print("sarlin " + SARLIN_VERSION + " is newer than the latest release " + newest.text())
+        return true
+    }
+    if check_only {
+        print("sarlin " + newest.text() + " is available (installed: " + SARLIN_VERSION + ")")
+        return true
+    }
+    print("sarlin " + SARLIN_VERSION + " is installed, the newest is " + newest.text())
+    local const work string = create_upgrade_folder()
+    if work.length == 0 {
+        return false
+    }
+    local const installed_release bool = install_release(source, newest, work)
+    remove_tree(work)
+    return installed_release
+}
+
+## The archive a release has for this platform, or "" with UPGRADE_FAILURE set.
+func asset_name() string {
+    local const platform string = current_platform()
+    local const architecture string = machine_name()
+    if (architecture == "x86_64" or architecture == "aarch64") and (platform == "linux" or platform == "macos") {
+        return "sarlin-" + platform + "-" + architecture + ".tar.gz"
+    }
+    if (architecture == "x86_64" or architecture == "aarch64") and platform == "windows" {
+        return "sarlin-windows-" + architecture + ".zip"
+    }
+    upgrade_fail("sarlin upgrade does not support this platform (" + platform + " " + architecture + ")")
+    return ""
+}
+
+## A new folder only this user can open, for the download, or "" with UPGRADE_FAILURE set.
+func create_upgrade_folder() string {
+    local const base string = directory.temporary()
+    local var attempt int64 = 0
+    while attempt < 100 {
+        local const path string = path_join(base, "sarlin-upgrade-" + system.process_id() + "-" + attempt)
+        if not directory.exists(path) and not file.exists(path) {
+            # Stops with the reason when the folder cannot be made, also when another
+            # program makes it first.
+            directory.create(path)
+            file.set_mode(path, 448)
+            return path
+        }
+        attempt = attempt + 1
+    }
+    upgrade_fail("could not create a unique temporary directory")
+    return ""
+}
+
+## The digest a checksum file gives for an asset, or "" with UPGRADE_FAILURE set.
+func parse_checksum(content string, asset string) string {
+    local const tokens string[] = split_whitespace(content)
+    if tokens.is_empty() {
+        upgrade_fail("the checksum file for " + asset + " is empty")
+        return ""
+    }
+    local const digest string = tokens[0]
+    local var hex bool = digest.length == 64
+    for byte in digest.to_bytes() {
+        if not ((byte >= 48 and byte <= 57) or (byte >= 97 and byte <= 102) or (byte >= 65 and byte <= 70)) {
+            hex = false
+        }
+    }
+    if not hex {
+        upgrade_fail("the checksum file for " + asset + " does not start with 64 hex characters")
+        return ""
+    }
+    if tokens.length > 1 {
+        local var name string = tokens[1]
+        if name.starts_with("*") {
+            name = slice_bytes(name.to_bytes(), 1, name.length).to_text()
+        }
+        if name != asset {
+            upgrade_fail("the checksum file names '" + name + "' but the download is " + asset)
+            return ""
+        }
+    }
+    if tokens.length > 2 {
+        upgrade_fail("the checksum file for " + asset + " has extra content")
+        return ""
+    }
+    return digest.to_lower()
+}
+
+## Whether an archive entry stays inside the folder it is taken out into.
+func safe_member(name string) bool {
+    if name.length == 0 or name.starts_with("/") or name.contains("\\") {
+        return upgrade_fail("the archive contains an unsafe path '" + name + "'")
+    }
+    local const bytes uint8[] = name.to_bytes()
+    local const letter bool = (bytes[0] >= 65 and bytes[0] <= 90) or (bytes[0] >= 97 and bytes[0] <= 122)
+    if bytes.length >= 2 and letter and bytes[1] == 58 {
+        return upgrade_fail("the archive contains an unsafe path '" + name + "'")
+    }
+    for part in name.split("/") {
+        if part == ".." {
+            return upgrade_fail("the archive contains an unsafe path '" + name + "'")
+        }
+    }
+    return true
+}
+
+## The archive entry that holds the binary, or "" with UPGRADE_FAILURE set.
+func find_binary_member(listing string, binary string) string {
+    local var found string = ""
+    for line in text_lines(listing) {
+        local var name string = line
+        while name.ends_with("\r") {
+            name = slice_bytes(name.to_bytes(), 0, name.length - 1).to_text()
+        }
+        if name.length == 0 {
+            continue
+        }
+        if not safe_member(name) {
+            return ""
+        }
+        local var plain string = name
+        if name.starts_with("./") {
+            plain = slice_bytes(name.to_bytes(), 2, name.length).to_text()
+        }
+        if plain == binary and found.length == 0 {
+            found = name
+        }
+    }
+    if found.length == 0 {
+        upgrade_fail("the archive does not contain " + binary)
+    }
+    return found
+}
+
+## Takes the binary out of the archive, or gives "" with UPGRADE_FAILURE set.
+func extract_binary(archive string, into string, binary string) string {
+    local const listing string = tool_output("tar", "tar -tf " + shell_quoted(archive))
+    if UPGRADE_FAILURE.length > 0 {
+        return ""
+    }
+    local const member string = find_binary_member(listing, binary)
+    if member.length == 0 {
+        return ""
+    }
+    directory.create(into)
+    tool_output("tar", "tar -xf " + shell_quoted(archive) + " -C " + shell_quoted(into) + " " + shell_quoted(member))
+    if UPGRADE_FAILURE.length > 0 {
+        return ""
+    }
+    local const extracted string = path_join(into, binary)
+    if is_symbolic_link(extracted) or directory.exists(extracted) {
+        upgrade_fail("the archive entry " + binary + " is not a regular file")
+        return ""
+    }
+    if not file.exists(extracted) {
+        upgrade_fail("could not read the extracted " + binary + ": No such file or directory (os error 2)")
+        return ""
+    }
+    return extracted
+}
+
+func install_release(source ReleaseSource, newest ReleaseVersion, work string) bool {
+    local const asset string = asset_name()
+    if asset.length == 0 {
+        return false
+    }
+    local const binary string = "sarlin" + executable_suffix()
+    local const tag string = "v" + newest.text()
+    local const archive_path string = path_join(work, asset)
+    local const checksum_path string = path_join(work, asset + ".sha256")
+    print("downloading " + asset)
+    if not source.download(source.asset_url(tag, asset), archive_path) {
+        return false
+    }
+    if not source.download(source.asset_url(tag, asset + ".sha256"), checksum_path) {
+        return false
+    }
+    local const expected string = parse_checksum(file.read(checksum_path), asset)
+    if expected.length == 0 {
+        return false
+    }
+    local const found string = sha256_hex(file.read_bytes(archive_path))
+    if found != expected {
+        return upgrade_fail("checksum mismatch for " + asset + ": expected " + expected + ", found " + found)
+    }
+    print("checksum verified")
+    local const new_binary string = extract_binary(archive_path, path_join(work, "extracted"), binary)
+    if new_binary.length == 0 {
+        return false
+    }
+    if not make_executable(new_binary) {
+        return upgrade_fail("could not make '" + new_binary + "' executable: " + last_error())
+    }
+    if not verify_version(new_binary, newest) {
+        return false
+    }
+    local const installed string = installed_path()
+    if installed.length == 0 {
+        return false
+    }
+    local const reason string = replace_binary(installed, new_binary)
+    if reason.length == 0 {
+        print("upgraded to sarlin " + newest.text())
+        return true
+    }
+    local const saved string = save_copy(new_binary, "sarlin-" + newest.text() + executable_suffix())
+    if saved.length > 0 {
+        return upgrade_fail("could not replace " + installed + ": " + reason + "\nthe verified new version is saved at " + saved + "; copy it over " + installed + " with the permissions your system requires")
+    }
+    return upgrade_fail("could not replace " + installed + ": " + reason + "\nthe verified new version could not be saved either: " + UPGRADE_FAILURE)
+}
+
+func verify_version(binary string, newest ReleaseVersion) bool {
+    local const output string = path_join(directory.temporary(), "sarlin-version-" + system.process_id() + ".txt")
+    local const status int32 = system.run(shell_quoted(binary) + " --version < " + null_device() + " > " + shell_quoted(output) + " 2> " + null_device())
+    local var reported string = ""
+    if file.exists(output) {
+        reported = file.read(output).trim()
+        remove_temporary(output)
+    }
+    local const expected string = "sarlin " + newest.text()
+    if status != 0 or reported != expected {
+        return upgrade_fail("the downloaded sarlin did not report '" + expected + "'; nothing was changed")
+    }
+    return true
+}
+
+## The running compiler's own file, with every link followed, or "" with UPGRADE_FAILURE
+## set.
+func installed_path() string {
+    local const resolved string = system.executable_path()
+    if resolved.length == 0 {
+        upgrade_fail("could not locate the running sarlin")
+    }
+    return resolved
+}
+
+## Copies a file and makes the copy executable. Gives the reason it failed, or "".
+func copy_executable(source string, destination string) string {
+    # Copied by the system's own command, which can fail without stopping the compiler.
+    local var command string = "cp " + shell_quoted(source) + " " + shell_quoted(destination)
+    if is_windows() {
+        command = "copy /b /y " + shell_quoted(source) + " " + shell_quoted(destination)
+    }
+    if system.run(command + " > " + null_device() + " 2>&1") != 0 or not make_executable(destination) {
+        return last_error()
+    }
+    return ""
+}
+
+## Lets everyone run a file and its owner change it. Windows has no such permission.
+func make_executable(path string) bool {
+    return is_windows() or file.set_mode(path, 493)
+}
+
+## Puts the new binary in place of the installed one. Gives the reason it failed, or "".
+func replace_binary(installed string, new_binary string) string {
+    if is_windows() {
+        return replace_running_binary(installed, new_binary)
+    }
+    local const staged string = path_join(path_parent(installed), ".sarlin-upgrade-" + system.process_id())
+    local var reason string = copy_executable(new_binary, staged)
+    if reason.length == 0 and not file.rename(staged, installed) {
+        reason = last_error()
+    }
+    if reason.length > 0 and file.exists(staged) {
+        file.remove(staged)
+    }
+    return reason
+}
+
+## Puts the new binary in place on Windows, where a running program's file cannot be
+## replaced but can be renamed: the old one moves aside to "<name>.old" first, and comes
+## back when the copy fails.
+func replace_running_binary(installed string, new_binary string) string {
+    local const backup string = installed + ".old"
+    if file.exists(backup) {
+        file.remove(backup)
+    }
+    if not file.rename(installed, backup) {
+        return last_error()
+    }
+    local const reason string = copy_executable(new_binary, installed)
+    if reason.length > 0 {
+        if file.exists(installed) {
+            file.remove(installed)
+        }
+        file.rename(backup, installed)
+    }
+    return reason
+}
+
+## Saves the new binary in the current folder, or gives "" with UPGRADE_FAILURE set.
+func save_copy(new_binary string, name string) string {
+    local const destination string = path_join(directory.current(), name)
+    local const reason string = copy_executable(new_binary, destination)
+    if reason.length > 0 {
+        upgrade_fail(reason)
+        return ""
+    }
+    return destination
+}

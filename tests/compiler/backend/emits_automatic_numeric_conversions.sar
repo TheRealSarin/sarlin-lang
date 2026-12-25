@@ -1,0 +1,1 @@
+func convert(value int8) float64 { return value } func main() { local var small int8 = 10 local var wide int64 = small local var narrow uint16 = wide local var decimal float32 = narrow local var precise float64 = decimal local var whole int32 = precise print(convert(small)) print(whole) }

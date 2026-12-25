@@ -1,0 +1,17 @@
+#### Demonstrates every Sarlin comment type.
+#### File documentation must stay at the top.
+
+# This is a normal line comment.
+
+###
+This entire section is ignored by the compiler.
+It can use several lines.
+###
+
+## Documents the main function.
+## Future documentation tools can read these lines.
+func main() {
+    # Comments can also appear inside functions.
+    local var value int32 = 100 # Comments can follow code.
+    print(value)
+}

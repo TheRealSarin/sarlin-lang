@@ -1,0 +1,27 @@
+external C "c_headers/unions.h"
+
+func main() {
+    local var value Value = value_from_float(1.0)
+    print(value.whole)
+    print(value.bytes[3])
+    value.whole = 0
+    print(value.real)
+
+    local var event Event = Event.new()
+    local var step int32 = 0
+    while poll_event(event, step) == 1 {
+        if event.type == 1 {
+            print("key " + event.key.key)
+        } else {
+            print("mouse " + event.mouse.x + " " + event.mouse.y)
+        }
+        step = step + 1
+    }
+
+    local var tagged Tagged = Tagged.new(kind: 1)
+    tagged.decimal = 2.5
+    print(tagged_sum(tagged))
+    tagged.kind = 0
+    tagged.number = 7
+    print(tagged_sum(tagged))
+}

@@ -1,0 +1,335 @@
+## Functions and statements:
+## function bodies, globals, declarations, assignments, if, while, return, break and
+## continue.
+
+## Emits a function into output.
+func emit_function(g Generator, parser Parser, function int32, output TextBuilder) {
+    local const name string = parser.name_of(function)
+    g.function_prefix = program_symbol(name)
+    if g.owner.length > 0 {
+        g.function_prefix = g.owner + "." + name
+    }
+    g.return_type = return_native(parser, function)
+    local var llvm_return string = "void"
+    if g.is_main {
+        llvm_return = "i32"
+    } else if g.return_type != NO_NATIVE {
+        llvm_return = NATIVE.llvm(g.return_type)
+    }
+    local var parameters string[] = []
+    if g.owner.length > 0 {
+        parameters.add("ptr %self")
+    }
+    for part in parser.children(function) {
+        local const kind uint8 = parser.kinds[part]
+        if kind != NODE_PARAMETER and kind != NODE_TAKE_PARAMETER {
+            continue
+        }
+        local const parameter_name string = parser.declared_name(part)
+        local const value_type int32 = NATIVE.from_reference(parser, parser.child_of_kind(part, NODE_TYPE))
+        local const llvm string = NATIVE.llvm(value_type)
+        parameters.add(llvm + " %" + parameter_name + ".value")
+        local const address string = "%" + parameter_name + ".addr"
+        g.allocate("  " + address + " = alloca " + llvm + "\n")
+        g.put("  store " + llvm + " %" + parameter_name + ".value, ptr " + address + "\n")
+        if kind == NODE_TAKE_PARAMETER and NATIVE.is_managed(value_type) {
+            g.retain_operand("%" + parameter_name + ".value", value_type)
+            g.add_managed_local(address, value_type)
+        }
+        g.set_local(parameter_name, address, value_type)
+    }
+    if g.is_main {
+        initialize_globals(g, parser)
+    }
+    emit_statements(g, parser, parser.child_of_kind(function, NODE_BLOCK))
+    if not g.terminated {
+        g.cleanup_from(0)
+        if g.is_main {
+            release_globals(g, parser)
+            g.put("  ret i32 0\n")
+        } else if g.return_type != NO_NATIVE {
+            BACKEND.fail("native function '" + name + "' is missing a return value")
+        } else {
+            g.put("  ret void\n")
+        }
+    }
+    output.add(g.literal_definitions.build())
+    local var linkage string = module_linkage()
+    if g.is_main {
+        linkage = ""
+    }
+    output.add("define " + linkage + llvm_return + " @" + g.function_prefix + "(" + joined(parameters, ", ") + ") {\nentry:\n")
+    output.add(g.allocations.build())
+    output.add(g.instructions.build())
+    output.add("}\n")
+}
+
+func initialize_globals(g Generator, parser Parser) {
+    for name in BACKEND.signal_names {
+        local const signal_value string = g.temporary()
+        g.put("  " + signal_value + " = call ptr @sarlin_signal_new()\n  store ptr " + signal_value + ", ptr @signal." + name + "\n")
+    }
+    for declaration in BACKEND.global_nodes {
+        local const name string = parser.declared_name(declaration)
+        local const value_type int32 = BACKEND.global_types[name]
+        if not global_requires_runtime_initialization(parser, declaration, value_type) {
+            continue
+        }
+        local const parts int32[] = parser.children(declaration)
+        local const value Value = emit_expression(g, parser, parts[parts.length - 1], value_type)
+        g.store(value, BACKEND.global_addresses[name])
+    }
+}
+
+func release_globals(g Generator, parser Parser) {
+    for name in BACKEND.signal_names {
+        local const signal_value string = g.temporary()
+        g.put("  " + signal_value + " = load ptr, ptr @signal." + name + "\n  call void @sarlin_signal_release(ptr " + signal_value + ")\n")
+    }
+    for declaration in BACKEND.global_nodes {
+        local const name string = parser.declared_name(declaration)
+        local const value_type int32 = BACKEND.global_types[name]
+        if NATIVE.is_managed(value_type) and global_requires_runtime_initialization(parser, declaration, value_type) {
+            g.release_storage(BACKEND.global_addresses[name], value_type)
+        }
+    }
+}
+
+func emit_statements(g Generator, parser Parser, block int32) {
+    for statement in parser.children(block) {
+        if g.terminated {
+            break
+        }
+        emit_statement(g, parser, statement)
+    }
+}
+
+func emit_statement(g Generator, parser Parser, statement int32) {
+    local const kind uint8 = parser.kinds[statement]
+    local const parts int32[] = parser.children(statement)
+    if kind == NODE_VAR or kind == NODE_CONST {
+        local const value_type int32 = NATIVE.from_reference(parser, parser.child_of_kind(statement, NODE_TYPE))
+        local const value Value = emit_expression(g, parser, parts[parts.length - 1], value_type)
+        local const address string = g.temporary()
+        g.allocate("  " + address + " = alloca " + NATIVE.llvm(value_type) + "\n")
+        g.store(value, address)
+        g.set_local(parser.declared_name(statement), address, value_type)
+        if NATIVE.is_managed(value_type) {
+            g.add_managed_local(address, value_type)
+        }
+    } else if kind == NODE_CALLABLE {
+        g.callable_aliases[parser.token_text(parser.first_tokens[parts[0]])] = parser.token_text(parser.first_tokens[parts[1]])
+    } else if kind == NODE_ASSIGN {
+        local const target string = parser.token_text(parser.first_tokens[parts[0]])
+        local const storage Storage = g.storage(target)
+        if NATIVE.string[storage.value_type] and not NATIVE.is_array(storage.value_type) and try_string_append_assignment(g, parser, target, parts[1], storage) {
+            return
+        }
+        local const value Value = emit_expression(g, parser, parts[1], storage.value_type)
+        if NATIVE.is_managed(storage.value_type) {
+            g.release_storage(storage.address, storage.value_type)
+        }
+        g.store(value, storage.address)
+    } else if kind == NODE_RETURN {
+        emit_return(g, parser, parts)
+    } else if kind == NODE_IF {
+        emit_if(g, parser, parts)
+    } else if kind == NODE_WHILE {
+        emit_while(g, parser, parts)
+    } else if kind == NODE_BREAK or kind == NODE_CONTINUE {
+        if g.loop_ends.is_empty() {
+            BACKEND.fail("native '" + parser.token_text(parser.first_tokens[statement]) + "' was used outside a loop")
+            return
+        }
+        local const last int64 = g.loop_ends.length - 1
+        local var target string = g.loop_ends[last]
+        if kind == NODE_CONTINUE {
+            target = g.loop_conditions[last]
+        }
+        g.cleanup_from(g.loop_cleanup_depths[last])
+        g.put("  br label %" + target + "\n")
+        g.terminated = true
+    } else if kind == NODE_ASSIGN_MEMBER {
+        emit_member_assignment(g, parser, parts[0], parts[1])
+    } else if kind == NODE_FOR {
+        emit_for(g, parser, parts)
+    } else if kind == NODE_EMIT {
+        emit_signal(g, parser, parts)
+    } else if kind == NODE_TOGETHER {
+        emit_together(g, parser, parts)
+    } else {
+        local const value Value = emit_expression(g, parser, statement, NO_NATIVE)
+        g.release_value(value)
+    }
+}
+
+func emit_return(g Generator, parser Parser, parts int32[]) {
+    local var returned Value = Value.new()
+    local const has_value bool = parts.length > 0
+    if has_value {
+        if g.return_type == NO_NATIVE {
+            BACKEND.fail("a function without a return type cannot return a native value")
+            return
+        }
+        returned = emit_expression(g, parser, parts[0], g.return_type)
+    } else if g.return_type != NO_NATIVE {
+        BACKEND.fail("a function with a return type must return a value")
+        return
+    }
+    local var index int64 = g.loop_guards.length - 1
+    while index >= 0 {
+        local const array string = g.loop_guards[index]
+        if array.length > 0 {
+            local var prefix string = "array"
+            if g.loop_guard_dictionaries[index] {
+                prefix = "dictionary"
+            }
+            g.put("  call void @sarlin_" + prefix + "_end_iteration(ptr " + array + ")\n  call void @sarlin_" + prefix + "_release(ptr " + array + ")\n")
+        }
+        index = index - 1
+    }
+    g.cleanup_from(0)
+    if has_value {
+        g.put("  ret " + NATIVE.llvm(g.return_type) + " " + returned.operand + "\n")
+    } else if g.is_main {
+        release_globals(g, parser)
+        g.put("  ret i32 0\n")
+    } else {
+        g.put("  ret void\n")
+    }
+    g.terminated = true
+}
+
+func emit_if(g Generator, parser Parser, parts int32[]) {
+    local const condition Value = emit_condition(g, parser, parts[0])
+    local const then_label string = g.label("if.then")
+    local const merge_label string = g.label("if.end")
+    local const has_else bool = parts.length > 2
+    local var else_label string = ""
+    if has_else {
+        else_label = g.label("if.else")
+    }
+    local var false_label string = merge_label
+    if has_else {
+        false_label = else_label
+    }
+    g.put("  br i1 " + condition.operand + ", label %" + then_label + ", label %" + false_label + "\n")
+    local const outer_addresses dictionary[string, string] = g.local_addresses.duplicate()
+    local const outer_types dictionary[string, int32] = g.local_types.duplicate()
+    local const outer_count int64 = g.managed_addresses.length
+    local const outer_managed_addresses string[] = g.managed_addresses.duplicate()
+    local const outer_managed_types int32[] = g.managed_types.duplicate()
+    g.put(then_label + ":\n")
+    g.terminated = false
+    emit_statements(g, parser, parts[1])
+    local const then_terminated bool = g.terminated
+    if not then_terminated {
+        g.cleanup_from(outer_count)
+        g.put("  br label %" + merge_label + "\n")
+    }
+    local var else_terminated bool = false
+    if has_else {
+        g.put(else_label + ":\n")
+        g.terminated = false
+        g.local_addresses = outer_addresses.duplicate()
+        g.local_types = outer_types.duplicate()
+        g.managed_addresses = outer_managed_addresses.duplicate()
+        g.managed_types = outer_managed_types.duplicate()
+        if parser.kinds[parts[2]] == NODE_IF {
+            emit_if(g, parser, parser.children(parts[2]))
+        } else {
+            emit_statements(g, parser, parts[2])
+        }
+        else_terminated = g.terminated
+        if not else_terminated {
+            g.cleanup_from(outer_count)
+            g.put("  br label %" + merge_label + "\n")
+        }
+    }
+    g.local_addresses = outer_addresses.duplicate()
+    g.local_types = outer_types.duplicate()
+    g.managed_addresses = outer_managed_addresses.duplicate()
+    g.managed_types = outer_managed_types.duplicate()
+    g.terminated = then_terminated and else_terminated
+    if not g.terminated {
+        g.put(merge_label + ":\n")
+    }
+}
+
+func emit_condition(g Generator, parser Parser, expression int32) Value {
+    local const value Value = emit_expression(g, parser, expression, NO_NATIVE)
+    if NATIVE.objects[value.value_type] == "Time" and not NATIVE.is_array(value.value_type) {
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_time_running(ptr " + value.operand + ")\n")
+        g.release_value(value)
+        local const result string = g.temporary()
+        g.put("  " + result + " = trunc i8 " + raw + " to i1\n")
+        return Value.new(operand: result value_type: NATIVE.from_name("bool"))
+    }
+    return value
+}
+
+## The constructor of a class: it allocates the object and gives every field its
+## starting value.
+func emit_object_constructor(parser Parser, types TypeCheck, name string, output TextBuilder) {
+    local var g Generator = Generator.new()
+    g.function_prefix = "new." + name
+    local const object string = g.temporary()
+    g.put("  " + object + " = call ptr @sarlin_object_allocate(ptr @" + name + ".descriptor)\n")
+    local const no_configurations int32[] = []
+    emit_object_initialization(g, parser, types, object, 0, name, no_configurations)
+    g.put("  ret ptr " + object + "\n")
+    output.add(g.literal_definitions.build())
+    output.add("define " + module_linkage() + "ptr @new." + name + "() {\nentry:\n")
+    output.add(g.allocations.build())
+    output.add(g.instructions.build())
+    output.add("}\n")
+}
+
+func emit_object_initialization(g Generator, parser Parser, types TypeCheck, object string, base int64, name string, configurations int32[]) {
+    local const source int32 = object_source(types, name)
+    if source < 0 or not BACKEND.has_layout(name) {
+        BACKEND.fail("native layout for '" + name + "' was not found")
+        return
+    }
+    for composition in parser.children(source) {
+        if parser.kinds[composition] != NODE_COMPOSITION {
+            continue
+        }
+        local const key string = name + "." + composition_namespace(parser, composition)
+        local var settings int32[] = []
+        for configuration in parser.children(composition) {
+            if parser.kinds[configuration] == NODE_CONFIGURE {
+                settings.add(configuration)
+            }
+        }
+        emit_object_initialization(g, parser, types, object, base + BACKEND.component_offsets[key], BACKEND.component_defines[key], settings)
+    }
+    for field in parser.children(source) {
+        if parser.kinds[field] != NODE_VAR and parser.kinds[field] != NODE_CONST {
+            continue
+        }
+        local const key string = name + "." + parser.declared_name(field)
+        local const value_type int32 = BACKEND.field_types[key]
+        local const parts int32[] = parser.children(field)
+        local const value Value = emit_expression(g, parser, parts[parts.length - 1], value_type)
+        local const address string = g.object_payload_address(object, base + BACKEND.field_offsets[key])
+        g.store(value, address)
+    }
+    for configuration in configurations {
+        local const key string = name + "." + parser.name_of(configuration)
+        if not BACKEND.field_offsets.contains(key) {
+            BACKEND.fail("native field '" + parser.name_of(configuration) + "' was not found")
+            return
+        }
+        local const value_type int32 = BACKEND.field_types[key]
+        local const value Value = emit_expression(g, parser, parser.children(configuration)[1], value_type)
+        local const address string = g.object_payload_address(object, base + BACKEND.field_offsets[key])
+        if NATIVE.is_managed(value_type) {
+            local const previous string = g.temporary()
+            g.put("  " + previous + " = load ptr, ptr " + address + "\n")
+            g.release_operand(previous, value_type)
+        }
+        g.store(value, address)
+    }
+}

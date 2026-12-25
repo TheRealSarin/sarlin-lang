@@ -1,0 +1,8 @@
+test: emits_if_else_if_else_and_branch_returns
+check: ok
+ir: br i1
+ir: if.then
+ir: if.else
+ir: ret i32 3
+ir: ret i32 2
+ir: ret i32 1

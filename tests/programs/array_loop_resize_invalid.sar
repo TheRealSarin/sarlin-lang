@@ -1,0 +1,7 @@
+func main() {
+    local var numbers int32[] = [10, 20, 30]
+
+    for number in numbers {
+        numbers.add(number)
+    }
+}

@@ -1,0 +1,1 @@
+error 1:23:22-1:24:23 assignment is not allowed inside a while condition. Use '==' to compare values

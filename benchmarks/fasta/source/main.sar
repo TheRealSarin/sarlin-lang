@@ -1,0 +1,149 @@
+#### Benchmarks Game fasta: write DNA sequences by repeating ALU and by weighted random selection.
+
+const IM int32 = 139968
+const IA int32 = 3877
+const IC int32 = 29573
+const LINE int64 = 60
+
+const BLOCK_LINES int64 = 1024
+
+func bytes_of(letters string[]) uint8[] {
+    local var bytes uint8[] = []
+    for letter in letters {
+        bytes.add(letter.to_bytes()[0])
+    }
+    return bytes
+}
+
+## A block of lines of zeros, each with its line end.
+func empty_block() uint8[] {
+    local var block uint8[] = []
+    for line in 1 to BLOCK_LINES {
+        for column in 1 to LINE {
+            block.add(0)
+        }
+        block.add(10)
+    }
+    return block
+}
+
+## Writes the first letters of a block, with a line end after the last of them.
+func write_letters(block uint8[], letters int64) {
+    local var part uint8[] = []
+    local const whole int64 = letters + letters / LINE
+    local var at int64 = 0
+    while at < whole {
+        part.add(block[at])
+        at = at + 1
+    }
+    if letters % LINE != 0 {
+        part.add(10)
+    }
+    write(part)
+}
+
+func repeat_fasta(header string, sequence uint8[], count int64) {
+    print(header)
+    local var block uint8[] = empty_block()
+    local const size int64 = sequence.length
+    local var position int64 = 0
+    local var remaining int64 = count
+    while remaining > 0 {
+        local var line int64 = 0
+        while line < BLOCK_LINES {
+            local var at int64 = line * (LINE + 1)
+            local const end int64 = at + LINE
+            while at < end {
+                block[at] = sequence[position]
+                position = position + 1
+                if position == size {
+                    position = 0
+                }
+                at = at + 1
+            }
+            line = line + 1
+        }
+        if remaining < LINE * BLOCK_LINES {
+            write_letters(block, remaining)
+            return
+        }
+        write(block)
+        remaining = remaining - LINE * BLOCK_LINES
+    }
+}
+
+## The letter each random number gives, so choosing one takes a single read.
+func letter_table(letters uint8[], weights float32[]) uint8[] {
+    local var table uint8[] = []
+    local var total float32 = 0.0
+    local var index int64 = 0
+    while index < letters.length {
+        total = total + weights[index]
+        local const threshold int64 = round_down(total * 139968.0)
+        while table.length < IM and (table.length <= threshold or index == letters.length - 1) {
+            table.add(letters[index])
+        }
+        index = index + 1
+    }
+    return table
+}
+
+func random_fasta(header string, letters uint8[], weights float32[], seed int32, count int64) int32 {
+    print(header)
+    local const table uint8[] = letter_table(letters, weights)
+    local var block uint8[] = empty_block()
+    local var last int32 = seed
+    local var remaining int64 = count
+    while remaining > 0 {
+        local var wanted int64 = LINE * BLOCK_LINES
+        if remaining < wanted {
+            wanted = remaining
+        }
+        local var at int64 = 0
+        local var column int64 = 0
+        local var made int64 = 0
+        while made < wanted {
+            last = (last * IA + IC) % IM
+            block[at] = table[last]
+            at = at + 1
+            column = column + 1
+            if column == LINE {
+                column = 0
+                at = at + 1
+            }
+            made = made + 1
+        }
+        if wanted < LINE * BLOCK_LINES {
+            write_letters(block, wanted)
+        } else {
+            write(block)
+        }
+        remaining = remaining - wanted
+    }
+    return last
+}
+
+func main() {
+    local var count int64 = system.arguments()[0].to_int64()
+    local var alu string[] = [
+        "G", "G", "C", "C", "G", "G", "G", "C", "G", "C", "G", "G", "T", "G", "G", "C", "T", "C", "A", "C", "G", "C", "C", "T",
+        "G", "T", "A", "A", "T", "C", "C", "C", "A", "G", "C", "A", "C", "T", "T", "T", "G", "G", "G", "A", "G", "G", "C", "C",
+        "G", "A", "G", "G", "C", "G", "G", "G", "C", "G", "G", "A", "T", "C", "A", "C", "C", "T", "G", "A", "G", "G", "T", "C",
+        "A", "G", "G", "A", "G", "T", "T", "C", "G", "A", "G", "A", "C", "C", "A", "G", "C", "C", "T", "G", "G", "C", "C", "A",
+        "A", "C", "A", "T", "G", "G", "T", "G", "A", "A", "A", "C", "C", "C", "C", "G", "T", "C", "T", "C", "T", "A", "C", "T",
+        "A", "A", "A", "A", "A", "T", "A", "C", "A", "A", "A", "A", "A", "T", "T", "A", "G", "C", "C", "G", "G", "G", "C", "G",
+        "T", "G", "G", "T", "G", "G", "C", "G", "C", "G", "C", "G", "C", "C", "T", "G", "T", "A", "A", "T", "C", "C", "C", "A",
+        "G", "C", "T", "A", "C", "T", "C", "G", "G", "G", "A", "G", "G", "C", "T", "G", "A", "G", "G", "C", "A", "G", "G", "A",
+        "G", "A", "A", "T", "C", "G", "C", "T", "T", "G", "A", "A", "C", "C", "C", "G", "G", "G", "A", "G", "G", "C", "G", "G",
+        "A", "G", "G", "T", "T", "G", "C", "A", "G", "T", "G", "A", "G", "C", "C", "G", "A", "G", "A", "T", "C", "G", "C", "G",
+        "C", "C", "A", "C", "T", "G", "C", "A", "C", "T", "C", "C", "A", "G", "C", "C", "T", "G", "G", "G", "C", "G", "A", "C",
+        "A", "G", "A", "G", "C", "G", "A", "G", "A", "C", "T", "C", "C", "G", "T", "C", "T", "C", "A", "A", "A", "A", "A"
+    ]
+    local var iub_letters string[] = ["a", "c", "g", "t", "B", "D", "H", "K", "M", "N", "R", "S", "V", "W", "Y"]
+    local var iub_weights float32[] = [0.27, 0.12, 0.12, 0.27, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02, 0.02]
+    local var homo_letters string[] = ["a", "c", "g", "t"]
+    local var homo_weights float32[] = [0.3029549426680, 0.1979883004921, 0.1975473066391, 0.3015094502008]
+    repeat_fasta(">ONE Homo sapiens alu", bytes_of(alu), count * 2)
+    local var seed int32 = random_fasta(">TWO IUB ambiguity codes", bytes_of(iub_letters), iub_weights, 42, count * 3)
+    random_fasta(">THREE Homo sapiens frequency", bytes_of(homo_letters), homo_weights, seed, count * 5)
+}

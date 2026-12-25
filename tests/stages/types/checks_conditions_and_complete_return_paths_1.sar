@@ -1,0 +1,1 @@
+func decide(value int32, ready bool) bool { if ready and value > 0 { return true } else if value == 0 { return false } else { return not ready } } func main() {}

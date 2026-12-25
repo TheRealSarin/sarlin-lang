@@ -1,0 +1,39 @@
+test: null_class_values_compare_pass_return_and_store
+build: ok
+exit: 0
+stdout:
+|true
+|false
+|true
+|true
+|false
+|false
+|true
+|node 4
+|none
+|none
+|none
+|node 9
+|3
+|1
+|3
+|true
+|2
+|0
+|true
+|5
+|true
+|[<object>, null, <object>]
+|true
+|true
+|2
+|true
+|true
+|3
+|true
+|7
+|true
+|true
+|12
+|true
+|[null, null]

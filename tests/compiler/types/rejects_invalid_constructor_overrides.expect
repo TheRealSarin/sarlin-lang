@@ -1,0 +1,7 @@
+test: rejects_invalid_constructor_overrides
+check: fails
+message: constructor argument 'name' was provided more than once
+message: 'Player' has no member named 'missing'
+message: constructor argument 'health' must name a field
+message: constructor argument 'health.reset' refers to a function
+message: expected 'int32', found 'string'

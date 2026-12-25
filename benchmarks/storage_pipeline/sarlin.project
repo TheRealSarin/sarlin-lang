@@ -1,0 +1,3 @@
+name: storage_pipeline
+entry: source/main.sar
+language: 1

@@ -1,0 +1,28 @@
+var scores int32[] = [10, 20, 30]
+const starting_positions int32[3] = [5, 10, 15]
+var groups int32[][] = [[1, 2], [3, 4]]
+
+func add_score(value int32) {
+    scores.add(value)
+}
+
+func replace_scores() {
+    scores = [50, 60]
+}
+
+func main() {
+    print(scores)
+    add_score(40)
+    scores[0] = 15
+    print(scores)
+    print(starting_positions[1])
+    groups[0][1] = 99
+    print(groups)
+
+    for score, position in scores {
+        print("Position " + position + ": " + score)
+    }
+
+    replace_scores()
+    print(scores)
+}

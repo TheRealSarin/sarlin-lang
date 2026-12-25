@@ -1,0 +1,1 @@
+var score int32 = 100 func main(score int32) {}

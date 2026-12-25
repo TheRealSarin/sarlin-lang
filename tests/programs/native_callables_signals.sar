@@ -1,0 +1,22 @@
+signal name_changed(name string)
+callable whats_the_name = name_change
+
+func name_change(name string) string {
+    return "Mr. " + name
+}
+
+func report_name(name string) {
+    print(name)
+}
+
+func main() {
+    local var name string = "Bobby"
+    print(whats_the_name(name))
+
+    local callable listener = report_name
+    name_changed.connect(listener)
+    name_changed.connect(listener)
+    emit name_changed(name)
+    name_changed.disconnect(listener)
+    emit name_changed("Nobody")
+}

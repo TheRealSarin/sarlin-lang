@@ -1,0 +1,10 @@
+test: program_native_time
+build: ok
+exit: 0
+stdout:
+|10
+|true
+|10
+|true
+|false
+|23

@@ -1,0 +1,27 @@
+test: imported_c_pointers_map_to_classes_and_arrays
+build: ok
+exit: 0
+stdout:
+|main
+|7
+|-1
+|left right
+|3.000000
+|3.000000
+|14.000000
+|true
+|7.000000
+|[10, 11, 12, 13]
+|800
+|true
+|115
+|8
+|["alpha", "beta"]
+|true
+|false
+|box
+|[0, 0, 2.5, 0]
+|[[0, 0, 0], [0, 0, 7]]
+|17.500000
+|crate
+|7

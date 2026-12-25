@@ -1,0 +1,4 @@
+error 9:9:174-9:16:181 'Tally.bump' runs on a thread (started as 'work') and cannot use the global 'counter'
+error 10:14:209-10:21:216 'Tally.bump' runs on a thread (started as 'work') and cannot use the signal 'changed'
+error 15:22:276-15:28:282 'Box.new' runs on a thread (started as 'work') and cannot use the global 'limits'
+error 7:23:140-7:30:147 'Tally.new' runs on a thread (started as 'work') and cannot use the global 'counter'

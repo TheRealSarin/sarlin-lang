@@ -1,0 +1,11 @@
+test: initializes_expression_globals_in_declaration_order
+check: ok
+ir: @base = global i32 0
+ir: @doubled = global i64 0
+ir: @label = global ptr null
+section: define i32 @main
+order: call i32 @starting_value()
+order: store i64
+order: @sarlin_string_concat
+order: @sarlin_string_print
+ir: call void @sarlin_string_release

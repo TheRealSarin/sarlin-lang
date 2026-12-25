@@ -1,0 +1,5 @@
+external C func broken_c(value int32) int32
+    this is not valid C;
+end external
+
+func main() {}

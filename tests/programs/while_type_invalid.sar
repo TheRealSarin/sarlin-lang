@@ -1,0 +1,7 @@
+func main() {
+    local var count int32 = 0
+
+    while count {
+        count = count + 1
+    }
+}

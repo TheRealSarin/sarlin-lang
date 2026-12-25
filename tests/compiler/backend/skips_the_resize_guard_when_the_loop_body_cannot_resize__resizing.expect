@@ -1,0 +1,4 @@
+test: skips_the_resize_guard_when_the_loop_body_cannot_resize
+check: ok
+section: define i32 @main
+ir: @sarlin_array_begin_iteration

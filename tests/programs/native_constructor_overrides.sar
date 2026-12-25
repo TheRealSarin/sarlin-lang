@@ -1,0 +1,29 @@
+define HealthComponent {
+    var current int32 = 100
+    const minimum int32 = 0
+}
+
+class Player [HealthComponent] {
+    var name string = "Unknown"
+    var score int64 = 0
+}
+
+func main() {
+    local var starting_health int16 = 80
+
+    local var bob Player = Player.new(
+        name: "Bob"
+        score: 250
+        health_component.current: starting_health
+        health_component.minimum: 10
+    )
+
+    local var default_player Player = Player.new()
+
+    print(bob.name)
+    print(bob.score)
+    print(bob.health_component.current)
+    print(bob.health_component.minimum)
+    print(default_player.name)
+    print(default_player.health_component.current)
+}

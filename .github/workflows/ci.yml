@@ -1,0 +1,223 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  # The release workflow runs all of this on the tagged commit and ships what it built.
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  workflows:
+    name: Workflow files
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Lint the workflows
+        run: docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667 -color
+
+  contribution:
+    name: Contribution checks
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      # The merge of the pull request into its base, and that base as the first parent.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      # The checker and its policy come from the base branch, not from the pull request,
+      # which is only read as a diff.
+      - name: Build the checker of the base branch
+        run: |
+          git worktree add --detach build/base HEAD^1
+          "$SEED" build build/base/tools/check_contribution -o build/check_contribution
+      - name: Collect the changes
+        run: |
+          mkdir -p build/contribution
+          git diff --raw --no-renames --abbrev=40 HEAD^1 HEAD > build/contribution/raw.txt
+          git diff --unified=0 --no-renames --no-ext-diff --no-textconv HEAD^1 HEAD > build/contribution/patch.txt
+          git ls-tree -r -l HEAD > build/contribution/sizes.txt
+          cp build/base/.github/contribution-policy.txt build/contribution/policy.txt
+      - name: Check the changes
+        working-directory: build/contribution
+        run: ../check_contribution
+      - name: Show the report
+        if: always()
+        run: cat build/contribution/report.md >> "$GITHUB_STEP_SUMMARY"
+
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-24.04
+          - platform: linux-aarch64
+            runner: ubuntu-24.04-arm
+          - platform: macos-aarch64
+            runner: macos-15
+          - platform: macos-x86_64
+            runner: macos-15-intel
+          - platform: windows-x86_64
+            runner: windows-2022
+          - platform: windows-aarch64
+            runner: windows-11-arm
+    name: Build and test (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    env:
+      PLATFORM: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+
+      # Stage 1 comes from the seed, stage 2 from stage 1 and stage 3 from stage 2. The
+      # last two must be the same bytes. Linux builds in Alpine, for a static compiler
+      # that runs on every distribution.
+      - name: Let the compiler build itself, in Alpine
+        if: runner.os == 'Linux'
+        run: >
+          docker run --rm -v "$PWD:/work" -w /work -e SEED -e CCC_OVERRIDE_OPTIONS='# +-static +-fuse-ld=lld'
+          alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
+          sh -c 'apk add -q clang lld musl-dev && "$SEED" build tools/bootstrap -o build/bootstrap && build/bootstrap "$SEED" build/compiler/sarlin'
+      - name: Let the compiler build itself
+        if: runner.os != 'Linux'
+        run: |
+          "$SEED" build tools/bootstrap -o "build/bootstrap$SUFFIX"
+          "build/bootstrap$SUFFIX" "$SEED" "build/compiler/sarlin$SUFFIX"
+      - name: Take back what the container wrote as root
+        if: runner.os == 'Linux'
+        run: sudo chown -R "$(id -u):$(id -g)" build
+      - name: Check that the Linux compiler is static
+        if: runner.os == 'Linux'
+        run: file build/compiler/sarlin | grep -E 'statically linked|static-pie linked'
+
+      - name: Test the compiler
+        run: |
+          "build/compiler/sarlin$SUFFIX" build tests/runner -o "build/tests$SUFFIX"
+          "build/tests$SUFFIX" "build/compiler/sarlin$SUFFIX"
+      - name: Test the contribution checks
+        run: |
+          "build/compiler/sarlin$SUFFIX" build tools/check_contribution -o "build/check_contribution$SUFFIX"
+          cd tests/contribution && "../../build/check_contribution$SUFFIX"
+
+      - name: Package the compiler
+        run: |
+          mkdir -p build/release
+          cp LICENSE LICENSE-MIT LICENSE-APACHE build/compiler/
+          cd build/release
+          if [ "$RUNNER_OS" = Windows ]; then
+            asset="sarlin-$PLATFORM.zip"
+            /c/Windows/System32/tar.exe -a -cf "$asset" -C ../compiler sarlin.exe LICENSE LICENSE-MIT LICENSE-APACHE
+          else
+            asset="sarlin-$PLATFORM.tar.gz"
+            tar -czf "$asset" -C ../compiler sarlin LICENSE LICENSE-MIT LICENSE-APACHE
+          fi
+          shasum -a 256 "$asset" > "$asset.sha256"
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: package-${{ matrix.platform }}
+          path: build/release/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Keep the logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: failure-${{ matrix.platform }}
+          path: |
+            build/
+            tests/output/
+            !build/seed/
+            !build/release/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  format:
+    name: Format
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/built
+      - name: Check the format of every Sarlin file
+        run: |
+          "$SARLIN" build tools/format_check -o build/format_check
+          build/format_check
+
+  sanitizers:
+    name: Sanitizers
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      ASAN_OPTIONS: detect_leaks=1:halt_on_error=1:allocator_may_return_null=1
+      UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/built
+      - name: Run the programs in tests/ with memory checks
+        run: |
+          "$SARLIN" build tests/runner -o build/tests
+          SARLIN_NATIVE_SANITIZERS=address,undefined build/tests "$SARLIN" programs
+
+  benchmarks:
+    name: Benchmarks build
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup
+      - uses: ./.github/actions/built
+      - name: Build every benchmark without timing it
+        run: |
+          "$SARLIN" build tools/benchmark -o build/benchmark
+          build/benchmark --build-only
+
+  # The one check branch protection asks for.
+  gate:
+    name: gate
+    if: always()
+    needs: [workflows, contribution, build, format, sanitizers, benchmarks]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          PASSED: >-
+            ${{ needs.workflows.result == 'success' && needs.build.result == 'success'
+            && needs.format.result == 'success' && needs.sanitizers.result == 'success'
+            && needs.benchmarks.result == 'success' && (needs.contribution.result == 'success'
+            || (needs.contribution.result == 'skipped' && github.event_name != 'pull_request')) }}
+        run: test "$PASSED" = true

@@ -1,0 +1,609 @@
+## Checks a pull request before a person reviews it. The checks come from the Nook, the
+## Sarlin package list, kept where they make sense for a compiler.
+##
+## It reads four files in the current folder, and nothing else, so it never opens, builds
+## or runs a file of the pull request:
+##   raw.txt     git diff --raw --no-renames --abbrev=40 <base> <head>
+##   patch.txt   git diff --unified=0 --no-renames --no-ext-diff --no-textconv <base> <head>
+##   sizes.txt   git ls-tree -r -l <head>
+##   policy.txt  .github/contribution-policy.txt of the base branch
+##
+## It writes report.md and ends with status 1 when a finding blocks the pull request.
+## Findings marked "review" ask the reviewer to look; they do not fail the check.
+##
+## In a folder that holds a "cases" folder it tests itself instead: every case has the
+## four files and the report it must give, expected.md.
+
+external C "stdlib.h"
+
+class Policy {
+    var maximum_file_bytes int64 = 524288
+    var maximum_line_length int64 = 2000
+    var maximum_blob_length int64 = 400
+    var large_change_lines int64 = 800
+    var large_paths string[] = []
+    var binary_extensions string[] = []
+    var other_languages string[] = []
+    var other_language_paths string[] = []
+    var protected_paths string[] = []
+    var allowed_hosts string[] = []
+    var fixture_paths string[] = []
+    var failure string = ""
+}
+
+class Finding {
+    var severity string = ""
+    var id string = ""
+    var place string = ""
+    var message string = ""
+}
+
+class Report {
+    var findings Finding[] = []
+    var blocked int64 = 0
+    var reviews int64 = 0
+
+    func add(severity string, id string, place string, message string) {
+        for known in findings {
+            if known.id == id and known.place == place {
+                return
+            }
+        }
+        if severity == "block" {
+            blocked = blocked + 1
+        } else if severity == "review" {
+            reviews = reviews + 1
+        }
+        findings.add(Finding.new(severity: severity id: id place: place message: message))
+    }
+}
+
+func main() {
+    if directory.exists("cases") {
+        test_cases()
+        return
+    }
+    for name in "raw.txt patch.txt sizes.txt policy.txt".split(" ") {
+        if not file.exists(name) {
+            print("error: " + name + " is missing; see the top of tools/check_contribution")
+            exit(2)
+        }
+    }
+    local const report Report = check_folder("")
+    local const text string = report_text(report)
+    file.write("report.md", text)
+    print(text)
+    if report.blocked > 0 {
+        exit(1)
+    }
+}
+
+func test_cases() {
+    local var failed int64 = 0
+    local var count int64 = 0
+    for name in directory.list("cases") {
+        local const folder string = "cases/" + name + "/"
+        local const found string = report_text(check_folder(folder))
+        count = count + 1
+        if found != file.read(folder + "expected.md") {
+            print("FAILED " + name + ", which gave:\n" + found)
+            failed = failed + 1
+        }
+    }
+    print("" + (count - failed) + " of " + count + " contribution cases passed")
+    if failed > 0 or count == 0 {
+        exit(1)
+    }
+}
+
+func check_folder(folder string) Report {
+    local var report Report = Report.new()
+    local const policy Policy = read_policy(file.read(folder + "policy.txt"))
+    if policy.failure.length > 0 {
+        report.add("block", "policy", "policy.txt", policy.failure)
+        return report
+    }
+    check_files(report, policy, file.read(folder + "raw.txt"), read_sizes(file.read(folder + "sizes.txt")))
+    check_patch(report, policy, file.read_bytes(folder + "patch.txt"))
+    return report
+}
+
+func read_policy(text string) Policy {
+    local var policy Policy = Policy.new()
+    for raw in text.split("\n") {
+        local const line string = raw.trim()
+        if line.length == 0 or line.starts_with("#") {
+            continue
+        }
+        local const parts string[] = line.split(": ")
+        if parts.length != 2 {
+            policy.failure = "expected 'key: value', found '" + line + "'"
+            return policy
+        }
+        local const key string = parts[0]
+        local const value string = parts[1].trim()
+        if key == "maximum_file_bytes" {
+            policy.maximum_file_bytes = value.to_int64()
+        } else if key == "maximum_line_length" {
+            policy.maximum_line_length = value.to_int64()
+        } else if key == "maximum_blob_length" {
+            policy.maximum_blob_length = value.to_int64()
+        } else if key == "large_change_lines" {
+            policy.large_change_lines = value.to_int64()
+        } else if key == "large_path" {
+            policy.large_paths.add(value)
+        } else if key == "binary_extension" {
+            policy.binary_extensions.add(value)
+        } else if key == "other_language" {
+            for extension in value.split(" ") {
+                policy.other_languages.add(extension)
+            }
+        } else if key == "other_language_path" {
+            policy.other_language_paths.add(value)
+        } else if key == "protected_path" {
+            policy.protected_paths.add(value)
+        } else if key == "fixture_path" {
+            policy.fixture_paths.add(value)
+        } else if key == "allowed_host" {
+            policy.allowed_hosts.add(value)
+        } else {
+            policy.failure = "unknown key '" + key + "'"
+            return policy
+        }
+    }
+    return policy
+}
+
+## The size of every file of the pull request, by path, from git ls-tree -r -l.
+func read_sizes(text string) dictionary[string, int64] {
+    local var sizes dictionary[string, int64] = []
+    for line in text.split("\n") {
+        local const halves string[] = line.split("\t")
+        if halves.length != 2 {
+            continue
+        }
+        local var size string = ""
+        for word in halves[0].split(" ") {
+            size = word
+        }
+        if size.length > 0 and size != "-" {
+            sizes[halves[1]] = size.to_int64()
+        }
+    }
+    return sizes
+}
+
+func check_files(report Report, policy Policy, raw string, sizes dictionary[string, int64]) {
+    local var compiler_changed bool = false
+    local var tests_changed bool = false
+    for line in raw.split("\n") {
+        if not line.starts_with(":") {
+            continue
+        }
+        local const halves string[] = line.split("\t")
+        local const fields string[] = halves[0].split(" ")
+        if halves.length != 2 or fields.length != 5 {
+            report.add("block", "path-name", "raw.txt", "a changed file could not be read from the list")
+            continue
+        }
+        local const file_path string = halves[1]
+        local const mode string = fields[1]
+        local const status string = fields[4]
+        if file_path.starts_with("source/") or file_path.starts_with("runtime/") {
+            compiler_changed = true
+        }
+        if file_path.starts_with("tests/") {
+            tests_changed = true
+        }
+        if in_paths(file_path, policy.protected_paths) {
+            report.add("review", "protected-path", file_path, "needs the owner's approval")
+        }
+        if status == "D" {
+            continue
+        }
+        # Git puts a path in quotes when it holds anything but plain characters.
+        if file_path.starts_with("\"") or file_path.contains("\\") {
+            report.add("block", "path-name", file_path, "file names may use only plain ASCII characters")
+            continue
+        }
+        if mode == "120000" {
+            report.add("block", "symlink", file_path, "symbolic links are not accepted")
+            continue
+        }
+        if mode == "160000" {
+            report.add("block", "submodule", file_path, "git submodules are not accepted")
+            continue
+        }
+        if mode == "100755" {
+            report.add("review", "executable", file_path, "is marked executable")
+        }
+        local const extension string = extension_of(file_path)
+        if policy.other_languages.contains(extension) and not in_paths(file_path, policy.other_language_paths) {
+            report.add("block", "other-language", file_path, "the compiler and its tools are written in Sarlin only")
+        }
+        if sizes.contains(file_path) and sizes[file_path] > policy.maximum_file_bytes and not in_paths(file_path, policy.large_paths) {
+            report.add("block", "file-size", file_path, "is " + sizes[file_path] + " bytes; the limit is " + policy.maximum_file_bytes)
+        }
+    }
+    if compiler_changed and not tests_changed {
+        report.add("review", "no-tests", "tests/", "the compiler or runtime changes, but no test does")
+    }
+}
+
+func check_patch(report Report, policy Policy, patch uint8[]) {
+    local var current string = ""
+    local var old_left int64 = 0
+    local var new_left int64 = 0
+    local var number int64 = 0
+    local var added int64 = 0
+    local var start int64 = 0
+    while start < patch.length {
+        local var end int64 = start
+        while end < patch.length and patch[end] != 10 {
+            end = end + 1
+        }
+        local const readable bool = is_utf8(patch, start, end)
+        if old_left > 0 or new_left > 0 {
+            if end > start and patch[start] == 45 {
+                old_left = old_left - 1
+            } else if end > start and patch[start] == 43 {
+                new_left = new_left - 1
+                added = added + 1
+                local const place string = current + ":" + number
+                if in_paths(current, policy.fixture_paths) {
+                    report.add("review", "fixture", current, "holds bad input on purpose, so its lines are not checked; read it")
+                } else if not readable {
+                    report.add("block", "hidden-characters", place, "is not valid UTF-8 text")
+                } else {
+                    check_characters(report, patch, start + 1, end, place, current)
+                    check_line(report, policy, current, place, text_between(patch, start + 1, end))
+                }
+                number = number + 1
+            }
+        } else if readable {
+            local const line string = text_between(patch, start, end)
+            if line.starts_with("+++ ") {
+                current = after(line, 4)
+                if current.starts_with("b/") {
+                    current = after(current, 2)
+                }
+            } else if line.starts_with("Binary files ") {
+                check_binary(report, policy, line)
+            } else if line.starts_with("@@ -") {
+                local const ranges string[] = line.split(" ")
+                old_left = range_count(ranges[1])
+                new_left = range_count(ranges[2])
+                number = range_start(ranges[2])
+            }
+        }
+        start = end + 1
+    }
+    if added > policy.large_change_lines {
+        report.add("review", "large-change", "", "adds " + added + " lines; smaller pull requests are reviewed sooner")
+    }
+}
+
+## "Binary files a/x and b/x differ"; a deleted file ends in "/dev/null differ".
+func check_binary(report Report, policy Policy, line string) {
+    if line.ends_with(" and /dev/null differ") {
+        return
+    }
+    local const halves string[] = line.split(" and b/")
+    local const name string = halves[halves.length - 1].replace(" differ", "")
+    if not policy.binary_extensions.contains(extension_of(name)) {
+        report.add("block", "binary-file", name, "binary files are not accepted")
+    } else {
+        report.add("review", "binary-file", name, "is a new or changed binary file")
+    }
+}
+
+## Characters a reviewer cannot see: bidirectional controls, zero-width and control
+## characters. They can make code read differently from what the compiler sees.
+func check_characters(report Report, bytes uint8[], from int64, end int64, place string, current string) {
+    local var index int64 = from
+    local var beyond_ascii bool = false
+    while index < end {
+        local const first int64 = bytes[index]
+        if (first < 32 and first != 9 and not (first == 13 and index == end - 1)) or first == 127 {
+            report.add("block", "hidden-characters", place, "holds a control character")
+        }
+        if first >= 128 {
+            beyond_ascii = true
+        }
+        if first == 226 and index + 2 < end {
+            local const second int64 = bytes[index + 1]
+            local const third int64 = bytes[index + 2]
+            if (second == 128 and third >= 139 and third <= 143) or (second == 129 and third == 160) {
+                report.add("block", "hidden-characters", place, "holds a zero-width character")
+            } else if (second == 128 and third >= 170 and third <= 174) or (second == 129 and third >= 166 and third <= 169) {
+                report.add("block", "hidden-characters", place, "holds a bidirectional control character")
+            }
+        }
+        if first == 239 and index + 2 < end and bytes[index + 1] == 187 and bytes[index + 2] == 191 {
+            report.add("block", "hidden-characters", place, "holds a byte order mark")
+        }
+        index = index + 1
+    }
+    if beyond_ascii and current.ends_with(".sar") {
+        report.add("review", "non-ascii", place, "holds characters outside ASCII; check that none imitates another")
+    }
+}
+
+func check_line(report Report, policy Policy, current string, place string, line string) {
+    if line.length > policy.maximum_line_length and not in_paths(current, policy.large_paths) {
+        report.add("review", "long-line", place, "is " + line.length + " bytes long")
+    }
+    if longest_word(line) >= policy.maximum_blob_length and not in_paths(current, policy.large_paths) {
+        report.add("review", "encoded-blob", place, "holds a long run of encoded text")
+    }
+    if holds_secret(line) {
+        report.add("block", "secret", place, "looks like a key or token; the value is not shown, and it must be revoked")
+    }
+    check_hosts(report, policy, place, line)
+    if not current.ends_with(".sar") or current.starts_with("tests/") {
+        return
+    }
+    local const code string = line.trim()
+    if code.length == 0 or code.starts_with("#") {
+        return
+    }
+    if code.starts_with("external C ") or code.starts_with("external Cpp ") or code.starts_with("external Rust ") {
+        report.add("review", "external-code", place, "brings in code of another language")
+    }
+    if code.starts_with("external symbol ") {
+        report.add("review", "system-symbol", place, "calls a function of the system's libraries")
+    }
+    if code.contains("Network.") {
+        report.add("review", "network", place, "uses the network")
+    }
+    if code.contains("system.run") or has_call(code, "port_system") or has_call(code, "shell") or has_call(code, "tool_output") or has_call(code, "command_output") {
+        report.add("review", "process", place, "starts another program")
+    }
+    if code.contains("curl ") or code.contains("wget ") {
+        report.add("review", "network", place, "names a download tool")
+    }
+    if code.contains("file.remove") or code.contains("directory.remove") or has_call(code, "port_remove") {
+        report.add("review", "removal", place, "removes files or folders")
+    }
+    if code.contains(".ssh") or code.contains(".aws") or code.contains(".netrc") or code.contains(".gnupg") or code.contains("/etc/") {
+        report.add("review", "sensitive-path", place, "names a place that holds credentials or system settings")
+    }
+}
+
+## Whether a line calls a function by this name, and not one whose name only ends in it.
+func has_call(code string, name string) bool {
+    local const pieces string[] = code.split(name + "(")
+    local var index int64 = 0
+    while index < pieces.length - 1 {
+        local const before uint8[] = pieces[index].to_bytes()
+        if before.is_empty() or not is_word_byte(before[before.length - 1]) {
+            return true
+        }
+        index = index + 1
+    }
+    return false
+}
+
+func check_hosts(report Report, policy Policy, place string, line string) {
+    for scheme in "http:// https://".split(" ") {
+        local var index int64 = 0
+        for piece in line.split(scheme) {
+            index = index + 1
+            if index == 1 {
+                continue
+            }
+            local var host uint8[] = []
+            local var numeric bool = true
+            for byte in piece.to_bytes() {
+                local const letter bool = (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90)
+                if not letter and not (byte >= 48 and byte <= 57) and byte != 45 and byte != 46 {
+                    break
+                }
+                if letter or byte == 45 {
+                    numeric = false
+                }
+                host.add(byte)
+            }
+            if host.is_empty() {
+                continue
+            }
+            local const name string = host.to_text().to_lower()
+            if numeric {
+                if not name.starts_with("127.") {
+                    report.add("review", "raw-ip-url", place, "has a URL with a raw IP address")
+                }
+            } else if not host_allowed(name, policy.allowed_hosts) {
+                report.add("review", "unlisted-host", place, "has a URL for " + name + ", which is not an allowed host")
+            }
+        }
+    }
+}
+
+func host_allowed(host string, allowed string[]) bool {
+    if host == "localhost" {
+        return true
+    }
+    for entry in allowed {
+        if host == entry or host.ends_with("." + entry) {
+            return true
+        }
+    }
+    return false
+}
+
+func holds_secret(line string) bool {
+    if line.contains("-----BEGIN ") and line.contains("PRIVATE KEY") {
+        return true
+    }
+    for prefix in "ghp_ gho_ ghu_ ghs_ ghr_".split(" ") {
+        if token_after(line, prefix, 36) {
+            return true
+        }
+    }
+    return token_after(line, "github_pat_", 22) or token_after(line, "AKIA", 16) or token_after(line, "ASIA", 16) or token_after(line, "sk-ant-", 20)
+}
+
+## Whether at least count letters, digits, '_' or '-' follow the prefix somewhere, with
+## at least one digit, which ordinary names in code rarely have.
+func token_after(line string, prefix string, count int64) bool {
+    if not line.contains(prefix) {
+        return false
+    }
+    local var index int64 = 0
+    for piece in line.split(prefix) {
+        index = index + 1
+        if index == 1 {
+            continue
+        }
+        local var length int64 = 0
+        local var digit bool = false
+        for byte in piece.to_bytes() {
+            if not is_word_byte(byte) and byte != 45 {
+                break
+            }
+            if byte >= 48 and byte <= 57 {
+                digit = true
+            }
+            length = length + 1
+        }
+        if length >= count and digit {
+            return true
+        }
+    }
+    return false
+}
+
+## The longest run of characters that base64 and hexadecimal text is made of.
+func longest_word(line string) int64 {
+    local var longest int64 = 0
+    local var length int64 = 0
+    for byte in line.to_bytes() {
+        if (is_word_byte(byte) and byte != 95) or byte == 43 or byte == 47 or byte == 61 {
+            length = length + 1
+            if length > longest {
+                longest = length
+            }
+        } else {
+            length = 0
+        }
+    }
+    return longest
+}
+
+func is_word_byte(byte uint8) bool {
+    return (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57) or byte == 95
+}
+
+func in_paths(name string, paths string[]) bool {
+    for entry in paths {
+        if name == entry or (entry.ends_with("/") and name.starts_with(entry)) {
+            return true
+        }
+    }
+    return false
+}
+
+func extension_of(name string) string {
+    local const parts string[] = name.split("/")
+    local const pieces string[] = parts[parts.length - 1].split(".")
+    if pieces.length < 2 {
+        return ""
+    }
+    return pieces[pieces.length - 1].to_lower()
+}
+
+func after(text string, count int64) string {
+    local const bytes uint8[] = text.to_bytes()
+    return text_between(bytes, count, bytes.length)
+}
+
+func text_between(bytes uint8[], start int64, end int64) string {
+    local var part uint8[] = []
+    local var index int64 = start
+    while index < end {
+        part.add(bytes[index])
+        index = index + 1
+    }
+    return part.to_text()
+}
+
+## "+12,3" starts at 12 and has 3 lines; "+12" has one.
+func range_start(range string) int64 {
+    return after(range, 1).split(",")[0].to_int64()
+}
+
+func range_count(range string) int64 {
+    local const parts string[] = range.split(",")
+    if parts.length < 2 {
+        return 1
+    }
+    return parts[1].to_int64()
+}
+
+## Whether the bytes are valid UTF-8 text without zero bytes.
+func is_utf8(bytes uint8[], start int64, end int64) bool {
+    local var index int64 = start
+    while index < end {
+        local const first int64 = bytes[index]
+        local var more int64 = 0
+        if first == 0 or (first >= 128 and first < 194) or first > 244 {
+            return false
+        }
+        if first >= 240 {
+            more = 3
+        } else if first >= 224 {
+            more = 2
+        } else if first >= 194 {
+            more = 1
+        }
+        if index + more >= end {
+            return false
+        }
+        if more > 0 {
+            local const second int64 = bytes[index + 1]
+            if (first == 224 and second < 160) or (first == 237 and second > 159) or (first == 240 and second < 144) or (first == 244 and second > 143) {
+                return false
+            }
+        }
+        while more > 0 {
+            index = index + 1
+            if bytes[index] < 128 or bytes[index] > 191 {
+                return false
+            }
+            more = more - 1
+        }
+        index = index + 1
+    }
+    return true
+}
+
+func report_text(report Report) string {
+    local var text TextBuilder = TextBuilder.new()
+    text.add("## Contribution checks\n\n")
+    if report.findings.is_empty() {
+        text.add("Nothing found.\n")
+        return text.build()
+    }
+    text.add("" + report.blocked + " to fix, " + report.reviews + " for the reviewer to look at.\n\n| | Check | Where | What |\n| --- | --- | --- | --- |\n")
+    for severity in "block review".split(" ") {
+        local var shown int64 = 0
+        for item in report.findings {
+            if item.severity != severity {
+                continue
+            }
+            shown = shown + 1
+            if shown <= 200 {
+                text.add("| " + severity + " | " + item.id + " | `" + plain(item.place) + "` | " + plain(item.message) + " |\n")
+            }
+        }
+        if shown > 200 {
+            text.add("| " + severity + " | | | and " + (shown - 200) + " more |\n")
+        }
+    }
+    return text.build()
+}
+
+## Text of a pull request without what Markdown would act on.
+func plain(text string) string {
+    return text.replace("`", "'").replace("|", "/").replace("<", "(").replace(">", ")").replace("@", "(at)")
+}

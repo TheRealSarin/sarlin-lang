@@ -1,0 +1,1 @@
+func main() { local var values int32[] = [10] local var position float32 = 0.0 print(values[position]) }

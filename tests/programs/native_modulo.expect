@@ -1,0 +1,8 @@
+test: program_native_modulo
+build: ok
+exit: 0
+stdout:
+|1
+|2
+|1.500000
+|Even

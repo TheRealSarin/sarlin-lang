@@ -1,0 +1,6 @@
+#### Dense integer matrix held as rows of int64 arrays.
+
+class Matrix {
+    var size int64 = 0
+    var cells int64[][] = []
+}

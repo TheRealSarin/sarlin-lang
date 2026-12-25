@@ -1,0 +1,11 @@
+#### Signed integer arithmetic that leaves the destination range stops the program.
+
+func grow(value int32, step int32) int32 {
+    return value + step
+}
+
+func main() {
+    print(grow(2147483646, 1))
+    print(grow(2147483647, 1))
+    print("unreachable")
+}

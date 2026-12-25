@@ -1,0 +1,2 @@
+external C func scale(value int32) int32
+    return value * 2;

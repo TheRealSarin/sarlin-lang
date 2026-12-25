@@ -1,0 +1,9 @@
+test: emits_math_standard_functions
+check: ok
+ir: icmp slt i32
+ir: @llvm.round.f64
+ir: @llvm.ceil.f64
+ir: @llvm.floor.f64
+ir: @llvm.sqrt.f32
+ir: @llvm.pow.f32
+ir: @sarlin_math_square_root_error

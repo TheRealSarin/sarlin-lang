@@ -1,0 +1,5 @@
+test: program_class_instances_valid
+build: ok
+exit: 0
+stdout:
+|5

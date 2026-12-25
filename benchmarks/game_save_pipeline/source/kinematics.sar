@@ -1,0 +1,42 @@
+#### Bounded two-dimensional movement used by every simulated agent.
+
+define Kinematics {
+    var x uint64 = 0
+    var y uint64 = 0
+    var speed_x uint64 = 1
+    var speed_y uint64 = 1
+    var forward_x bool = true
+    var forward_y bool = true
+
+    func advance() {
+        if forward_x {
+            x = x + speed_x
+            if x > 100000 {
+                x = 100000
+                forward_x = false
+            }
+        } else {
+            if x > speed_x {
+                x = x - speed_x
+            } else {
+                x = 0
+                forward_x = true
+            }
+        }
+
+        if forward_y {
+            y = y + speed_y
+            if y > 75000 {
+                y = 75000
+                forward_y = false
+            }
+        } else {
+            if y > speed_y {
+                y = y - speed_y
+            } else {
+                y = 0
+                forward_y = true
+            }
+        }
+    }
+}

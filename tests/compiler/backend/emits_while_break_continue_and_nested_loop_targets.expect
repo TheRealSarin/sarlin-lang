@@ -1,0 +1,6 @@
+test: emits_while_break_continue_and_nested_loop_targets
+check: ok
+ir: while.condition
+ir: while.body
+ir: while.end
+at-least: 2 br label %while.condition

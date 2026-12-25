@@ -1,0 +1,1 @@
+class Body { var x float64 = 0.0 var count int64 = 0 } func main() { local var bodies Body[] = [Body.new()] bodies[0].x = bodies[0].x + 1.0 bodies[0].count = 2 print(bodies[0].x) }

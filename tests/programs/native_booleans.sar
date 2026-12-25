@@ -1,0 +1,24 @@
+#### Tests native booleans, logic, and signed and unsigned comparisons.
+
+const checks_enabled bool = true
+
+func is_alive(health int32) bool {
+    return health > 0
+}
+
+func has_unsigned_value(value uint32) bool {
+    return value > 0
+}
+
+func main() {
+    local var health int32 = 100
+    local var alive bool = is_alive(health)
+    local var unsigned_value uint32 = 10
+
+    print(alive)
+    print(health >= 50 and alive)
+    print(not false)
+    print(health == 100)
+    print(health != 0)
+    print(has_unsigned_value(unsigned_value) or not checks_enabled)
+}

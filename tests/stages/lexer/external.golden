@@ -1,0 +1,37 @@
+1:1:0 1:9:8 External
+1:10:9 1:11:10 Identifier C
+1:12:11 1:16:15 Func
+1:17:16 1:22:21 Identifier scale
+1:22:21 1:23:22 LeftParen
+1:23:22 1:28:27 Identifier value
+1:29:28 1:34:33 Identifier int32
+1:34:33 1:35:34 RightParen
+1:36:35 1:41:40 Identifier int32
+2:1:41 4:1:97 ExternalBody     return value * 2; // "quoted" ) ##\n
+4:1:97 4:9:105 External
+4:10:106 4:11:107 Identifier C
+4:12:108 4:20:116 String math.h
+5:1:117 5:9:125 External
+5:10:126 5:14:130 Identifier Rust
+5:15:131 5:19:135 Func
+5:20:136 5:26:142 Identifier offset
+5:26:142 5:27:143 LeftParen
+5:27:143 5:32:148 Identifier value
+5:33:149 5:38:154 Identifier int64
+5:38:154 5:39:155 RightParen
+5:40:156 5:45:161 Identifier int64
+6:1:162 8:1:189 ExternalBody     value + 7\n
+8:1:189 8:5:193 Func
+8:6:194 8:10:198 Identifier main
+8:10:198 8:11:199 LeftParen
+8:11:199 8:12:200 RightParen
+8:13:201 8:14:202 LeftBrace
+8:15:203 8:20:208 Identifier print
+8:20:208 8:21:209 LeftParen
+8:21:209 8:26:214 Identifier scale
+8:26:214 8:27:215 LeftParen
+8:27:215 8:28:216 Integer 1
+8:28:216 8:29:217 RightParen
+8:29:217 8:30:218 RightParen
+8:31:219 8:32:220 RightBrace
+9:1:221 9:1:221 EndOfFile

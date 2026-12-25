@@ -1,0 +1,3 @@
+external C func work() int32 x
+    y
+end external

@@ -1,0 +1,47 @@
+# What tools/check_contribution allows in a pull request. A path ending in '/' means
+# everything in that folder. Changing this file needs the owner's approval.
+
+maximum_file_bytes: 524288
+maximum_line_length: 2000
+maximum_blob_length: 400
+large_change_lines: 800
+
+# Files that may be larger than maximum_file_bytes.
+large_path: source/runtime_text.sar
+
+# Binary files are blocked, except these kinds.
+binary_extension: png
+binary_extension: ico
+
+# The compiler is written in Sarlin only. Code in these languages is blocked. A test that
+# needs a C header writes it from text in Sarlin. Only benchmarks are compared with programs
+# in other languages.
+other_language_path: benchmarks/
+other_language: c h cc cpp hpp m mm rs go zig py rb pl js mjs cjs ts tsx sh bash zsh fish ps1 bat cmd lua java kt cs swift s asm ll wasm
+
+# Files that decide what is trusted, shipped or run on other people's computers.
+protected_path: .github/
+protected_path: runtime/
+protected_path: tools/
+protected_path: source/runtime_text.sar
+protected_path: source/packages.sar
+protected_path: source/platform.sar
+protected_path: source/sha256.sar
+protected_path: source/upgrade.sar
+protected_path: sarlin.project
+protected_path: LICENSE
+protected_path: LICENSE-MIT
+protected_path: LICENSE-APACHE
+protected_path: GOVERNANCE.md
+protected_path: SECURITY.md
+
+allowed_host: github.com
+allowed_host: githubusercontent.com
+allowed_host: sarlin-lang.org
+allowed_host: llvm.org
+allowed_host: apache.org
+allowed_host: contributor-covenant.org
+allowed_host: example.com
+
+# Test input for the checks themselves, which has to hold what they block.
+fixture_path: tests/contribution/cases/

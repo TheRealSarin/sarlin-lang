@@ -1,0 +1,14 @@
+define Pricing {
+    func discounted_total(quantity int32) int32 {
+        return quantity * 100
+    }
+}
+
+class Product [Pricing] {
+}
+
+func main() {
+    local var product Product = Product.new()
+    print(product.pricing.discounted_total(2, 99, 99))
+    print(product.pricing.discounted_total())
+}

@@ -1,0 +1,13 @@
+#### null is only valid for class types and needs a class type to infer from.
+
+class Item {
+    var next Item = null
+}
+
+func main() {
+    local var count int32 = null
+    local var name string = null
+    local var values int32[] = null
+    print(null)
+    local var mixed bool = count == null
+}

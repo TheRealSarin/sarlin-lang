@@ -1,0 +1,4 @@
+test: rejects_unknown_members_and_define_construction
+check: fails
+message: 'Value' has no member named 'missing'
+message: define 'Value' cannot be constructed directly; only classes use '.new()'

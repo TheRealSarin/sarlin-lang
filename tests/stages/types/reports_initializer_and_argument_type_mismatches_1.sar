@@ -1,0 +1,1 @@
+func damage(amount int16) {} func main() { local var score int32 = "hello" damage("high") }

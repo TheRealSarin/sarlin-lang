@@ -1,0 +1,1 @@
+define Value { var amount int32 = 0 func set(next int32) { amount = next } } define Wrapper [Value as InnerValue] { func update() { inner_value.set(2) } } class Container [Wrapper as MainWrapper] { var name string = "box" } func main() { local var item Container = Container.new() item.main_wrapper.inner_value.set(5) print(item.main_wrapper.inner_value.amount) }

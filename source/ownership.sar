@@ -1,0 +1,806 @@
+## The ownership check: a value that owns memory has one
+## owner. Giving it to a 'take' parameter, a variable or a collection moves it, and a
+## moved name cannot be used until it gets a new value. It also finds the moves and the
+## borrows the backend needs, by span.
+
+## How a local holds its value.
+const ACCESS_OWNED int32 = 0
+const ACCESS_BORROWED int32 = 1
+const ACCESS_LOOP_VALUE int32 = 2
+## A local is its access, plus these flags.
+const LOCAL_MOVABLE int32 = 4
+const LOCAL_KEPT int32 = 8
+
+## The names moved so far, each with where it moved, or no state at all when the code
+## being checked cannot be reached.
+class MovedSet {
+    var present bool = false
+    var nodes dictionary[string, int32] = []
+}
+
+class OwnershipCheck {
+    var diagnostics Diagnostic[] = []
+    var reported dictionary[string, bool] = []
+    ## Moves and borrows by span, as "start:end", with the node of each.
+    ## By span: the start byte times 2^32, plus the end byte.
+    var moves dictionary[int64, int32] = []
+    var borrows dictionary[int64, int32] = []
+
+    var takes dictionary[string, bool[]] = []
+    var method_takes dictionary[string, bool[]] = []
+    var class_names dictionary[string, bool] = []
+    var globals dictionary[string, bool] = []
+    var owner_fields dictionary[string, bool] = []
+    var owner string = ""
+    var expression_types int32[] = []
+    var element_writes ElementWrites = ElementWrites.new()
+
+    ## The locals in scope: each scope starts at a position in these lists.
+    var scope_names string[] = []
+    var scope_locals int32[] = []
+    var scope_starts int64[] = []
+    var state MovedSet = MovedSet.new()
+    ## For each loop being checked, the states at its breaks and continues, merged.
+    var loop_breaks MovedSet[] = []
+    var loop_continues MovedSet[] = []
+
+    func check(parser Parser, types TypeCheck) {
+        expression_types = types.expression_types.duplicate()
+        element_writes.prepare(parser, types)
+        for function in types.function_nodes {
+            takes[parser.name_of(function)] = parameter_takes(parser, function)
+        }
+        local var owners int32[] = types.class_nodes.duplicate()
+        for definition in types.define_nodes {
+            owners.add(definition)
+        }
+        for owner_node in owners {
+            for member in parser.children(owner_node) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    method_takes[parser.name_of(owner_node) + "." + parser.name_of(member)] = parameter_takes(parser, member)
+                }
+            }
+        }
+        for class_node in types.class_nodes {
+            class_names[parser.name_of(class_node)] = true
+        }
+        for global in types.global_nodes {
+            globals[parser.declared_name(global)] = true
+        }
+
+        for global in types.global_nodes {
+            local const parts int32[] = parser.children(global)
+            check_detached(parser, parts[parts.length - 1])
+        }
+        for shortcut in types.callable_nodes {
+            local const names int32[] = parser.children(shortcut)
+            reject_taking_callable(parser, parser.token_text(parser.first_tokens[names[1]]), names[1])
+        }
+        for function in types.function_nodes {
+            check_function(parser, types, function, "")
+        }
+        local var ordered int32[] = types.define_nodes.duplicate()
+        for class_node in types.class_nodes {
+            ordered.add(class_node)
+        }
+        for owner_node in ordered {
+            for member in parser.children(owner_node) {
+                if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                    local const parts int32[] = parser.children(member)
+                    check_detached(parser, parts[parts.length - 1])
+                }
+            }
+            for composition in parser.children(owner_node) {
+                if parser.kinds[composition] != NODE_COMPOSITION {
+                    continue
+                }
+                for configuration in parser.children(composition) {
+                    if parser.kinds[configuration] == NODE_CONFIGURE {
+                        check_detached(parser, parser.children(configuration)[1])
+                    }
+                }
+            }
+            for member in parser.children(owner_node) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    check_function(parser, types, member, parser.name_of(owner_node))
+                }
+            }
+        }
+    }
+
+    func parameter_takes(parser Parser, function int32) bool[] {
+        local var found bool[] = []
+        for part in parser.children(function) {
+            if parser.kinds[part] == NODE_PARAMETER {
+                found.add(false)
+            } else if parser.kinds[part] == NODE_TAKE_PARAMETER {
+                found.add(true)
+            }
+        }
+        return found
+    }
+
+    func error(parser Parser, message string, node int32) {
+        local const key string = "" + parser.start_byte(node) + ":" + parser.end_byte(node) + ":" + message
+        if not reported.contains(key) {
+            reported[key] = true
+            diagnostics.add(Diagnostic.new(message: message start_byte: parser.start_byte(node) end_byte: parser.end_byte(node)))
+        }
+    }
+
+    func span_key(parser Parser, node int32) int64 {
+        return node_span(parser, node)
+    }
+
+    func reset_scopes() {
+        scope_names = []
+        scope_locals = []
+        scope_starts = [0]
+    }
+
+    func check_detached(parser Parser, initializer int32) {
+        owner = ""
+        owner_fields = []
+        reset_scopes()
+        state = MovedSet.new(present: true)
+        visit(parser, initializer, true)
+        scope_starts = []
+        state = MovedSet.new()
+    }
+
+    func check_function(parser Parser, types TypeCheck, function int32, owner_name string) {
+        owner = owner_name
+        owner_fields = fields_of(parser, types, owner_name)
+        reset_scopes()
+        state = MovedSet.new(present: true)
+        for part in parser.children(function) {
+            local const kind uint8 = parser.kinds[part]
+            if kind != NODE_PARAMETER and kind != NODE_TAKE_PARAMETER {
+                continue
+            }
+            local const reference int32 = parser.child_of_kind(part, NODE_TYPE)
+            local const movable bool = reference_movable(parser, reference)
+            local const taken bool = kind == NODE_TAKE_PARAMETER
+            if taken and not movable {
+                error(parser, "'take' only applies to arrays, dictionaries and class instances; '" + parser.token_text(parser.first_tokens[reference]) + "' is always copied", part)
+            }
+            local var access int32 = ACCESS_BORROWED
+            if taken {
+                access = ACCESS_OWNED
+            }
+            declare(parser.declared_name(part), make_local(access, movable, false))
+        }
+        block(parser, parser.child_of_kind(function, NODE_BLOCK))
+        scope_starts = []
+        state = MovedSet.new()
+        owner = ""
+    }
+
+    ## The fields and component namespaces of a class or define, classes first.
+    func fields_of(parser Parser, types TypeCheck, owner_name string) dictionary[string, bool] {
+        local var found dictionary[string, bool] = []
+        if owner_name.length == 0 {
+            return found
+        }
+        local var node int32 = types.class_named(owner_name)
+        if node < 0 {
+            node = types.define_named(owner_name)
+        }
+        if node < 0 {
+            return found
+        }
+        for member in parser.children(node) {
+            if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                found[parser.declared_name(member)] = true
+            }
+        }
+        for member in parser.children(node) {
+            if parser.kinds[member] == NODE_COMPOSITION {
+                found[composition_namespace(parser, member)] = true
+            }
+        }
+        return found
+    }
+
+    func reference_movable(parser Parser, reference int32) bool {
+        for part in parser.children(reference) {
+            local const kind uint8 = parser.kinds[part]
+            if kind == NODE_DICTIONARY_TYPE or kind == NODE_LENGTH or kind == NODE_DYNAMIC {
+                return true
+            }
+        }
+        local const name string = parser.token_text(parser.first_tokens[reference])
+        return class_names.contains(name) or name == "Time" or name == "Connection" or name == "Server" or name == "TextBuilder"
+    }
+
+    func expression_movable(expression int32) bool {
+        local const found int32 = expression_types[expression]
+        if found == NO_TYPE {
+            return false
+        }
+        local const kind uint8 = TYPES.kinds[found]
+        return kind == TYPE_ARRAY or kind == TYPE_DICTIONARY or kind == TYPE_CLASS or kind == TYPE_JOB or found == TYPE_TIME or found == TYPE_CONNECTION or found == TYPE_SERVER or found == TYPE_TEXT_BUILDER
+    }
+
+    func declare(name string, value int32) {
+        if scope_starts.length > 0 {
+            scope_names.add(name)
+            scope_locals.add(value)
+        }
+        if state.present {
+            state.nodes.remove(name)
+        }
+    }
+
+    ## The local with this name in the innermost scope that has one, or -1.
+    func local_of(name string) int32 {
+        local var index int64 = scope_names.length - 1
+        while index >= 0 {
+            if scope_names[index] == name {
+                return scope_locals[index]
+            }
+            index = index - 1
+        }
+        return -1
+    }
+
+    func push_scope() {
+        scope_starts.add(scope_names.length)
+    }
+
+    ## Leaves a scope: its names are forgotten, and so are their moves.
+    func pop_scope() {
+        local const start int64 = scope_starts[scope_starts.length - 1]
+        scope_starts.remove_at(scope_starts.length - 1)
+        while scope_names.length > start {
+            if state.present {
+                state.nodes.remove(scope_names[scope_names.length - 1])
+            }
+            scope_names.remove_at(scope_names.length - 1)
+            scope_locals.remove_at(scope_locals.length - 1)
+        }
+    }
+
+    func block(parser Parser, block_node int32) {
+        for statement in parser.children(block_node) {
+            if not state.present {
+                return
+            }
+            check_statement(parser, statement)
+        }
+    }
+
+    func scoped_block(parser Parser, block_node int32) {
+        push_scope()
+        block(parser, block_node)
+        pop_scope()
+    }
+
+    func check_statement(parser Parser, statement int32) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_VAR or kind == NODE_CONST {
+            visit(parser, parts[parts.length - 1], true)
+            declare(parser.declared_name(statement), make_local(ACCESS_OWNED, reference_movable(parser, parser.child_of_kind(statement, NODE_TYPE)), false))
+        } else if kind == NODE_ASSIGN {
+            local const target string = parser.token_text(parser.first_tokens[parts[0]])
+            reject_borrowed_target(parser, target, parts[0])
+            visit(parser, parts[1], true)
+            if state.present {
+                state.nodes.remove(target)
+            }
+        } else if kind == NODE_ASSIGN_MEMBER {
+            local const target int32 = parts[0]
+            if parser.kinds[target] == NODE_INDEX {
+                local const index_parts int32[] = parser.children(target)
+                visit(parser, index_parts[0], false)
+                visit(parser, index_parts[1], true)
+            } else {
+                visit(parser, target, false)
+            }
+            local const moved string = visit_tracking(parser, parts[1], true)
+            if moved.length > 0 and moved == root_name(parser, target) {
+                error(parser, "cannot move '" + moved + "' into itself", parts[1])
+            }
+        } else if kind == NODE_IF {
+            check_if(parser, parts)
+        } else if kind == NODE_WHILE {
+            loop_body(parser, parts[0], "", 0, parts[1])
+        } else if kind == NODE_FOR {
+            check_for(parser, parts)
+        } else if kind == NODE_BREAK or kind == NODE_CONTINUE {
+            if state.present and loop_breaks.length > 0 {
+                local const last int64 = loop_breaks.length - 1
+                if kind == NODE_BREAK {
+                    loop_breaks[last] = merge(loop_breaks[last], state)
+                } else {
+                    loop_continues[last] = merge(loop_continues[last], state)
+                }
+            }
+            state = MovedSet.new()
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                visit(parser, parts[0], true)
+            }
+            state = MovedSet.new()
+        } else if kind == NODE_CALLABLE {
+            reject_taking_callable(parser, parser.token_text(parser.first_tokens[parts[1]]), parts[1])
+        } else if kind == NODE_EMIT {
+            local var index int64 = 1
+            while index < parts.length {
+                visit(parser, parts[index], false)
+                index = index + 1
+            }
+        } else if kind == NODE_TOGETHER {
+            check_together(parser, parts)
+        } else {
+            visit(parser, statement, false)
+        }
+    }
+
+    func reject_borrowed_target(parser Parser, target string, node int32) {
+        local const found int32 = local_of(target)
+        if found >= 0 and is_movable_local(found) and access_of(found) != ACCESS_OWNED {
+            error(parser, "cannot assign to borrowed '" + target + "'; declare a local variable or mark the parameter 'take'", node)
+        }
+    }
+
+    func check_if(parser Parser, parts int32[]) {
+        visit(parser, parts[0], false)
+        local const entry MovedSet = state.duplicate()
+        scoped_block(parser, parts[1])
+        local const after_then MovedSet = state.duplicate()
+        state = entry.duplicate()
+        if parts.length > 2 {
+            push_scope()
+            if parser.kinds[parts[2]] == NODE_IF {
+                check_if(parser, parser.children(parts[2]))
+            } else {
+                block(parser, parts[2])
+            }
+            pop_scope()
+        }
+        state = merge(after_then, state)
+    }
+
+    func check_for(parser Parser, parts int32[]) {
+        local var at int64 = 1
+        if parser.kinds[parts[1]] == NODE_NAME {
+            at = 2
+        }
+        local const array int32 = parts[at]
+        local const body int32 = parts[parts.length - 1]
+        visit(parser, array, false)
+        local const array_key int64 = span_key(parser, array)
+        if at + 2 < parts.length {
+            borrows.remove(array_key)
+            visit(parser, parts[at + 1], false)
+            loop_body(parser, -1, "", 0, body)
+            return
+        }
+        local const array_type int32 = expression_types[array]
+        local var value_movable bool = false
+        if TYPES.is_array(array_type) {
+            value_movable = type_movable(TYPES.firsts[array_type])
+        } else if TYPES.is_dictionary(array_type) {
+            value_movable = type_movable(TYPES.seconds[array_type])
+        }
+        local const assigned dictionary[string, bool] = element_writes.loop_effects(parser, body)
+        local const value_name string = parser.token_text(parser.first_tokens[parts[0]])
+        local const kept bool = TYPES.is_array(array_type) and element_writes.keeps_elements and not assigned.contains(value_name)
+        local var fixed bool = kept and element_writes.keeps_lengths and parser.kinds[array] == NODE_IDENTIFIER
+        if fixed {
+            local const array_name string = parser.token_text(parser.first_tokens[array])
+            fixed = local_of(array_name) >= 0 and not assigned.contains(array_name)
+        }
+        if not fixed {
+            borrows.remove(array_key)
+        }
+        if kept {
+            borrows[span_key(parser, parts[0])] = parts[0]
+        }
+        loop_body(parser, -1, value_name, make_local(ACCESS_LOOP_VALUE, value_movable, kept), body)
+    }
+
+    func check_together(parser Parser, run_lines int32[]) {
+        local var claimed dictionary[string, int32] = []
+        local var target_names string[] = []
+        local var target_nodes int32[] = []
+        for run_line in run_lines {
+            local const line_parts int32[] = parser.children(run_line)
+            local const call int32 = line_parts[line_parts.length - 1]
+            local const run_takes bool[] = takes_of_run(parser, call)
+            local var position int64 = 0
+            for argument in arguments_of_call(parser, call) {
+                local const consume bool = position < run_takes.length and run_takes[position]
+                local const root string = thread_root(parser, argument)
+                visit(parser, argument, consume)
+                position = position + 1
+                if root.length == 0 {
+                    continue
+                }
+                local const other int32 = claimed.get(root, -1)
+                claimed[root] = run_line
+                if other >= 0 and other != run_line {
+                    error(parser, "'" + root + "' is used by more than one 'run' in this 'together' block; give each thread its own data", argument)
+                }
+            }
+            if parser.kinds[line_parts[0]] == NODE_NAME {
+                local const target string = parser.token_text(parser.first_tokens[line_parts[0]])
+                if target_names.contains(target) {
+                    error(parser, "'" + target + "' receives more than one result in this 'together' block", line_parts[0])
+                }
+                target_names.add(target)
+                target_nodes.add(line_parts[0])
+            }
+        }
+        local var index int64 = 0
+        while index < target_names.length {
+            local const target string = target_names[index]
+            if claimed.contains(target) {
+                error(parser, "'" + target + "' cannot receive a result while a thread in this 'together' block uses it", target_nodes[index])
+            }
+            reject_borrowed_target(parser, target, target_nodes[index])
+            if state.present {
+                state.nodes.remove(target)
+            }
+            index = index + 1
+        }
+    }
+
+    func takes_of_run(parser Parser, call int32) bool[] {
+        local const callee int32 = parser.children(call)[0]
+        if parser.kinds[callee] == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if takes.contains(name) {
+                return takes[name].duplicate()
+            }
+        }
+        local const none bool[] = []
+        return none
+    }
+
+    ## The name of the data a thread would share, or "".
+    func thread_root(parser Parser, expression int32) string {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_SELF {
+            return "self"
+        }
+        if kind == NODE_MEMBER or kind == NODE_INDEX {
+            return thread_root(parser, parser.children(expression)[0])
+        }
+        local const name string = root_name(parser, expression)
+        if name.length == 0 {
+            return ""
+        }
+        if local_of(name) < 0 and owner_fields.contains(name) {
+            return "self"
+        }
+        return name
+    }
+
+    ## Checks a loop until the moves at its start stop changing. condition is -1 for a
+    ## loop without one, and value_name "" for a loop without a value.
+    func loop_body(parser Parser, condition int32, value_name string, value int32, body int32) {
+        if not state.present {
+            return
+        }
+        local var entry MovedSet = state.duplicate()
+        while true {
+            state = entry.duplicate()
+            if condition >= 0 {
+                visit(parser, condition, false)
+            }
+            local var checked_entry MovedSet = state.duplicate()
+            checked_entry.present = true
+            loop_breaks.add(MovedSet.new())
+            loop_continues.add(MovedSet.new())
+            push_scope()
+            if value_name.length > 0 {
+                declare(value_name, value)
+            }
+            block(parser, body)
+            pop_scope()
+            local const breaks MovedSet = loop_breaks[loop_breaks.length - 1].duplicate()
+            local const continues MovedSet = loop_continues[loop_continues.length - 1].duplicate()
+            loop_breaks.remove_at(loop_breaks.length - 1)
+            loop_continues.remove_at(loop_continues.length - 1)
+            local const end MovedSet = merge(state, continues)
+            local var next MovedSet = merge(entry, end)
+            next.present = true
+            if same_moves(next, entry) {
+                state = merge(checked_entry, breaks)
+                return
+            }
+            entry = next.duplicate()
+        }
+    }
+
+    func reject_taking_callable(parser Parser, name string, node int32) {
+        if takes.contains(name) and takes[name].contains(true) {
+            error(parser, "'" + name + "' has 'take' parameters and cannot be used as a callable", node)
+        }
+    }
+
+    func visit(parser Parser, expression int32, consume_mode bool) {
+        visit_tracking(parser, expression, consume_mode)
+    }
+
+    ## Checks an expression whose value is used, or consumed when consume_mode is true,
+    ## and gives the name it moves, or "".
+    func visit_tracking(parser Parser, expression int32, consume_mode bool) string {
+        local const consume bool = consume_mode and expression_movable(expression)
+        local const kind uint8 = parser.kinds[expression]
+        local const parts int32[] = parser.children(expression)
+        if kind == NODE_IDENTIFIER {
+            return identifier(parser, parser.token_text(parser.first_tokens[expression]), expression, consume, consume_mode)
+        }
+        if kind == NODE_SELF {
+            if consume {
+                error(parser, "cannot move 'self'; use 'self.duplicate()' to make a copy", expression)
+            }
+        } else if kind == NODE_MEMBER {
+            visit(parser, parts[0], false)
+            if consume {
+                error(parser, "cannot move field '" + parser.token_text(parser.first_tokens[parts[1]]) + "' out of its object; use '.duplicate()' to make a copy", expression)
+            }
+        } else if kind == NODE_INDEX {
+            visit(parser, parts[0], false)
+            visit(parser, parts[1], false)
+            if consume {
+                error(parser, "cannot move a value out of a collection; use '.duplicate()' to make a copy", expression)
+            }
+        } else if kind == NODE_ARRAY {
+            for value in parts {
+                visit(parser, value, true)
+            }
+        } else if kind == NODE_DICTIONARY {
+            for entry in parts {
+                for part in parser.children(entry) {
+                    visit(parser, part, true)
+                }
+            }
+        } else if kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parts {
+                visit(parser, part, false)
+            }
+        } else if kind == NODE_CALL {
+            call(parser, expression, consume)
+        } else if kind == NODE_RUN {
+            for argument in arguments_of_call(parser, parts[0]) {
+                visit(parser, argument, true)
+            }
+        }
+        return ""
+    }
+
+    func identifier(parser Parser, name string, node int32, consume bool, consume_mode bool) string {
+        local const found int32 = local_of(name)
+        if found >= 0 {
+            if state.present and state.nodes.contains(name) {
+                local const moved int32 = state.nodes[name]
+                if parser.start_byte(moved) >= parser.start_byte(node) {
+                    error(parser, "'" + name + "' was moved in an earlier loop iteration and can no longer be used; give it a new value before the loop repeats", node)
+                } else {
+                    error(parser, "'" + name + "' was moved on line " + line_of(parser, parser.start_byte(moved)) + " and can no longer be used", node)
+                }
+                return ""
+            }
+            if not consume_mode and (access_of(found) != ACCESS_LOOP_VALUE or is_kept_local(found)) {
+                borrows[span_key(parser, node)] = node
+            }
+            if not consume or not is_movable_local(found) {
+                return ""
+            }
+            local const access int32 = access_of(found)
+            if access == ACCESS_OWNED {
+                if state.present {
+                    state.nodes[name] = node
+                }
+                moves[span_key(parser, node)] = node
+                return name
+            }
+            if access == ACCESS_BORROWED {
+                error(parser, "cannot move borrowed '" + name + "'; use '" + name + ".duplicate()' to make a copy or mark the parameter 'take'", node)
+            } else {
+                error(parser, "cannot move '" + name + "' out of the collection being looped over; use '" + name + ".duplicate()' to make a copy", node)
+            }
+            return ""
+        }
+        if not consume {
+            if takes.contains(name) {
+                reject_taking_callable(parser, name, node)
+            }
+            return ""
+        }
+        if owner_fields.contains(name) {
+            error(parser, "cannot move field '" + name + "' out of its object; use '" + name + ".duplicate()' to make a copy", node)
+        } else if globals.contains(name) {
+            error(parser, "cannot move global '" + name + "'; use '" + name + ".duplicate()' to make a copy", node)
+        }
+        return ""
+    }
+
+    func call(parser Parser, call_node int32, consume bool) {
+        local const parts int32[] = parser.children(call_node)
+        local const callee int32 = parts[0]
+        local var roots string[] = []
+        local var call_takes bool[] = []
+        local const callee_kind uint8 = parser.kinds[callee]
+        if callee_kind == NODE_MEMBER {
+            local const member_parts int32[] = parser.children(callee)
+            local const object int32 = member_parts[0]
+            local const member string = parser.token_text(parser.first_tokens[member_parts[1]])
+            if parser.kinds[object] == NODE_IDENTIFIER and member == "new" {
+                local const owner_name string = parser.token_text(parser.first_tokens[object])
+                if class_names.contains(owner_name) and local_of(owner_name) < 0 {
+                    for part in parts {
+                        if parser.kinds[part] == NODE_NAMED {
+                            visit(parser, parser.children(part)[1], true)
+                        }
+                    }
+                    return
+                }
+            }
+            visit(parser, object, false)
+            local const root string = root_name(parser, object)
+            if root.length > 0 {
+                roots.add(root)
+            }
+            call_takes = member_takes(parser, object, member, call_node, consume)
+        } else if callee_kind == NODE_IDENTIFIER and local_of(parser.token_text(parser.first_tokens[callee])) < 0 {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if owner.length > 0 and method_takes.contains(owner + "." + name) {
+                call_takes = method_takes[owner + "." + name].duplicate()
+            } else if takes.contains(name) {
+                call_takes = takes[name].duplicate()
+            }
+        } else {
+            visit(parser, callee, false)
+        }
+        local var position int64 = 0
+        for argument in arguments_of_call(parser, call_node) {
+            local const consume_argument bool = position < call_takes.length and call_takes[position]
+            position = position + 1
+            local const moved string = visit_tracking(parser, argument, consume_argument)
+            if moved.length > 0 {
+                if roots.contains(moved) {
+                    error(parser, "'" + moved + "' is moved into this call and cannot also be used by it", argument)
+                }
+            } else {
+                local const root string = root_name(parser, argument)
+                if root.length > 0 {
+                    roots.add(root)
+                }
+            }
+        }
+    }
+
+    func member_takes(parser Parser, object int32, member string, call_node int32, consume bool) bool[] {
+        local var found bool[] = []
+        local const object_type int32 = expression_types[object]
+        if object_type == NO_TYPE {
+            return found
+        }
+        local const kind uint8 = TYPES.kinds[object_type]
+        if kind == TYPE_CLASS or kind == TYPE_DEFINE {
+            local const key string = TYPES.names[object_type] + "." + member
+            if method_takes.contains(key) {
+                found = method_takes[key].duplicate()
+            }
+        } else if kind == TYPE_ARRAY {
+            if member == "add" {
+                found = [true]
+            } else if member == "insert" {
+                found = [false, true]
+            }
+        } else if kind == TYPE_DICTIONARY and member == "get" {
+            if consume {
+                error(parser, "cannot move a value out of a collection; use '.duplicate()' to make a copy", call_node)
+            }
+        }
+        return found
+    }
+}
+
+func make_local(access int32, movable bool, kept bool) int32 {
+    local var value int32 = access
+    if movable {
+        value = value + LOCAL_MOVABLE
+    }
+    if kept {
+        value = value + LOCAL_KEPT
+    }
+    return value
+}
+
+func access_of(value int32) int32 {
+    return value % LOCAL_MOVABLE
+}
+
+func is_movable_local(value int32) bool {
+    return value / LOCAL_MOVABLE % 2 == 1
+}
+
+func is_kept_local(value int32) bool {
+    return value / LOCAL_KEPT % 2 == 1
+}
+
+## Whether values of a type own memory, and so move instead of being copied.
+func type_movable(found int32) bool {
+    local const kind uint8 = TYPES.kinds[found]
+    return kind == TYPE_ARRAY or kind == TYPE_DICTIONARY or kind == TYPE_CLASS or kind == TYPE_JOB or found == TYPE_TIME or found == TYPE_CONNECTION or found == TYPE_SERVER or found == TYPE_TEXT_BUILDER
+}
+
+## The positional arguments of a call.
+func arguments_of_call(parser Parser, call int32) int32[] {
+    local var found int32[] = []
+    local const parts int32[] = parser.children(call)
+    local var index int64 = 1
+    while index < parts.length {
+        if parser.kinds[parts[index]] != NODE_NAMED {
+            found.add(parts[index])
+        }
+        index = index + 1
+    }
+    return found
+}
+
+## The variable an expression reaches into, or "".
+func root_name(parser Parser, expression int32) string {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_IDENTIFIER {
+        return parser.token_text(parser.first_tokens[expression])
+    }
+    if kind == NODE_MEMBER or kind == NODE_INDEX {
+        return root_name(parser, parser.children(expression)[0])
+    }
+    if kind == NODE_CALL {
+        local const callee int32 = parser.children(expression)[0]
+        if parser.kinds[callee] == NODE_MEMBER {
+            return root_name(parser, parser.children(callee)[0])
+        }
+    }
+    return ""
+}
+
+## Both sets of moves together; where both moved a name, the first one's place is kept.
+func merge(left MovedSet, right MovedSet) MovedSet {
+    if not left.present {
+        return right.duplicate()
+    }
+    local var merged MovedSet = left.duplicate()
+    if right.present {
+        for name in right.nodes.keys() {
+            if not merged.nodes.contains(name) {
+                merged.nodes[name] = right.nodes[name]
+            }
+        }
+    }
+    return merged
+}
+
+func same_moves(first MovedSet, second MovedSet) bool {
+    if first.present != second.present or first.nodes.length != second.nodes.length {
+        return false
+    }
+    for name in first.nodes.keys() {
+        if not second.nodes.contains(name) or second.nodes[name] != first.nodes[name] {
+            return false
+        }
+    }
+    return true
+}
+
+## The line a byte of the source is on, counted from 1.
+func line_of(parser Parser, byte int64) int64 {
+    local var line int64 = 1
+    local var index int64 = 0
+    while index < byte {
+        if parser.lexer.bytes[index] == 10 {
+            line = line + 1
+        }
+        index = index + 1
+    }
+    return line
+}

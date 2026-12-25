@@ -1,0 +1,32 @@
+define Movement {
+    var speed float32 = 5.0
+
+    func stop() {
+        speed = 0.0
+    }
+}
+
+define Behaviour [
+    Movement as PrimaryMovement
+] {
+    const enabled bool = true
+
+    func stop_moving() {
+        primary_movement.stop()
+    }
+}
+
+class Character [
+    Behaviour as MainBehaviour {
+        enabled = true
+    }
+] {
+    var name string = "Unnamed"
+
+    func stop() {
+        main_behaviour.stop_moving()
+    }
+}
+
+func main() {
+}

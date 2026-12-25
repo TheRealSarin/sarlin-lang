@@ -1,0 +1,6 @@
+test: numbers_and_booleans_reject_unknown_members
+build: fails
+error: int32 has no member named 'foo'
+error: float64 has no member named 'length'
+error: uint8 has no member named 'value'
+error: bool has no member named 'flip'

@@ -1,0 +1,129 @@
+## The functions that work on the bits of whole numbers. They work in the widest type
+## their operands have; literals take that type, and the result is that type too.
+
+var BIT_FUNCTIONS dictionary[string, string] = [
+    "bit_and": "and" "bit_or": "or" "bit_xor": "xor" "bit_not": "not"
+    "shift_left": "shl" "shift_right": "shr"
+    "count_leading_zeros": "ctlz" "count_trailing_zeros": "cttz"
+]
+
+## How many of a call's arguments give it its type: a shift's second only counts places.
+func bit_operands(name string, arguments int32[]) int32[] {
+    if name == "shift_left" or name == "shift_right" {
+        return [arguments[0]]
+    }
+    return arguments.duplicate()
+}
+
+## Whether an expression is a number written out, or bit functions of only such numbers.
+func is_plain_number(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_INTEGER {
+        return true
+    }
+    if kind == NODE_NEGATE {
+        return is_plain_number(parser, parser.children(expression)[0])
+    }
+    if kind != NODE_CALL {
+        return false
+    }
+    local const parts int32[] = parser.children(expression)
+    if parser.kinds[parts[0]] != NODE_IDENTIFIER {
+        return false
+    }
+    local const name string = parser.token_text(parser.first_tokens[parts[0]])
+    if not BIT_FUNCTIONS.contains(name) {
+        return false
+    }
+    for operand in bit_operands(name, call_arguments(parser, parts)) {
+        if not is_plain_number(parser, operand) {
+            return false
+        }
+    }
+    return true
+}
+
+## The type a bit function's call gives, or NO_NATIVE when only its context tells.
+func bit_call_type(g Generator, parser Parser, name string, arguments int32[]) int32 {
+    local var found int32 = NO_NATIVE
+    for operand in bit_operands(name, arguments) {
+        if is_plain_number(parser, operand) {
+            continue
+        }
+        local const operand_type int32 = known_type(g, parser, operand)
+        if operand_type != NO_NATIVE and (found == NO_NATIVE or NATIVE.bits[operand_type] > NATIVE.bits[found]) {
+            found = operand_type
+        }
+    }
+    return found
+}
+
+func bit_call(g Generator, parser Parser, name string, arguments int32[], expected int32) Value {
+    local const operands int32[] = bit_operands(name, arguments)
+    local var values Value[] = []
+    local var value_type int32 = NO_NATIVE
+    for operand in operands {
+        local var value Value = Value.new()
+        if not is_plain_number(parser, operand) {
+            value = emit_expression(g, parser, operand, NO_NATIVE)
+            if value_type == NO_NATIVE or NATIVE.bits[value.value_type] > NATIVE.bits[value_type] {
+                value_type = value.value_type
+            }
+        }
+        values.add(value)
+    }
+    if value_type == NO_NATIVE {
+        value_type = NATIVE.from_name("int32")
+        if expected != NO_NATIVE and NATIVE.is_numeric(expected) and not NATIVE.floating[expected] {
+            value_type = expected
+        }
+    }
+    local var texts string[] = []
+    for operand, index in operands {
+        if is_plain_number(parser, operand) {
+            texts.add(emit_expression(g, parser, operand, value_type).operand)
+        } else {
+            texts.add(reinterpret_numeric(g, values[index].duplicate(), value_type).operand)
+        }
+    }
+    local const llvm string = NATIVE.llvm(value_type)
+    local const bits int64 = NATIVE.bits[value_type]
+    local const operation string = BIT_FUNCTIONS[name]
+    local var instruction string = ""
+    if operation == "not" {
+        instruction = "xor " + llvm + " " + texts[0] + ", -1"
+    } else if operation == "ctlz" or operation == "cttz" {
+        instruction = "call " + llvm + " @llvm." + operation + "." + llvm + "(" + llvm + " " + texts[0] + ", i1 false)"
+    } else if operation == "shl" or operation == "shr" {
+        local const amount string = shift_amount(g, parser, arguments[1], bits)
+        local var places string = amount
+        if bits < 64 {
+            places = g.temporary()
+            g.put("  " + places + " = trunc i64 " + amount + " to " + llvm + "\n")
+        }
+        instruction = pick(operation == "shl", "shl", pick(NATIVE.signed[value_type], "ashr", "lshr")) + " " + llvm + " " + texts[0] + ", " + places
+    } else {
+        instruction = operation + " " + llvm + " " + texts[0] + ", " + texts[1]
+    }
+    local const result string = g.temporary()
+    g.put("  " + result + " = " + instruction + "\n")
+    return Value.new(operand: result value_type: value_type)
+}
+
+## How many places to shift by, as an i64. A shift by less than nothing or by the whole
+## width has no answer the machines agree on, so it stops the program.
+func shift_amount(g Generator, parser Parser, argument int32, bits int64) string {
+    local const amount string = integer_to_i64(g, emit_expression(g, parser, argument, NATIVE.from_name("int64")))
+    if is_small_decimal(amount) and amount.to_int64() < bits {
+        return amount
+    }
+    local const outside string = g.temporary()
+    local const error_label string = g.label("shift.error")
+    local const safe_label string = g.label("shift.safe")
+    g.put("  " + outside + " = icmp uge i64 " + amount + ", " + bits + "\n  br i1 " + outside + ", label %" + error_label + ", label %" + safe_label + ", !prof !0\n" + error_label + ":\n  call void @sarlin_shift_error(i64 " + amount + ", i64 " + bits + ")\n  unreachable\n" + safe_label + ":\n")
+    return amount
+}
+
+func is_small_decimal(text string) bool {
+    return text.length > 0 and text.length < 4 and digits_from(text.to_bytes(), 0) == text.length
+}

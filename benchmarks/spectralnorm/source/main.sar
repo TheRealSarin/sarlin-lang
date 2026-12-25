@@ -1,0 +1,98 @@
+#### Benchmarks Game spectral-norm: power method on the infinite matrix A, rows split across threads.
+
+const THREADS int64 = 12
+
+func times_rows(take v float64[], first int64, last int64, transposed bool) float64[] {
+    local var result float64[] = []
+    local var i int64 = first
+    while i < last {
+        local var row float64 = i
+        local var sum float64 = 0.0
+        local var column float64 = 0.0
+        if transposed {
+            for value in v {
+                local var diagonal float64 = row + column
+                sum = sum + 1.0 / (diagonal * (diagonal + 1.0) * 0.5 + column + 1.0) * value
+                column = column + 1.0
+            }
+        } else {
+            for value in v {
+                local var diagonal float64 = row + column
+                sum = sum + 1.0 / (diagonal * (diagonal + 1.0) * 0.5 + row + 1.0) * value
+                column = column + 1.0
+            }
+        }
+        result.add(sum)
+        i = i + 1
+    }
+    return result
+}
+
+func times(v float64[], transposed bool) float64[] {
+    local var size int64 = v.length
+    local var jobs job[float64[]][] = []
+    local var part int64 = 0
+    while part < THREADS {
+        local var first int64 = size * part / THREADS
+        local var last int64 = size * (part + 1) / THREADS
+        jobs.add(run times_rows(v.duplicate(), first, last, transposed))
+        part = part + 1
+    }
+    local var result float64[] = []
+    for job in jobs {
+        local var rows float64[] = job.wait()
+        for value in rows {
+            result.add(value)
+        }
+    }
+    return result
+}
+
+func times_transpose_times(v float64[]) float64[] {
+    local var middle float64[] = times(v, false)
+    return times(middle, true)
+}
+
+func fixed9(value float64) string {
+    local var sign string = ""
+    local var magnitude float64 = value
+    if value < 0.0 {
+        sign = "-"
+        magnitude = -value
+    }
+    local var scaled int64 = round(magnitude * 1000000000.0)
+    local var fraction int64 = scaled % 1000000000
+    local var text string = sign + (scaled / 1000000000) + "."
+    local var place int64 = 100000000
+    while place > 0 {
+        text = text + (fraction / place % 10)
+        place = place / 10
+    }
+    return text
+}
+
+func main() {
+    local var size int64 = system.arguments()[0].to_int64()
+    local var u float64[] = []
+    local var index int64 = 0
+    while index < size {
+        u.add(1.0)
+        index = index + 1
+    }
+    local var v float64[] = []
+    local var round_number int64 = 0
+    while round_number < 10 {
+        v = times_transpose_times(u)
+        u = times_transpose_times(v)
+        round_number = round_number + 1
+    }
+    local var vbv float64 = 0.0
+    local var vv float64 = 0.0
+    index = 0
+    while index < size {
+        vbv = vbv + u[index] * v[index]
+        vv = vv + v[index] * v[index]
+        index = index + 1
+    }
+    print(fixed9(square_root(vbv / vv)))
+}

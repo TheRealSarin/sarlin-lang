@@ -1,0 +1,3 @@
+test: checks_component_configuration_types
+check: fails
+first: expected 'int32', found 'string'

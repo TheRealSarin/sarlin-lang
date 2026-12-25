@@ -1,0 +1,2 @@
+test: functions_can_use_globals_declared_later
+check: ok

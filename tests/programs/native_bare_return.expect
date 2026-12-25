@@ -1,0 +1,10 @@
+test: bare_return_exits_functions_without_a_return_type
+build: ok
+exit: 0
+stdout:
+|nobody
+|hello Ada
+|5
+|none
+|2
+|end

@@ -1,0 +1,3 @@
+test: program_dictionary_duplicate_key_invalid
+build: fails
+error: 2:62: error: dictionary contains the same key more than once

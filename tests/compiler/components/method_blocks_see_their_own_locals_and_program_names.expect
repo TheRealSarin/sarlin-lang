@@ -1,0 +1,2 @@
+test: method_blocks_see_their_own_locals_and_program_names
+check: ok

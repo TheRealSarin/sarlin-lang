@@ -1,0 +1,7 @@
+external C "c_headers/shapes.h"
+
+func main() {
+    local var missing Vector2 = null
+    local var sum Vector2 = vector_add(missing, Vector2.new())
+    print(sum.x)
+}

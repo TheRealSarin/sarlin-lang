@@ -1,0 +1,8 @@
+#### Reserving more memory than can be allocated stops the program with a runtime error.
+
+func main() {
+    local var output TextBuilder = TextBuilder.new()
+    print("before")
+    output.reserve(9223372036854775807)
+    print("unreachable")
+}

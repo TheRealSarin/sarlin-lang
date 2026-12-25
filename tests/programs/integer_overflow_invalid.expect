@@ -1,0 +1,6 @@
+test: signed_integer_overflow_stops_the_program
+build: ok
+exit: nonzero
+error: integer arithmetic overflowed its type
+stdout:
+|2147483647

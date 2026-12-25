@@ -1,0 +1,21 @@
+#### Sarlin string building and dictionary indexing benchmark.
+
+func main() {
+    local var corpus Corpus = Corpus.new()
+    local var index Index = Index.new()
+    local var document int64 = 0
+
+    while document < 1000000 {
+        index.ingest(corpus.document(12))
+        document = document + 1
+    }
+
+    print(index.word_stats.total_words)
+    print(index.word_stats.total_characters)
+    print(index.word_stats.longest)
+    print(index.counts.length)
+    print(index.documents)
+    print(index.frequency("keyboard"))
+    print(index.frequency("io"))
+    print(index.checksum())
+}

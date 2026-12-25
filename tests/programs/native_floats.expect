@@ -1,0 +1,9 @@
+test: program_native_floats
+build: ok
+exit: 0
+stdout:
+|50.000000
+|10.500000
+|true
+|true
+|-5.500000

@@ -1,0 +1,181 @@
+## The messages a program stops with. Each is put together first and written in one
+## piece, so messages from several threads do not mix.
+
+external symbol func fflush(stream address) int32
+external symbol func _exit(status int32)
+
+thread var sarlin_error_data address = null
+thread var sarlin_error_length uint64 = 0
+thread var sarlin_error_capacity uint64 = 0
+
+cold func sarlin_error_bytes(bytes address, count uint64) {
+    if count == 0 {
+        return
+    }
+    if sarlin_error_length + count > sarlin_error_capacity {
+        local const grown uint64 = (sarlin_error_length + count) * 2 + 256
+        # Not sarlin_reallocate, which would come back here with its own message.
+        local var data address = null
+        if sarlin_can_allocate(grown) {
+            data = realloc(sarlin_error_data, grown)
+        }
+        if data == null {
+            # No memory for the message: write what there is, in pieces.
+            fwrite(sarlin_error_data, 1, sarlin_error_length, sarlin_stream(2))
+            fwrite(bytes, 1, count, sarlin_stream(2))
+            sarlin_error_length = 0
+            return
+        }
+        sarlin_error_data = data
+        sarlin_error_capacity = grown
+    }
+    local const end int64 = sarlin_error_length
+    memory_copy(address_add(sarlin_error_data, end), bytes, count)
+    sarlin_error_length = sarlin_error_length + count
+}
+
+cold func sarlin_error_text(text address) {
+    sarlin_error_bytes(text, strlen(text))
+}
+
+cold func sarlin_error_unsigned(value uint64) {
+    local const buffer address = stack_bytes(32)
+    local const start int64 = sarlin_write_digits(address_add(buffer, 32), value)
+    sarlin_error_bytes(address_add(buffer, 32 + start), 0 - start)
+}
+
+cold func sarlin_error_signed(value int64) {
+    if value < 0 {
+        sarlin_error_text(text_address("-"))
+        sarlin_error_unsigned(0 - value)
+        return
+    }
+    sarlin_error_unsigned(value)
+}
+
+never func sarlin_error_end() {
+    sarlin_error_text(text_address("\n"))
+    fwrite(sarlin_error_data, 1, sarlin_error_length, sarlin_stream(2))
+    if target_is("sanitized") {
+        # Nothing is released on this way out, and what the program still held may only
+        # be in registers this function no longer keeps, which the leak check cannot
+        # see. So the output is sent and the check is left out.
+        fflush(null)
+        _exit(1)
+    } else {
+        exit(1)
+    }
+    trap()
+}
+
+never func sarlin_fail(message address) {
+    sarlin_error_text(message)
+    sarlin_error_end()
+}
+
+never func sarlin_out_of_memory(bytes uint64) {
+    sarlin_error_text(text_address("runtime error: could not allocate "))
+    sarlin_error_unsigned(bytes)
+    sarlin_error_text(text_address(" bytes"))
+    sarlin_error_end()
+}
+
+never func sarlin_math_square_root_error() {
+    sarlin_fail(text_address("error: square_root cannot use a negative number"))
+}
+
+never func sarlin_integer_overflow_error() {
+    sarlin_fail(text_address("runtime error: integer arithmetic overflowed its type"))
+}
+
+never func sarlin_integer_division_by_zero_error() {
+    sarlin_fail(text_address("error: an integer cannot be divided by zero"))
+}
+
+never func sarlin_integer_division_overflow_error() {
+    sarlin_fail(text_address("error: the minimum signed integer cannot be divided by -1"))
+}
+
+never func sarlin_integer_modulo_by_zero_error() {
+    sarlin_fail(text_address("error: integer modulo cannot use zero as the second number"))
+}
+
+never func sarlin_integer_modulo_overflow_error() {
+    sarlin_fail(text_address("error: the minimum signed integer cannot use -1 with modulo"))
+}
+
+never func sarlin_integer_range_error(value int64, value_is_signed uint8, bits uint8, is_signed uint8) {
+    local const width uint64 = bits
+    sarlin_error_text(text_address("runtime error: "))
+    if value_is_signed != 0 {
+        sarlin_error_signed(value)
+    } else {
+        sarlin_error_unsigned(value)
+    }
+    sarlin_error_text(text_address(" does not fit in "))
+    if is_signed != 0 {
+        local const highest int64 = sarlin_highest_unsigned(width - 1)
+        sarlin_error_text(text_address("int"))
+        sarlin_error_unsigned(width)
+        sarlin_error_text(text_address(", which holds "))
+        sarlin_error_signed(-1 - highest)
+        sarlin_error_text(text_address(" to "))
+        sarlin_error_signed(highest)
+    } else {
+        sarlin_error_text(text_address("uint"))
+        sarlin_error_unsigned(width)
+        sarlin_error_text(text_address(", which holds 0 to "))
+        sarlin_error_unsigned(sarlin_highest_unsigned(width))
+    }
+    sarlin_error_end()
+}
+
+never func sarlin_null_error(action uint8, member address) {
+    if action == 1 {
+        sarlin_error_text(text_address("runtime error: cannot assign field '"))
+    } else if action == 2 {
+        sarlin_error_text(text_address("runtime error: cannot call method '"))
+    } else {
+        sarlin_error_text(text_address("runtime error: cannot read field '"))
+    }
+    sarlin_error_text(member)
+    if action == 2 {
+        sarlin_error_text(text_address("' on null"))
+    } else {
+        sarlin_error_text(text_address("' of null"))
+    }
+    sarlin_error_end()
+}
+
+never func sarlin_array_index_error(index int64, length uint64) {
+    sarlin_error_text(text_address("runtime error: array index "))
+    sarlin_error_signed(index)
+    sarlin_error_text(text_address(" is outside the valid range for an array containing "))
+    sarlin_error_unsigned(length)
+    sarlin_error_text(text_address(" values"))
+    sarlin_error_end()
+}
+
+## A message about something of C's, with its name between two texts.
+never func sarlin_c_error(before address, what address, after address) {
+    sarlin_error_text(before)
+    sarlin_error_text(what)
+    sarlin_error_text(after)
+    sarlin_error_end()
+}
+
+never func sarlin_c_range_error(what address) {
+    sarlin_c_error(text_address("runtime error: the C value from '"), what, text_address("' does not fit its Sarlin type"))
+}
+
+never func sarlin_c_callback_error(what address) {
+    sarlin_c_error(text_address("runtime error: more than 16 different Sarlin functions were given to C as '"), what, text_address("' callbacks"))
+}
+
+never func sarlin_c_foreign_callable_error(what address) {
+    sarlin_c_error(text_address("runtime error: a C function stored as '"), what, text_address("' cannot be called from Sarlin"))
+}
+
+never func sarlin_c_null_error(what address) {
+    sarlin_c_error(text_address("runtime error: C needs a "), what, text_address(" value here, but the Sarlin value is null"))
+}

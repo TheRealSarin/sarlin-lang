@@ -1,0 +1,4 @@
+test: program_define_class_valid
+build: ok
+exit: 0
+stdout:

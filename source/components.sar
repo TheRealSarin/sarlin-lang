@@ -1,0 +1,417 @@
+## Checks the structure of defines and classes: type and
+## member names, compositions and their configuration, the names member functions use,
+## and composition cycles.
+
+## Names that refer to a standard namespace rather than to anything declared.
+var STANDARD_NAMESPACES string[] = ["file", "directory", "path", "system", "Time", "Network", "JSON", "CSV", "TextBuilder"]
+
+class ComponentCheck {
+    var diagnostics Diagnostic[] = []
+
+    ## Top-level items by kind, in source order.
+    var shapes int32[] = []
+    var defines int32[] = []
+    var classes int32[] = []
+    var global_names dictionary[string, bool] = []
+    ## Every name declared at program level: globals, functions, external functions,
+    ## callables, classes and defines.
+    var program_names dictionary[string, bool] = []
+    ## The first define of each name, which compositions refer to.
+    var define_nodes dictionary[string, int32] = []
+
+    func check(parser Parser) {
+        collect(parser)
+        collect_types(parser)
+        for definition in defines {
+            check_body(parser, definition)
+        }
+        for class_node in classes {
+            check_body(parser, class_node)
+        }
+        check_cycles(parser)
+    }
+
+    func error(parser Parser, message string, node int32) {
+        diagnostics.add(Diagnostic.new(message: message start_byte: parser.start_byte(node) end_byte: parser.end_byte(node)))
+    }
+
+    func collect(parser Parser) {
+        for item in parser.children(parser.root) {
+            local const kind uint8 = parser.kinds[item]
+            if kind == NODE_SHAPE {
+                shapes.add(item)
+            } else if kind == NODE_DEFINE {
+                defines.add(item)
+                program_names[parser.name_of(item)] = true
+            } else if kind == NODE_CLASS {
+                classes.add(item)
+                program_names[parser.name_of(item)] = true
+            } else if kind == NODE_VAR or kind == NODE_CONST {
+                global_names[parser.declared_name(item)] = true
+                program_names[parser.declared_name(item)] = true
+            } else if kind == NODE_FUNCTION or kind == NODE_EXTERNAL or kind == NODE_CALLABLE {
+                program_names[parser.name_of(item)] = true
+            }
+        }
+    }
+
+    func collect_types(parser Parser) {
+        local var names dictionary[string, bool] = []
+        for shape in shapes {
+            local const name string = parser.name_of(shape)
+            if names.contains(name) {
+                duplicate_type(parser, name, shape)
+            }
+            names[name] = true
+        }
+        for definition in defines {
+            local const name string = parser.name_of(definition)
+            if names.contains(name) {
+                duplicate_type(parser, name, definition)
+            } else {
+                names[name] = true
+                define_nodes[name] = definition
+            }
+        }
+        for class_node in classes {
+            local const name string = parser.name_of(class_node)
+            if names.contains(name) {
+                duplicate_type(parser, name, class_node)
+            }
+            names[name] = true
+        }
+    }
+
+    func duplicate_type(parser Parser, name string, item int32) {
+        error(parser, "type '" + name + "' is already declared", parser.child_of_kind(item, NODE_NAME))
+    }
+
+    ## A define or class: its member names, its compositions, then its functions.
+    func check_body(parser Parser, owner int32) {
+        local const owner_name string = parser.name_of(owner)
+        local var fields int32[] = []
+        local var functions int32[] = []
+        local var compositions int32[] = []
+        for member in parser.children(owner) {
+            local const kind uint8 = parser.kinds[member]
+            if kind == NODE_VAR or kind == NODE_CONST {
+                fields.add(member)
+            } else if kind == NODE_FUNCTION {
+                functions.add(member)
+            } else if kind == NODE_COMPOSITION {
+                compositions.add(member)
+            }
+        }
+
+        local var member_names dictionary[string, bool] = []
+        for field in fields {
+            local const name string = parser.declared_name(field)
+            if member_names.contains(name) {
+                duplicate_member(parser, owner_name, name, field)
+            }
+            member_names[name] = true
+        }
+        for function in functions {
+            local const name string = parser.name_of(function)
+            if member_names.contains(name) {
+                duplicate_member(parser, owner_name, name, parser.child_of_kind(function, NODE_NAME))
+            }
+            member_names[name] = true
+        }
+
+        local var namespaces dictionary[string, bool] = []
+        for composition in compositions {
+            local const namespace string = component_namespace(parser, composition)
+            local const reused bool = namespaces.contains(namespace)
+            namespaces[namespace] = true
+            if reused or member_names.contains(namespace) {
+                error(parser, "component namespace '" + namespace + "' is already used in '" + owner_name + "'", composition)
+            }
+            local const define_name string = parser.name_of(composition)
+            if not define_nodes.contains(define_name) {
+                error(parser, "unknown define '" + define_name + "'", parser.child_of_kind(composition, NODE_NAME))
+                continue
+            }
+            local const definition int32 = define_nodes[define_name]
+            local var define_fields dictionary[string, bool] = []
+            for member in parser.children(definition) {
+                if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                    define_fields[parser.declared_name(member)] = true
+                }
+            }
+            local var configured dictionary[string, bool] = []
+            for configuration in parser.children(composition) {
+                if parser.kinds[configuration] == NODE_CONFIGURE {
+                    local const field_name string = parser.name_of(configuration)
+                    local const name_node int32 = parser.child_of_kind(configuration, NODE_NAME)
+                    if configured.contains(field_name) {
+                        error(parser, "field '" + field_name + "' is configured more than once for '" + namespace + "'", name_node)
+                    } else if not define_fields.contains(field_name) {
+                        error(parser, "define '" + define_name + "' has no field named '" + field_name + "'", name_node)
+                    }
+                    configured[field_name] = true
+                }
+            }
+        }
+
+        check_member_functions(parser, fields, functions, compositions)
+    }
+
+    func duplicate_member(parser Parser, owner_name string, name string, node int32) {
+        error(parser, "member '" + name + "' is already declared in '" + owner_name + "'", node)
+    }
+
+    ## The namespace a composition's fields and functions are reached through.
+    func component_namespace(parser Parser, composition int32) string {
+        local const alias int32 = parser.child_of_kind(composition, NODE_ALIAS)
+        if alias >= 0 {
+            return snake_case(parser.token_text(parser.first_tokens[alias]))
+        }
+        return snake_case(parser.name_of(composition))
+    }
+
+    func check_member_functions(parser Parser, fields int32[], functions int32[], compositions int32[]) {
+        # Each field or namespace, and whether it can be assigned to.
+        local var outer dictionary[string, bool] = []
+        for field in fields {
+            outer[parser.declared_name(field)] = parser.kinds[field] == NODE_VAR
+        }
+        for composition in compositions {
+            outer[component_namespace(parser, composition)] = false
+        }
+        # Each member function and how many parameters it takes.
+        local var methods dictionary[string, int64] = []
+        for function in functions {
+            local var count int64 = 0
+            for part in parser.children(function) {
+                if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+                    count = count + 1
+                }
+            }
+            methods[parser.name_of(function)] = count
+        }
+
+        for function in functions {
+            local var locals dictionary[string, bool] = []
+            local var body int32 = -1
+            for part in parser.children(function) {
+                local const kind uint8 = parser.kinds[part]
+                if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
+                    local const name string = parser.declared_name(part)
+                    if outer.contains(name) or global_names.contains(name) {
+                        error(parser, "name '" + name + "' is already declared in an outer scope", part)
+                    }
+                    locals[name] = false
+                } else if kind == NODE_BLOCK {
+                    body = part
+                }
+            }
+            check_block(parser, body, locals, outer, methods)
+        }
+    }
+
+    ## The statements of a block, with names declared in it kept to it.
+    func check_block(parser Parser, block int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
+        for statement in parser.children(block) {
+            check_statement(parser, statement, locals, outer, methods)
+        }
+    }
+
+    func check_statement(parser Parser, statement int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_VAR or kind == NODE_CONST {
+            check_expression(parser, parts[parts.length - 1], locals, outer, methods)
+            local const name string = parser.declared_name(statement)
+            if locals.contains(name) or outer.contains(name) or global_names.contains(name) {
+                error(parser, "name '" + name + "' is already declared in an outer scope", statement)
+            }
+            locals[name] = kind == NODE_VAR
+        } else if kind == NODE_ASSIGN {
+            check_expression(parser, parts[1], locals, outer, methods)
+            local const target string = parser.token_text(parser.first_tokens[parts[0]])
+            local var constant bool = false
+            if locals.contains(target) {
+                constant = not locals[target]
+            } else if outer.contains(target) {
+                constant = not outer[target]
+            }
+            if constant {
+                error(parser, "cannot assign to constant '" + target + "'", parts[0])
+            }
+        } else if kind == NODE_ASSIGN_MEMBER {
+            check_expression(parser, parts[0], locals, outer, methods)
+            check_expression(parser, parts[1], locals, outer, methods)
+        } else if kind == NODE_IF {
+            check_if(parser, statement, locals, outer, methods)
+        } else if kind == NODE_WHILE {
+            check_expression(parser, parts[0], locals, outer, methods)
+            check_block(parser, parts[1], locals.duplicate(), outer, methods)
+        } else if kind == NODE_FOR {
+            local var at int64 = 1
+            local var loop_locals dictionary[string, bool] = locals.duplicate()
+            loop_locals[parser.token_text(parser.first_tokens[parts[0]])] = false
+            if parser.kinds[parts[1]] == NODE_NAME {
+                loop_locals[parser.token_text(parser.first_tokens[parts[1]])] = false
+                at = 2
+            }
+            check_expression(parser, parts[at], locals, outer, methods)
+            if at + 2 < parts.length {
+                check_expression(parser, parts[at + 1], locals, outer, methods)
+            }
+            check_block(parser, parts[parts.length - 1], loop_locals, outer, methods)
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                check_expression(parser, parts[0], locals, outer, methods)
+            }
+        } else if kind == NODE_EMIT {
+            local var index int64 = 1
+            while index < parts.length {
+                check_expression(parser, parts[index], locals, outer, methods)
+                index = index + 1
+            }
+        } else if kind == NODE_TOGETHER {
+            for run_line in parts {
+                check_call(parser, parser.child_of_kind(run_line, NODE_CALL), locals, outer, methods)
+            }
+        } else if kind != NODE_BREAK and kind != NODE_CONTINUE and kind != NODE_CALLABLE {
+            check_expression(parser, statement, locals, outer, methods)
+        }
+    }
+
+    func check_if(parser Parser, statement int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
+        local const parts int32[] = parser.children(statement)
+        check_expression(parser, parts[0], locals, outer, methods)
+        check_block(parser, parts[1], locals.duplicate(), outer, methods)
+        if parts.length > 2 {
+            if parser.kinds[parts[2]] == NODE_IF {
+                check_if(parser, parts[2], locals, outer, methods)
+            } else {
+                check_block(parser, parts[2], locals.duplicate(), outer, methods)
+            }
+        }
+    }
+
+    func check_expression(parser Parser, expression int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[expression])
+            if not locals.contains(name) and not outer.contains(name) and not STANDARD_NAMESPACES.contains(name) and not program_names.contains(name) {
+                error(parser, "name '" + name + "' is not defined in this scope", expression)
+            }
+        } else if kind == NODE_CALL {
+            check_call(parser, expression, locals, outer, methods)
+        } else if kind == NODE_RUN {
+            check_call(parser, parser.child_of_kind(expression, NODE_CALL), locals, outer, methods)
+        } else if kind == NODE_MEMBER {
+            check_expression(parser, parser.children(expression)[0], locals, outer, methods)
+        } else if kind == NODE_DICTIONARY {
+            for entry in parser.children(expression) {
+                for part in parser.children(entry) {
+                    check_expression(parser, part, locals, outer, methods)
+                }
+            }
+        } else if kind == NODE_ARRAY or kind == NODE_INDEX or kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parser.children(expression) {
+                check_expression(parser, part, locals, outer, methods)
+            }
+        }
+    }
+
+    ## A call's positional arguments, then its callee: a member function must be given
+    ## as many arguments as it takes.
+    func check_call(parser Parser, call int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
+        local const parts int32[] = parser.children(call)
+        local var arguments int64 = 0
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] != NODE_NAMED {
+                check_expression(parser, parts[index], locals, outer, methods)
+                arguments = arguments + 1
+            }
+            index = index + 1
+        }
+        local const callee int32 = parts[0]
+        if parser.kinds[callee] == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if methods.contains(name) and methods[name] != arguments {
+                error(parser, "function '" + name + "' expects " + methods[name] + " argument(s), but " + arguments + " were provided", call)
+            }
+        } else if parser.kinds[callee] == NODE_MEMBER {
+            check_expression(parser, parser.children(callee)[0], locals, outer, methods)
+        }
+    }
+
+    func check_cycles(parser Parser) {
+        for definition in defines {
+            local var chain string[] = []
+            local var visiting dictionary[string, bool] = []
+            visit_define(parser, definition, chain, visiting)
+        }
+    }
+
+    func visit_define(parser Parser, definition int32, chain string[], visiting dictionary[string, bool]) {
+        local const name string = parser.name_of(definition)
+        if visiting.contains(name) {
+            chain.add(name)
+            local var joined string = chain[0]
+            local var index int64 = 1
+            while index < chain.length {
+                joined = joined + " -> " + chain[index]
+                index = index + 1
+            }
+            error(parser, "define composition cycle: " + joined, parser.child_of_kind(definition, NODE_NAME))
+            chain.remove_at(chain.length - 1)
+            return
+        }
+        visiting[name] = true
+        chain.add(name)
+        for composition in parser.children(definition) {
+            if parser.kinds[composition] == NODE_COMPOSITION {
+                local const child string = parser.name_of(composition)
+                if define_nodes.contains(child) {
+                    visit_define(parser, define_nodes[child], chain, visiting)
+                }
+            }
+        }
+        chain.remove_at(chain.length - 1)
+        visiting.remove(name)
+    }
+}
+
+## A name in snake_case: HealthComponent becomes
+## health_component.
+func snake_case(name string) string {
+    local var result uint8[] = []
+    local var previous_was_separator bool = false
+    local var index int64 = 0
+    for character in name.to_bytes() {
+        if character == 95 or character == 45 or character == 32 {
+            if not result.is_empty() and not previous_was_separator {
+                result.add(95)
+            }
+            previous_was_separator = true
+        } else {
+            local const upper bool = character >= 65 and character <= 90
+            if upper and index > 0 and not previous_was_separator {
+                result.add(95)
+            }
+            if upper {
+                result.add(character + 32)
+            } else {
+                result.add(character)
+            }
+            previous_was_separator = false
+        }
+        index = index + 1
+    }
+    local var start int64 = 0
+    local var end int64 = result.length
+    while start < end and result[start] == 95 {
+        start = start + 1
+    }
+    while end > start and result[end - 1] == 95 {
+        end = end - 1
+    }
+    return slice_bytes(result, start, end).to_text()
+}

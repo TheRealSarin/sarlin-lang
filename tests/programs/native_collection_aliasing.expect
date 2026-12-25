@@ -1,0 +1,11 @@
+test: aliased_collection_writes_keep_refcounts_balanced
+build: ok
+exit: 0
+stdout:
+|100
+|101
+|101
+|["written", "b", "pushed"]
+|x!
+|["v"]
+|1

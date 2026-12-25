@@ -1,0 +1,5 @@
+func main() {
+    local var value int64 = 10
+    local var zero int64 = 0
+    print(value / zero)
+}

@@ -1,0 +1,17 @@
+#### A TextBuilder can be moved into a thread and its text returned.
+
+func render(take output TextBuilder, count int64) string {
+    local var index int64 = 0
+    while index < count {
+        output.add_line("row")
+        index = index + 1
+    }
+    return output.build()
+}
+
+func main() {
+    local var output TextBuilder = TextBuilder.new(capacity: 16)
+    output.add_line("header")
+    local var job job[string] = run render(output, 3)
+    write(job.wait())
+}

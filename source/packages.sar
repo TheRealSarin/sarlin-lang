@@ -1,0 +1,1304 @@
+## Packages from the Nook and from GitHub: the require
+## lines of sarlin.project, sarlin.lock, the Nook index and catalogue, fetching with git,
+## the add, remove, update, package-search, package-info, package-list and collisions
+## commands, and the package files a project build reads.
+##
+## When something fails, these functions record the message in PACKAGE_FAILURE and give
+## false or an empty value.
+
+const DEFAULT_INDEX string = "https://github.com/TheRealSarin/sarlin-nook"
+const LOCK_HEADER string = "sarlin-lock 1"
+const LOCK_FILE string = "sarlin.lock"
+const INDEX_HEADER string = "nook-index 1"
+const CATALOGUE_HEADER string = "nook-catalogue 1"
+const CATALOGUE_LIMIT int64 = 200
+
+var PACKAGE_FAILURE string = ""
+
+func package_fail(message string) bool {
+    PACKAGE_FAILURE = message
+    return false
+}
+
+## Whether a test index is in use, which allows any repository address.
+func nook_relaxed() bool {
+    # As env::var_os(...).is_some(): set to nothing still counts.
+    return system.has_environment("SARLIN_NOOK_INDEX")
+}
+
+func is_lower(byte uint8) bool {
+    return byte >= 97 and byte <= 122
+}
+
+func is_alphanumeric(byte uint8) bool {
+    return is_lower(byte) or is_digit(byte) or (byte >= 65 and byte <= 90)
+}
+
+func valid_name(name string) bool {
+    local const bytes uint8[] = name.to_bytes()
+    if bytes.length < 2 or bytes.length > 40 or not is_lower(bytes[0]) {
+        return false
+    }
+    for byte in bytes {
+        if not is_lower(byte) and not is_digit(byte) and byte != 95 {
+            return false
+        }
+    }
+    return true
+}
+
+## A version's order as a number, major first, or -1 when it is not major.minor.patch.
+func version_key(version string) int64 {
+    local const parts string[] = version.split(".")
+    if parts.length != 3 {
+        return -1
+    }
+    local var key int64 = 0
+    for part in parts {
+        local const bytes uint8[] = part.to_bytes()
+        if bytes.length == 0 or bytes.length > 6 or (bytes.length > 1 and bytes[0] == 48) {
+            return -1
+        }
+        for byte in bytes {
+            if not is_digit(byte) {
+                return -1
+            }
+        }
+        key = key * 1000000 + part.to_int64()
+    }
+    return key
+}
+
+func valid_commit(commit string) bool {
+    local const bytes uint8[] = commit.to_bytes()
+    if bytes.length != 40 {
+        return false
+    }
+    for byte in bytes {
+        if not is_digit(byte) and not (byte >= 97 and byte <= 102) {
+            return false
+        }
+    }
+    return true
+}
+
+func valid_repository(repository string) bool {
+    if nook_relaxed() {
+        if repository.length == 0 or repository.starts_with("-") {
+            return false
+        }
+        for byte in repository.to_bytes() {
+            if byte <= 32 or byte == 127 {
+                return false
+            }
+        }
+        return true
+    }
+    return github_repository(repository) == repository
+}
+
+## A GitHub address written as https://github.com/owner/name, or "".
+func github_repository(text string) string {
+    local var rest string = ""
+    if text.starts_with("https://github.com/") {
+        rest = slice_bytes(text.to_bytes(), 19, text.length).to_text()
+    } else if text.starts_with("github.com/") {
+        rest = slice_bytes(text.to_bytes(), 11, text.length).to_text()
+    } else {
+        return ""
+    }
+    local const bytes uint8[] = rest.to_bytes()
+    local const slash int64 = index_of_byte(bytes, 47)
+    if slash < 0 {
+        return ""
+    }
+    local const owner uint8[] = slice_bytes(bytes, 0, slash)
+    local const name uint8[] = slice_bytes(bytes, slash + 1, bytes.length)
+    if owner.length < 1 or owner.length > 39 or not is_alphanumeric(owner[0]) {
+        return ""
+    }
+    for byte in owner {
+        if not is_alphanumeric(byte) and byte != 45 {
+            return ""
+        }
+    }
+    if name.length < 1 or name.length > 100 {
+        return ""
+    }
+    local var dots_only bool = true
+    for byte in name {
+        if byte != 46 {
+            dots_only = false
+        }
+        if not is_alphanumeric(byte) and byte != 46 and byte != 95 and byte != 45 {
+            return ""
+        }
+    }
+    if dots_only {
+        return ""
+    }
+    return "https://github.com/" + owner.to_text() + "/" + name.to_text()
+}
+
+func package_name_from_project(name string) string {
+    local var bytes uint8[] = []
+    for byte in name.trim().to_bytes() {
+        if byte == 32 or byte == 45 {
+            bytes.add(95)
+        } else if byte >= 65 and byte <= 90 {
+            bytes.add(byte + 32)
+        } else {
+            bytes.add(byte)
+        }
+    }
+    return bytes.to_text()
+}
+
+## A require line of sarlin.project.
+class Require {
+    var name string = ""
+    var version string = ""
+    var repository string = ""
+}
+
+## Reads the value of a require line, or gives a Require with no name after setting
+## PACKAGE_FAILURE.
+func parse_require(line int64, value string) Require {
+    local const parts string[] = split_whitespace(value)
+    if parts.length < 2 or parts.length > 3 {
+        package_fail("sarlin.project line " + line + ": 'require' expects '<name> <version>' or '<name> <version> <repository>'")
+        return Require.new()
+    }
+    if not valid_name(parts[0]) {
+        package_fail("sarlin.project line " + line + ": invalid package name '" + parts[0] + "'; use 2 to 40 lower case letters, digits and underscores, starting with a letter")
+        return Require.new()
+    }
+    if version_key(parts[1]) < 0 {
+        package_fail("sarlin.project line " + line + ": invalid version '" + parts[1] + "'; expected major.minor.patch")
+        return Require.new()
+    }
+    local var repository string = ""
+    if parts.length == 3 {
+        if not valid_repository(parts[2]) {
+            package_fail("sarlin.project line " + line + ": repository '" + parts[2] + "' must be a GitHub address of the form https://github.com/owner/name")
+            return Require.new()
+        }
+        repository = parts[2]
+    }
+    return Require.new(name: parts[0] version: parts[1] repository: repository)
+}
+
+func main_error(label string, relative string) string {
+    return "package " + label + " defines 'func main' in " + relative + "; packages must not define a program entry point"
+}
+
+## Whether a file parses and declares func main.
+func defines_main(text string) bool {
+    local var lexer Lexer = Lexer.new(bytes: text.to_bytes())
+    lexer.lex()
+    if not lexer.diagnostics.is_empty() {
+        return false
+    }
+    local var parser Parser = Parser.new(lexer: lexer)
+    parser.parse()
+    if parser.failed {
+        return false
+    }
+    for node in parser.children(parser.root) {
+        if parser.kinds[node] == NODE_FUNCTION and parser.name_of(node) == "main" {
+            return true
+        }
+    }
+    return false
+}
+
+## The lines of a text: split at line ends, a carriage return before
+## one dropped, and no empty line after a final line end.
+func text_lines(text string) string[] {
+    local var lines string[] = []
+    if text.length == 0 {
+        return lines
+    }
+    local const pieces string[] = text.split("\n")
+    local var index int64 = 0
+    while index < pieces.length {
+        local const raw string = pieces[index]
+        local const ended bool = index + 1 < pieces.length
+        if ended and raw.ends_with("\r") {
+            lines.add(slice_bytes(raw.to_bytes(), 0, raw.length - 1).to_text())
+        } else if ended or raw.length > 0 {
+            lines.add(raw)
+        }
+        index = index + 1
+    }
+    return lines
+}
+
+## A pinned package in sarlin.lock or the Nook index.
+class LockEntry {
+    var name string = ""
+    var version string = ""
+    var repository string = ""
+    var commit string = ""
+}
+
+## The entries of a lock file, or false with PACKAGE_FAILURE set.
+func parse_lock(text string, entries LockEntry[]) bool {
+    local const lines string[] = text_lines(text)
+    if lines.is_empty() or lines[0].trim() != LOCK_HEADER {
+        return package_fail(LOCK_FILE + ": the first line must be '" + LOCK_HEADER + "'; delete the file to create it again")
+    }
+    local var index int64 = 1
+    while index < lines.length {
+        local const number int64 = index + 1
+        local const line string = lines[index].trim()
+        index = index + 1
+        if line.length == 0 {
+            continue
+        }
+        local const parts string[] = split_whitespace(line)
+        if parts.length != 4 {
+            return package_fail(LOCK_FILE + " line " + number + ": expected '<name> <version> <repository> <commit>'")
+        }
+        if not valid_name(parts[0]) {
+            return package_fail(LOCK_FILE + " line " + number + ": invalid package name")
+        }
+        if version_key(parts[1]) < 0 {
+            return package_fail(LOCK_FILE + " line " + number + ": invalid version")
+        }
+        if not valid_repository(parts[2]) {
+            return package_fail(LOCK_FILE + " line " + number + ": invalid repository")
+        }
+        if not valid_commit(parts[3]) {
+            return package_fail(LOCK_FILE + " line " + number + ": invalid commit")
+        }
+        for entry in entries {
+            if entry.name == parts[0] {
+                return package_fail(LOCK_FILE + " line " + number + ": '" + parts[0] + "' is listed twice")
+            }
+        }
+        entries.add(LockEntry.new(name: parts[0] version: parts[1] repository: parts[2] commit: parts[3]))
+    }
+    return true
+}
+
+func render_lock(entries LockEntry[]) string {
+    local var names string[] = []
+    for entry in entries {
+        names.add(entry.name)
+    }
+    local var text TextBuilder = TextBuilder.new()
+    text.add(LOCK_HEADER + "\n")
+    for name in sorted_unique_texts(names) {
+        for entry in entries {
+            if entry.name == name {
+                text.add(entry.name + " " + entry.version + " " + entry.repository + " " + entry.commit + "\n")
+            }
+        }
+    }
+    return text.build()
+}
+
+## What sarlin.lock holds: its text, whether it exists, and its entries.
+class LockFile {
+    var exists bool = false
+    var text string = ""
+    var entries LockEntry[] = []
+}
+
+func read_lock(root string) LockFile {
+    local var lock LockFile = LockFile.new()
+    local const path string = path_join(root, LOCK_FILE)
+    if not file.exists(path) {
+        return lock
+    }
+    lock.exists = true
+    lock.text = file.read(path)
+    parse_lock(lock.text, lock.entries)
+    return lock
+}
+
+func write_lock(root string, existing LockFile, entries LockEntry[]) {
+    local const path string = path_join(root, LOCK_FILE)
+    if entries.is_empty() {
+        if file.exists(path) {
+            file.remove(path)
+        }
+        return
+    }
+    local const text string = render_lock(entries)
+    if existing.exists and existing.text == text {
+        return
+    }
+    file.write(path, text)
+}
+
+## The Nook index: every published version of every package.
+class NookIndex {
+    var entries LockEntry[] = []
+    var licenses dictionary[string, string] = []
+    var descriptions dictionary[string, string] = []
+    var listed dictionary[string, bool] = []
+
+    func names() string[] {
+        local var names string[] = []
+        for entry in entries {
+            names.add(entry.name)
+        }
+        return sorted_unique_texts(names)
+    }
+
+    ## The versions of a package, newest first.
+    func versions(name string) LockEntry[] {
+        local var found LockEntry[] = []
+        for entry in entries {
+            if entry.name != name {
+                continue
+            }
+            local const key int64 = version_key(entry.version)
+            local var position int64 = found.length
+            while position > 0 and version_key(found[position - 1].version) < key {
+                position = position - 1
+            }
+            found.insert(position, entry.duplicate())
+        }
+        return found
+    }
+
+    ## A version of a package, the newest when version is "", or an empty entry after
+    ## setting PACKAGE_FAILURE.
+    func find(name string, version string) LockEntry {
+        local const versions LockEntry[] = versions(name)
+        if versions.is_empty() {
+            package_fail("package '" + name + "' is not in the Nook")
+            return LockEntry.new()
+        }
+        if version.length == 0 {
+            return versions[0].duplicate()
+        }
+        local var available string[] = []
+        for entry in versions {
+            if entry.version == version {
+                return entry.duplicate()
+            }
+            available.add(entry.version)
+        }
+        package_fail("package '" + name + "' has no version '" + version + "' in the Nook (available: " + joined(available, ", ") + ")")
+        return LockEntry.new()
+    }
+
+    func description(name string) string {
+        if descriptions.contains(name) {
+            return descriptions[name]
+        }
+        return ""
+    }
+}
+
+func parse_index(text string, index NookIndex) bool {
+    local const lines string[] = text_lines(text)
+    if lines.is_empty() or lines[0].trim() != INDEX_HEADER {
+        return package_fail("the Nook index is not in a supported format; expected '" + INDEX_HEADER + "' on the first line")
+    }
+    local var position int64 = 1
+    while position < lines.length {
+        local const number int64 = position + 1
+        local const line string = lines[position].trim()
+        position = position + 1
+        if line.length == 0 {
+            continue
+        }
+        local const parts string[] = split_whitespace(line)
+        if parts.length != 4 {
+            return package_fail("the Nook index line " + number + " is malformed")
+        }
+        if not valid_name(parts[0]) or version_key(parts[1]) < 0 or not valid_repository(parts[2]) or not valid_commit(parts[3]) {
+            return package_fail("the Nook index line " + number + " is invalid")
+        }
+        index.entries.add(LockEntry.new(name: parts[0] version: parts[1] repository: parts[2] commit: parts[3]))
+    }
+    return true
+}
+
+## The code point of the UTF-8 character at a byte, and in CHARACTER_LENGTH its length.
+var CHARACTER_LENGTH int64 = 1
+
+func code_point(bytes uint8[], at int64) int64 {
+    local const first int64 = bytes[at]
+    local var length int64 = 1
+    local var value int64 = first
+    if first >= 240 and at + 3 < bytes.length {
+        length = 4
+        value = first - 240
+    } else if first >= 224 and at + 2 < bytes.length {
+        length = 3
+        value = first - 224
+    } else if first >= 192 and at + 1 < bytes.length {
+        length = 2
+        value = first - 192
+    }
+    local var index int64 = 1
+    while index < length {
+        value = value * 64 + (bytes[at + index] - 128)
+        index = index + 1
+    }
+    CHARACTER_LENGTH = length
+    return value
+}
+
+## Whether a character is white space.
+func is_white_space(value int64) bool {
+    return (value >= 9 and value <= 13) or value == 32 or value == 133 or value == 160 or value == 5760 or (value >= 8192 and value <= 8202) or value == 8232 or value == 8233 or value == 8239 or value == 8287 or value == 12288
+}
+
+## Whether a character cannot be shown: a control character, or one that changes the
+## direction of text or has no width.
+func is_hidden(value int64) bool {
+    return value < 32 or (value >= 127 and value <= 159) or (value >= 8203 and value <= 8207) or (value >= 8234 and value <= 8238) or value == 8288 or (value >= 8294 and value <= 8297) or value == 65279
+}
+
+## Text from the catalogue or a search made safe to show: hidden characters removed, white
+## space made single spaces and at most 200 characters.
+func clean_text(text string) string {
+    local const bytes uint8[] = text.to_bytes()
+    local var cleaned uint8[] = []
+    local var count int64 = 0
+    local var space bool = false
+    local var at int64 = 0
+    while at < bytes.length {
+        local const value int64 = code_point(bytes, at)
+        local const length int64 = CHARACTER_LENGTH
+        if is_white_space(value) {
+            space = count > 0
+        } else if not is_hidden(value) {
+            local var needed int64 = 1
+            if space {
+                needed = 2
+            }
+            if count + needed > CATALOGUE_LIMIT {
+                break
+            }
+            if space {
+                cleaned.add(32)
+                space = false
+            }
+            local var index int64 = 0
+            while index < length {
+                cleaned.add(bytes[at + index])
+                index = index + 1
+            }
+            count = count + needed
+        }
+        at = at + length
+    }
+    return cleaned.to_text()
+}
+
+## Reads the catalogue of package licenses and descriptions into the index. A catalogue in
+## another format is left out.
+func parse_catalogue(text string, index NookIndex) {
+    local const lines string[] = text_lines(text)
+    if lines.is_empty() or lines[0].trim() != CATALOGUE_HEADER {
+        return
+    }
+    local var position int64 = 1
+    while position < lines.length {
+        local const line string = lines[position]
+        position = position + 1
+        local const bytes uint8[] = line.to_bytes()
+        local const first_tab int64 = index_of_byte(bytes, 9)
+        if first_tab < 0 {
+            continue
+        }
+        local const rest uint8[] = slice_bytes(bytes, first_tab + 1, bytes.length)
+        local const second_tab int64 = index_of_byte(rest, 9)
+        if second_tab < 0 {
+            continue
+        }
+        local const name string = slice_bytes(bytes, 0, first_tab).to_text().trim()
+        if not valid_name(name) {
+            continue
+        }
+        local const license string = clean_text(slice_bytes(rest, 0, second_tab).to_text())
+        local const description string = clean_text(slice_bytes(rest, second_tab + 1, rest.length).to_text())
+        index.listed[name] = true
+        if license.length > 0 and license != "-" {
+            index.licenses[name] = license
+        } else if index.licenses.contains(name) {
+            index.licenses.remove(name)
+        }
+        if description.length > 0 {
+            index.descriptions[name] = description
+        } else if index.descriptions.contains(name) {
+            index.descriptions.remove(name)
+        }
+    }
+}
+
+## Whether a path is a symbolic link.
+func is_symbolic_link(path string) bool {
+    return file.is_link(path)
+}
+
+## Whether a path is a file and not a link to one.
+func is_plain_file(path string) bool {
+    return file.exists(path) and not is_symbolic_link(path)
+}
+
+func remove_tree(path string) {
+    if is_windows() {
+        system.run("rmdir /s /q " + shell_quoted(path) + " 2> NUL")
+    } else {
+        system.run("rm -rf -- " + shell_quoted(path) + " 2>/dev/null")
+    }
+}
+
+## What git wrote, and whether it succeeded.
+class GitRun {
+    var succeeded bool = false
+    var output string = ""
+}
+
+## Runs git with the arguments, already quoted for the shell. When it fails,
+## PACKAGE_FAILURE is the last line it wrote to its errors.
+func git(arguments string) GitRun {
+    local const folder string = directory.temporary()
+    local const identity string = "" + system.process_id()
+    local const output string = path_join(folder, "sarlin-git-" + identity + ".out")
+    local const errors string = path_join(folder, "sarlin-git-" + identity + ".err")
+    local var command TextBuilder = TextBuilder.new()
+    # Set here rather than on the command line, which the Windows shell reads otherwise;
+    # only the programs the compiler starts read it.
+    system.set_environment("GIT_TERMINAL_PROMPT", "0")
+    command.add("git")
+    if not nook_relaxed() {
+        command.add(" -c protocol.allow=never -c protocol.https.allow=always")
+    }
+    command.add(" " + arguments + " < " + null_device() + " > " + shell_quoted(output) + " 2> " + shell_quoted(errors))
+    local const status int32 = system.run(command.build())
+    local var result GitRun = GitRun.new()
+    if file.exists(output) {
+        result.output = file.read(output)
+        remove_temporary(output)
+    }
+    local var error_text string = ""
+    if file.exists(errors) {
+        error_text = file.read(errors)
+        remove_temporary(errors)
+    }
+    if status == 0 {
+        result.succeeded = true
+        return result
+    }
+    if not command_exists("git") {
+        package_fail("could not start git: it was not found; install git, then try again")
+        return result
+    }
+    local var reason string = "git failed without a message"
+    for line in text_lines(error_text) {
+        if line.trim().length > 0 {
+            reason = line.trim()
+        }
+    }
+    package_fail(reason)
+    return result
+}
+
+func clone_index(url string, destination string) bool {
+    return git("clone --quiet --depth 1 --branch index -- " + shell_quoted(url) + " " + shell_quoted(destination)).succeeded
+}
+
+## The version tags of a repository, as "version commit" pairs in two lists, or false with
+## PACKAGE_FAILURE set.
+class Tags {
+    var versions string[] = []
+    var commits string[] = []
+}
+
+func list_tags(url string, tags Tags) bool {
+    local const listing GitRun = git("ls-remote --tags -- " + shell_quoted(url))
+    if not listing.succeeded {
+        return false
+    }
+    local var direct_tags string[] = []
+    local var direct_commits string[] = []
+    local var peeled_tags string[] = []
+    local var peeled_commits string[] = []
+    for line in text_lines(listing.output) {
+        local const parts string[] = split_whitespace(line)
+        if parts.length < 2 or not parts[1].starts_with("refs/tags/") or not valid_commit(parts[0]) {
+            continue
+        }
+        local const tag string = slice_bytes(parts[1].to_bytes(), 10, parts[1].length).to_text()
+        if tag.ends_with("^{}") {
+            peeled_tags.add(slice_bytes(tag.to_bytes(), 0, tag.length - 3).to_text())
+            peeled_commits.add(parts[0])
+        } else {
+            direct_tags.add(tag)
+            direct_commits.add(parts[0])
+        }
+    }
+    local var index int64 = 0
+    while index < direct_tags.length {
+        local const tag string = direct_tags[index]
+        local var commit string = direct_commits[index]
+        index = index + 1
+        if not tag.starts_with("v") {
+            continue
+        }
+        local const version string = slice_bytes(tag.to_bytes(), 1, tag.length).to_text()
+        if version_key(version) < 0 {
+            continue
+        }
+        local var peeled int64 = 0
+        while peeled < peeled_tags.length {
+            if peeled_tags[peeled] == tag {
+                commit = peeled_commits[peeled]
+                break
+            }
+            peeled = peeled + 1
+        }
+        tags.versions.add(version)
+        tags.commits.add(commit)
+    }
+    return true
+}
+
+func fetch_commit(url string, commit string, destination string) bool {
+    if not valid_commit(commit) {
+        return package_fail("the pinned commit is not a 40 character lower case hex value")
+    }
+    local const place string = shell_quoted(destination)
+    if not git("init --quiet -- " + place).succeeded {
+        return false
+    }
+    local var shallow bool = git("-C " + place + " fetch --quiet --depth 1 -- " + shell_quoted(url) + " " + commit).succeeded
+    shallow = shallow and git("-C " + place + " checkout --quiet --detach FETCH_HEAD").succeeded
+    if not shallow {
+        remove_tree(destination)
+        if not git("clone --quiet --no-checkout -- " + shell_quoted(url) + " " + place).succeeded {
+            return false
+        }
+        if not git("-C " + place + " checkout --quiet --detach " + commit).succeeded {
+            return false
+        }
+    }
+    local const head GitRun = git("-C " + place + " rev-parse HEAD")
+    if not head.succeeded {
+        return false
+    }
+    if head.output.trim() != commit {
+        return package_fail("the fetched source is at commit " + head.output.trim() + ", not the pinned commit " + commit)
+    }
+    return true
+}
+
+## A file of a package: where it is and its path inside the package.
+class PackageFile {
+    var path string = ""
+    var relative string = ""
+}
+
+## A package a project build reads: its label, folder and files.
+class PackageSource {
+    var label string = ""
+    var root string = ""
+    var files PackageFile[] = []
+}
+
+## The .sar files of a package, sorted by their path inside it, or false with
+## PACKAGE_FAILURE set.
+func collect_package_files(root string, label string, files PackageFile[]) bool {
+    local const source string = path_join(root, "source")
+    if is_symbolic_link(source) or not directory.exists(source) {
+        return package_fail("package " + label + " has no 'source' folder")
+    }
+    local var walked PackageFile[] = []
+    if not walk_package(source, "source", label, walked) {
+        return false
+    }
+    if walked.is_empty() {
+        return package_fail("package " + label + " contains no .sar files")
+    }
+    local var relatives string[] = []
+    for found in walked {
+        relatives.add(found.relative)
+    }
+    for relative in sorted_unique_texts(relatives) {
+        for found in walked {
+            if found.relative == relative {
+                files.add(found.duplicate())
+            }
+        }
+    }
+    return true
+}
+
+func walk_package(folder string, relative_folder string, label string, files PackageFile[]) bool {
+    for name in directory.list(folder) {
+        local const path string = path_join(folder, name)
+        local const relative string = relative_folder + "/" + name
+        if is_symbolic_link(path) {
+            return package_fail("package " + label + " contains a symbolic link (" + relative + "); packages may not use symbolic links")
+        }
+        if directory.exists(path) {
+            if not walk_package(path, relative, label, files) {
+                return false
+            }
+        } else if file.exists(path) and name.ends_with(".sar") and name != ".sar" {
+            files.add(PackageFile.new(path: path relative: relative))
+        }
+    }
+    return true
+}
+
+## Where packages are kept and the Nook index, read the first time it is needed.
+class PackageContext {
+    var cache string = ""
+    var index_url string = ""
+    var loaded bool = false
+    var index NookIndex = NookIndex.new()
+    var fetches int64 = 0
+
+    ## The Nook index, loading it the first time, or false with PACKAGE_FAILURE set.
+    func load() bool {
+        if loaded {
+            return true
+        }
+        local const folder string = path_join(cache, "index")
+        local const staging string = path_join(cache, "index.new")
+        directory.ensure(cache)
+        remove_tree(staging)
+        if clone_index(index_url, staging) {
+            remove_tree(folder)
+            if not file.rename(staging, folder) {
+                return package_fail("could not update '" + folder + "': " + last_error())
+            }
+        } else {
+            local const reason string = PACKAGE_FAILURE
+            remove_tree(staging)
+            if not file.exists(path_join(folder, "index.txt")) {
+                return package_fail("could not fetch the Nook index from " + index_url + ": " + reason)
+            }
+            error_line("warning: could not refresh the Nook index (" + reason + "); using the cached copy")
+        }
+        local const index_file string = path_join(folder, "index.txt")
+        if not is_plain_file(index_file) {
+            return package_fail("the Nook index does not contain a regular index.txt")
+        }
+        local var parsed NookIndex = NookIndex.new()
+        if not parse_index(file.read(index_file), parsed) {
+            return false
+        }
+        local const catalogue string = path_join(folder, "packages.txt")
+        if is_plain_file(catalogue) {
+            parse_catalogue(file.read(catalogue), parsed)
+        }
+        index = parsed
+        loaded = true
+        return true
+    }
+
+    func package_folder(entry LockEntry) string {
+        return path_join(path_join(cache, "packages"), entry.name + "-" + entry.version + "-" + slice_bytes(entry.commit.to_bytes(), 0, 12).to_text())
+    }
+
+    ## Fetches a commit into a new folder, or gives "" with PACKAGE_FAILURE set.
+    func fetch_temporary(repository string, commit string) string {
+        local const packages string = path_join(cache, "packages")
+        directory.ensure(packages)
+        local const temporary string = path_join(packages, ".fetch-" + system.process_id() + "-" + fetches)
+        fetches = fetches + 1
+        remove_tree(temporary)
+        if not fetch_commit(repository, commit, temporary) {
+            local const reason string = PACKAGE_FAILURE
+            remove_tree(temporary)
+            package_fail("could not fetch " + repository + " at commit " + commit + ": " + reason)
+            return ""
+        }
+        return temporary
+    }
+
+    func install(temporary string, entry LockEntry) string {
+        local const folder string = package_folder(entry)
+        if directory.exists(folder) {
+            remove_tree(temporary)
+            return folder
+        }
+        if not file.rename(temporary, folder) {
+            local const reason string = last_error()
+            remove_tree(temporary)
+            package_fail("could not store package " + entry.name + " " + entry.version + ": " + reason)
+            return ""
+        }
+        return folder
+    }
+
+    func ensure(entry LockEntry) string {
+        local const folder string = package_folder(entry)
+        if directory.exists(folder) {
+            return folder
+        }
+        local const temporary string = fetch_temporary(entry.repository, entry.commit)
+        if temporary.length == 0 {
+            return ""
+        }
+        return install(temporary, entry)
+    }
+}
+
+## What to say when the system refused to move or make a file.
+func last_error() string {
+    return "the system did not allow it; check who may write there"
+}
+
+## The package cache and index address, or false with PACKAGE_FAILURE set.
+func new_package_context(context PackageContext) bool {
+    local var cache string = system.environment("SARLIN_NOOK_HOME")
+    if cache.length == 0 {
+        local const home string = system.environment(home_variable())
+        if home.length == 0 {
+            return package_fail("could not find the package cache: set " + home_variable() + " or SARLIN_NOOK_HOME")
+        }
+        cache = path_join(path_join(home, ".sarlin"), "nook")
+    }
+    context.cache = cache
+    context.index_url = system.environment("SARLIN_NOOK_INDEX")
+    if context.index_url.length == 0 {
+        context.index_url = DEFAULT_INDEX
+    }
+    return true
+}
+
+## The manifest of a package folder; its failure is set when it cannot be read.
+func read_package_manifest(folder string, label string) ProjectManifest {
+    local const path string = path_join(folder, "sarlin.project")
+    if not is_plain_file(path) {
+        return ProjectManifest.new(failure: "package " + label + " has no sarlin.project")
+    }
+    local var manifest ProjectManifest = parse_project_manifest(file.read(path))
+    if manifest.failure.length > 0 {
+        manifest.failure = "package " + label + ": " + manifest.failure
+    }
+    return manifest
+}
+
+## What resolve has decided so far.
+class ResolveState {
+    var known LockEntry[] = []
+    var chosen_versions dictionary[string, string] = []
+    var chosen_by dictionary[string, string] = []
+    var done dictionary[string, LockEntry] = []
+}
+
+## The packages requires need, with every package they need in turn, sorted by name, or
+## false with PACKAGE_FAILURE set.
+func resolve(context PackageContext, requires Require[], known LockEntry[], entries LockEntry[]) bool {
+    local var state ResolveState = ResolveState.new(known: known.duplicate())
+    for require in requires {
+        if not register(state, require, "your project") {
+            return false
+        }
+    }
+    for require in requires {
+        local var stack string[] = []
+        if not visit(context, state, require, "your project", stack) {
+            return false
+        }
+    }
+    for name in sorted_unique_texts(state.done.keys()) {
+        entries.add(state.done[name].duplicate())
+    }
+    return true
+}
+
+func register(state ResolveState, require Require, requirer string) bool {
+    if state.chosen_versions.contains(require.name) {
+        local const version string = state.chosen_versions[require.name]
+        if version != require.version {
+            return package_fail("version conflict for package '" + require.name + "': " + state.chosen_by[require.name] + " requires " + version + ", but " + requirer + " requires " + require.version)
+        }
+        return true
+    }
+    state.chosen_versions[require.name] = require.version
+    state.chosen_by[require.name] = requirer
+    return true
+}
+
+func visit(context PackageContext, state ResolveState, require Require, requirer string, stack string[]) bool {
+    if not register(state, require, requirer) {
+        return false
+    }
+    if state.done.contains(require.name) {
+        return true
+    }
+    local const label string = require.name + " " + require.version
+    local var position int64 = 0
+    while position < stack.length {
+        if stack[position] == require.name {
+            local var path string[] = []
+            while position < stack.length {
+                path.add(stack[position] + " " + state.chosen_versions[stack[position]])
+                position = position + 1
+            }
+            path.add(label)
+            return package_fail("dependency cycle: " + joined(path, " -> "))
+        }
+        position = position + 1
+    }
+    local const entry LockEntry = locate(context, state, require, requirer)
+    if entry.name.length == 0 {
+        return false
+    }
+    local const folder string = context.ensure(entry)
+    if folder.length == 0 {
+        return false
+    }
+    local const manifest ProjectManifest = read_package_manifest(folder, label)
+    if manifest.failure.length > 0 {
+        return package_fail(manifest.failure)
+    }
+    stack.add(require.name)
+    for dependency in manifest.requires {
+        if not visit(context, state, dependency, label, stack) {
+            return false
+        }
+    }
+    stack.remove_at(stack.length - 1)
+    state.done[require.name] = entry.duplicate()
+    return true
+}
+
+## The commit a require pins: from the lock, the repository's tags or the Nook index, or an
+## empty entry with PACKAGE_FAILURE set.
+func locate(context PackageContext, state ResolveState, require Require, requirer string) LockEntry {
+    for entry in state.known {
+        if entry.name == require.name and entry.version == require.version and (require.repository.length == 0 or require.repository == entry.repository) {
+            return entry.duplicate()
+        }
+    }
+    if require.repository.length > 0 {
+        local var tags Tags = Tags.new()
+        if not list_tags(require.repository, tags) {
+            return LockEntry.new()
+        }
+        local var index int64 = 0
+        while index < tags.versions.length {
+            if tags.versions[index] == require.version {
+                return LockEntry.new(name: require.name version: require.version repository: require.repository commit: tags.commits[index])
+            }
+            index = index + 1
+        }
+        package_fail(require.repository + " has no tag v" + require.version + " (required by " + requirer + ")")
+        return LockEntry.new()
+    }
+    if not context.load() {
+        return LockEntry.new()
+    }
+    local const found LockEntry = context.index.find(require.name, require.version)
+    if found.name.length == 0 {
+        package_fail(PACKAGE_FAILURE + " (required by " + requirer + ")")
+    }
+    return found
+}
+
+## The packages a project requires, fetched and checked against sarlin.lock, which is
+## written again when it changes, or false with PACKAGE_FAILURE set.
+func prepare_packages(root string, requires Require[], sources PackageSource[]) bool {
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) {
+        return false
+    }
+    local const lock LockFile = read_lock(root)
+    if PACKAGE_FAILURE.length > 0 {
+        return false
+    }
+    local var entries LockEntry[] = []
+    if not resolve(context, requires, lock.entries, entries) {
+        return false
+    }
+    write_lock(root, lock, entries)
+    for entry in entries {
+        local const label string = entry.name + " " + entry.version
+        local const folder string = context.package_folder(entry)
+        local var files PackageFile[] = []
+        if not collect_package_files(folder, label, files) {
+            return false
+        }
+        sources.add(PackageSource.new(label: label root: folder files: files))
+    }
+    return true
+}
+
+## The require line of sarlin.project for a package.
+func require_text(require Require) string {
+    if require.repository.length > 0 {
+        return "require: " + require.name + " " + require.version + " " + require.repository
+    }
+    return "require: " + require.name + " " + require.version
+}
+
+## The package a line of sarlin.project requires, or "".
+func required_name(line string) string {
+    local const bytes uint8[] = line.trim().to_bytes()
+    local const colon int64 = index_of_byte(bytes, 58)
+    if colon < 0 or slice_bytes(bytes, 0, colon).to_text().trim() != "require" {
+        return ""
+    }
+    local const parts string[] = split_whitespace(slice_bytes(bytes, colon + 1, bytes.length).to_text())
+    if parts.is_empty() {
+        return ""
+    }
+    return parts[0]
+}
+
+## The lines of a text with their line ends kept.
+func inclusive_lines(text string) string[] {
+    local var lines string[] = []
+    local const bytes uint8[] = text.to_bytes()
+    local var start int64 = 0
+    local var index int64 = 0
+    while index < bytes.length {
+        if bytes[index] == 10 {
+            lines.add(slice_bytes(bytes, start, index + 1).to_text())
+            start = index + 1
+        }
+        index = index + 1
+    }
+    if start < bytes.length {
+        lines.add(slice_bytes(bytes, start, bytes.length).to_text())
+    }
+    return lines
+}
+
+## A line without its line end, and in LINE_ENDING the end it had.
+var LINE_ENDING string = ""
+
+func line_body(line string) string {
+    if line.ends_with("\r\n") {
+        LINE_ENDING = "\r\n"
+        return slice_bytes(line.to_bytes(), 0, line.length - 2).to_text()
+    }
+    if line.ends_with("\n") {
+        LINE_ENDING = "\n"
+        return slice_bytes(line.to_bytes(), 0, line.length - 1).to_text()
+    }
+    LINE_ENDING = ""
+    return line
+}
+
+## sarlin.project with the require line of a package set, keeping every other line.
+func set_require(text string, require Require) string {
+    local var ending string = "\n"
+    if text.contains("\r\n") {
+        ending = "\r\n"
+    }
+    local const replacement string = require_text(require)
+    local var result TextBuilder = TextBuilder.new()
+    local var last string = ""
+    local var replaced bool = false
+    for line in inclusive_lines(text) {
+        local const body string = line_body(line)
+        if not replaced and required_name(body) == require.name {
+            local var line_ending string = LINE_ENDING
+            if line_ending.length == 0 {
+                line_ending = ending
+            }
+            result.add(replacement)
+            result.add(line_ending)
+            last = line_ending
+            replaced = true
+        } else {
+            result.add(line)
+            last = line
+        }
+    }
+    local var built string = result.build()
+    if not replaced {
+        if built.length > 0 and not built.ends_with("\n") {
+            built = built + ending
+        }
+        return built + replacement + ending
+    }
+    if not built.ends_with("\n") {
+        built = built + ending
+    }
+    return built
+}
+
+## Whether remove_require found the line.
+var REQUIRE_REMOVED bool = false
+
+## sarlin.project without the require line of a package. REQUIRE_REMOVED says whether
+## there was one.
+func remove_require(text string, name string) string {
+    local var result TextBuilder = TextBuilder.new()
+    local var removed bool = false
+    for line in inclusive_lines(text) {
+        if required_name(line_body(line)) == name {
+            removed = true
+        } else {
+            result.add(line)
+        }
+    }
+    REQUIRE_REMOVED = removed
+    local var built string = result.build()
+    if built.length > 0 and not built.ends_with("\n") {
+        built = built + "\n"
+    }
+    return built
+}
+
+## A file of a project for the collision report: the package it is from, or "", its path
+## and its text.
+class ProjectFile {
+    var package string = ""
+    var relative string = ""
+    var text string = ""
+}
+
+## The names defined more than once across a project and its packages, and the problems
+## that kept files from being read.
+class CollisionReport {
+    var collisions string[] = []
+    var errors string[] = []
+}
+
+func analyze_collisions(files ProjectFile[]) CollisionReport {
+    local var report CollisionReport = CollisionReport.new()
+    local var names string[] = []
+    local var places dictionary[string, string[]] = []
+    for project_file in files {
+        local var lexer Lexer = Lexer.new(bytes: project_file.text.to_bytes())
+        lexer.lex()
+        local var parser Parser = Parser.new(lexer: lexer)
+        local var problem Diagnostic = Diagnostic.new()
+        local var failed bool = false
+        if not parser.lexer.diagnostics.is_empty() {
+            problem = parser.lexer.diagnostics[0].duplicate()
+            failed = true
+        } else {
+            parser.parse()
+            if parser.failed {
+                problem = Diagnostic.new(message: parser.error_message start_byte: parser.error_start end_byte: parser.error_end)
+                failed = true
+            }
+        }
+        if failed {
+            local var shown string = project_file.relative
+            if project_file.package.length > 0 {
+                shown = project_file.package + " " + project_file.relative
+            }
+            local var positions Positions = Positions.new()
+            positions.index(parser.lexer.bytes)
+            report.errors.add("error: " + render_diagnostic(shown, positions, parser.lexer.bytes, problem))
+            continue
+        }
+        if project_file.package.length > 0 {
+            for node in parser.children(parser.root) {
+                if parser.kinds[node] == NODE_FUNCTION and parser.name_of(node) == "main" {
+                    report.errors.add("error: " + main_error(project_file.package, project_file.relative))
+                    break
+                }
+            }
+        }
+        local var positions Positions = Positions.new()
+        positions.index(parser.lexer.bytes)
+        local var seen string[] = []
+        for definition in definitions(parser) {
+            local const name string = definition_name(parser, definition)
+            if seen.contains(name) {
+                continue
+            }
+            seen.add(name)
+            local const line int64 = positions.line_of(definition_line_byte(parser, definition)) + 1
+            local var place string = "by your project (" + project_file.relative + ":" + line + ")"
+            if project_file.package.length > 0 {
+                place = "by " + project_file.package + " (" + project_file.relative + ":" + line + ")"
+            }
+            if not places.contains(name) {
+                places[name] = []
+                names.add(name)
+            }
+            local var found string[] = places[name].duplicate()
+            found.add(place)
+            places[name] = found
+        }
+    }
+    for name in sorted_unique_texts(names) {
+        local const found string[] = places[name].duplicate()
+        if found.length < 2 {
+            continue
+        }
+        local var rest string[] = []
+        local var index int64 = 0
+        while index < found.length - 1 {
+            rest.add(found[index])
+            index = index + 1
+        }
+        report.collisions.add("warning: '" + name + "' is defined " + joined(rest, ", ") + " and " + found[found.length - 1])
+    }
+    return report
+}
+
+## The declarations collisions reports, in this order: globals, functions,
+## external functions, callables, shapes, signals, defines, then classes.
+func definitions(parser Parser) int32[] {
+    local var found int32[] = []
+    local const kinds uint8[] = [NODE_VAR, NODE_FUNCTION, NODE_EXTERNAL, NODE_CALLABLE, NODE_SHAPE, NODE_SIGNAL, NODE_DEFINE, NODE_CLASS]
+    for kind in kinds {
+        for node in parser.children(parser.root) {
+            if parser.kinds[node] == kind or (kind == NODE_VAR and parser.kinds[node] == NODE_CONST) {
+                found.add(node)
+            }
+        }
+    }
+    return found
+}
+
+## The byte whose line is reported for a declaration: a global's start, otherwise its
+## name.
+func definition_line_byte(parser Parser, node int32) int64 {
+    local const kind uint8 = parser.kinds[node]
+    if kind == NODE_VAR or kind == NODE_CONST {
+        return parser.start_byte(node)
+    }
+    if kind == NODE_CALLABLE {
+        return parser.start_byte(parser.children(node)[0])
+    }
+    return parser.start_byte(parser.child_of_kind(node, NODE_NAME))
+}
+
+func definition_name(parser Parser, node int32) string {
+    local const kind uint8 = parser.kinds[node]
+    if kind == NODE_VAR or kind == NODE_CONST {
+        return parser.declared_name(node)
+    }
+    if kind == NODE_CALLABLE {
+        return parser.token_text(parser.first_tokens[parser.children(node)[0]])
+    }
+    return parser.name_of(node)
+}
+
+## A diagnostic as "name:line:column: error: message", as Diagnostic::render writes it.
+func render_diagnostic(name string, positions Positions, bytes uint8[], diagnostic Diagnostic) string {
+    local const line int64 = positions.line_of(diagnostic.start_byte) + 1
+    local var column int64 = 1
+    local var index int64 = positions.line_starts[line - 1]
+    while index < diagnostic.start_byte and index < bytes.length {
+        local const current int64 = bytes[index]
+        if current < 128 or current >= 192 {
+            column = column + 1
+        }
+        index = index + 1
+    }
+    return name + ":" + line + ":" + column + ": error: " + diagnostic.message
+}
+
+func collision_summary(count int64) string {
+    local var noun string = "collisions"
+    if count == 1 {
+        noun = "collision"
+    }
+    return count + " " + noun + " found. The build will fail until they are resolved."
+}

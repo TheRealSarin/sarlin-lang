@@ -1,0 +1,41 @@
+name: Language change
+description: Change the syntax, the meaning of programs or the standard library
+labels: [language]
+body:
+  - type: markdown
+    attributes:
+      value: Read "Changing the language" in CONTRIBUTING.md first.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What is hard, slow or unsafe today? Show a real program.
+    validations:
+      required: true
+  - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: The new syntax or function, exactly what it means, and the errors it gives.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: The same program with the change
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: costs
+    attributes:
+      label: Costs and alternatives
+      description: Which programs stop working, what it does to speed and compile time, and what else you considered.
+    validations:
+      required: true
+  - type: checkboxes
+    id: work
+    attributes:
+      label: Work
+      options:
+        - label: I would like to write the code

@@ -1,0 +1,7 @@
+test: math_over_loop_carried_values_links_against_libm
+build: ok
+exit: 0
+stdout:
+|56483.950501
+|56484.000000
+|237.663524

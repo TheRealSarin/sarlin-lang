@@ -1,0 +1,134 @@
+## Paths: joining and taking them apart, which looks only at the text, and the calls that
+## ask the system where a path leads.
+
+external symbol func getcwd(buffer address, count size) address
+external symbol func _getcwd(buffer address, count int32) address
+external symbol func realpath(path address, buffer address) address
+external symbol func _fullpath(buffer address, path address, count size) address
+
+const SARLIN_PATH_LIMIT int64 = 4096
+const SARLIN_SLASH uint8 = 47
+const SARLIN_BACKSLASH uint8 = 92
+const SARLIN_DOT uint8 = 46
+
+func sarlin_path_join(left address, right address) address {
+    local const left_data address = load_address(left, SARLIN_STRING_DATA)
+    local const right_data address = load_address(right, SARLIN_STRING_DATA)
+    local const right_total int64 = load_int64(right, SARLIN_STRING_LENGTH)
+    local var left_length int64 = load_int64(left, SARLIN_STRING_LENGTH)
+    while left_length > 1 and load_uint8(left_data, left_length - 1) == SARLIN_SLASH {
+        left_length = left_length - 1
+    }
+    local var right_start int64 = 0
+    if left_length != 0 {
+        while right_start < right_total and load_uint8(right_data, right_start) == SARLIN_SLASH {
+            right_start = right_start + 1
+        }
+    }
+    local const right_length int64 = right_total - right_start
+    local var separator int64 = 0
+    if left_length != 0 and right_length != 0 and load_uint8(left_data, left_length - 1) != SARLIN_SLASH {
+        separator = 1
+    }
+    local const result address = sarlin_string_allocate(left_length + separator + right_length)
+    local const data address = load_address(result, SARLIN_STRING_DATA)
+    memory_copy(data, left_data, left_length)
+    if separator == 1 {
+        store_uint8(data, left_length, SARLIN_SLASH)
+    }
+    memory_copy(address_add(data, left_length + separator), address_add(right_data, right_start), right_length)
+    return result
+}
+
+## The length of a path without the slashes at its end.
+func sarlin_path_trimmed_length(path address) int64 {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local var length int64 = load_int64(path, SARLIN_STRING_LENGTH)
+    while length > 1 and load_uint8(data, length - 1) == SARLIN_SLASH {
+        length = length - 1
+    }
+    return length
+}
+
+## Where the last part of a path that ends at 'end' starts.
+func sarlin_path_name_start(data address, end int64) int64 {
+    local var start int64 = end
+    while start > 0 and load_uint8(data, start - 1) != SARLIN_SLASH {
+        start = start - 1
+    }
+    return start
+}
+
+func sarlin_path_name(path address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local const end int64 = sarlin_path_trimmed_length(path)
+    local const start int64 = sarlin_path_name_start(data, end)
+    return sarlin_string_from_bytes(address_add(data, start), end - start)
+}
+
+func sarlin_path_extension(path address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local const end int64 = sarlin_path_trimmed_length(path)
+    local const start int64 = sarlin_path_name_start(data, end)
+    local var dot int64 = end
+    while dot > start and load_uint8(data, dot - 1) != SARLIN_DOT {
+        dot = dot - 1
+    }
+    if dot <= start + 1 or dot == end {
+        return sarlin_string_allocate(0)
+    }
+    return sarlin_string_from_bytes(address_add(data, dot), end - dot)
+}
+
+func sarlin_path_parent(path address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local var end int64 = sarlin_path_name_start(data, sarlin_path_trimmed_length(path))
+    while end > 1 and load_uint8(data, end - 1) == SARLIN_SLASH {
+        end = end - 1
+    }
+    if end == 0 {
+        return sarlin_string_from_bytes(text_address("."), 1)
+    }
+    return sarlin_string_from_bytes(data, end)
+}
+
+## Writes the current folder into a buffer of SARLIN_PATH_LIMIT bytes: null on failure.
+func sarlin_current_folder(buffer address) address {
+    if target_is("windows") {
+        return _getcwd(buffer, SARLIN_PATH_LIMIT)
+    }
+    return getcwd(buffer, SARLIN_PATH_LIMIT)
+}
+
+func sarlin_path_absolute(path address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local const length int64 = load_int64(path, SARLIN_STRING_LENGTH)
+    if length != 0 and load_uint8(data, 0) == SARLIN_SLASH {
+        return sarlin_string_from_bytes(data, length)
+    }
+    local const current address = stack_bytes(4096)
+    if sarlin_current_folder(current) == null {
+        sarlin_io_error(text_address("find current directory for"), path)
+    }
+    local const folder address = sarlin_string_from_bytes(current, strlen(current))
+    local const result address = sarlin_path_join(folder, path)
+    sarlin_string_release(folder)
+    return result
+}
+
+## The full path with every link followed. A path that does not exist is a runtime error,
+## except on Windows, where links are left as they are and nothing has to exist.
+func sarlin_path_real(path address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local const buffer address = stack_bytes(4096)
+    local var found address = null
+    if target_is("windows") {
+        found = _fullpath(buffer, data, SARLIN_PATH_LIMIT)
+    } else {
+        found = realpath(data, buffer)
+    }
+    if found == null {
+        sarlin_io_error(text_address("find the real path of"), path)
+    }
+    return sarlin_string_from_bytes(buffer, strlen(buffer))
+}

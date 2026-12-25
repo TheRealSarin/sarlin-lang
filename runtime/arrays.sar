@@ -1,0 +1,583 @@
+## Arrays, byte arrays among them, and what every collection does with an element of a
+## kind: copy, release, compare and print it.
+
+external symbol func free(memory address)
+external symbol func memcmp(left address, right address, count size) int32
+external symbol func memchr(text address, byte int32, count size) address
+external symbol func strlen(text address) size
+external symbol func fwrite(data address, width size, count size, stream address) size
+external symbol func fflush(stream address) int32
+external symbol func _fileno(stream address) int32
+external symbol func _setmode(handle int32, mode int32) int32
+
+const SARLIN_KIND_INT8 uint8 = 1
+const SARLIN_KIND_INT16 uint8 = 2
+const SARLIN_KIND_INT32 uint8 = 3
+const SARLIN_KIND_INT64 uint8 = 4
+const SARLIN_KIND_UINT8 uint8 = 5
+const SARLIN_KIND_UINT16 uint8 = 6
+const SARLIN_KIND_FLOAT32 uint8 = 7
+const SARLIN_KIND_FLOAT64 uint8 = 8
+const SARLIN_KIND_BOOL uint8 = 9
+const SARLIN_KIND_UINT32 uint8 = 12
+const SARLIN_KIND_UINT64 uint8 = 13
+const SARLIN_KIND_CALLABLE uint8 = 16
+const SARLIN_KIND_JOB uint8 = 17
+
+## Whether values of a kind are counted and must be released.
+inline func sarlin_kind_is_managed(kind uint8) bool {
+    return kind == SARLIN_KIND_STRING or kind == SARLIN_KIND_ARRAY or kind == SARLIN_KIND_DICTIONARY or kind == SARLIN_KIND_OBJECT or kind == SARLIN_KIND_JOB
+}
+
+## Releases the value kept at a place, when its kind has anything to release.
+func sarlin_managed_release(kind uint8, place address) {
+    if kind == SARLIN_KIND_STRING {
+        sarlin_string_release(load_address(place, 0))
+    } else if kind == SARLIN_KIND_ARRAY {
+        sarlin_array_release(load_address(place, 0))
+    } else if kind == SARLIN_KIND_DICTIONARY {
+        sarlin_dictionary_release(load_address(place, 0))
+    } else if kind == SARLIN_KIND_OBJECT or kind == SARLIN_KIND_C_OWNER {
+        sarlin_object_release(load_address(place, 0))
+    } else if kind == SARLIN_KIND_JOB {
+        sarlin_job_release(load_address(place, 0))
+    } else if kind == SARLIN_KIND_C_KEEP {
+        sarlin_c_keep_release(load_address(place, 0))
+    }
+}
+
+## Makes the value at a place, copied there byte for byte, a value of its own.
+func sarlin_managed_copy(kind uint8, place address) {
+    if kind == SARLIN_KIND_STRING {
+        sarlin_string_retain(load_address(place, 0))
+    } else if kind == SARLIN_KIND_ARRAY {
+        store_address(place, 0, sarlin_array_duplicate(load_address(place, 0), 1))
+    } else if kind == SARLIN_KIND_DICTIONARY {
+        store_address(place, 0, sarlin_dictionary_duplicate(load_address(place, 0), 1))
+    } else if kind == SARLIN_KIND_OBJECT {
+        store_address(place, 0, sarlin_object_duplicate(load_address(place, 0)))
+    } else if kind == SARLIN_KIND_C_OWNER {
+        store_address(place, 0, null)
+    } else if kind == SARLIN_KIND_C_KEEP {
+        store_address(place, 0, sarlin_c_keep_copy(load_address(place, 0)))
+    }
+}
+
+inline func sarlin_copy_element(to address, from address, width int64) {
+    if width == 8 {
+        store_uint64(to, 0, load_uint64(from, 0))
+    } else {
+        memory_copy(to, from, width)
+    }
+}
+
+func sarlin_array_new(length uint64, element_size uint64, element_kind uint8) address {
+    local const array address = sarlin_allocate(SARLIN_ARRAY_SIZE)
+    local var count uint64 = length
+    if count == 0 {
+        count = 1
+    }
+    local const data address = sarlin_allocate_zeroed(count, element_size)
+    store_uint64(array, SARLIN_ARRAY_REFERENCES, 1)
+    store_uint64(array, SARLIN_ARRAY_LENGTH, length)
+    store_address(array, SARLIN_ARRAY_DATA, data)
+    store_uint64(array, SARLIN_ARRAY_CAPACITY, length)
+    store_uint64(array, SARLIN_ARRAY_ITERATIONS, 0)
+    store_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE, element_size)
+    store_uint8(array, SARLIN_ARRAY_ELEMENT_KIND, element_kind)
+    return array
+}
+
+func sarlin_array_length(array address) uint64 {
+    return load_uint64(array, SARLIN_ARRAY_LENGTH)
+}
+
+func sarlin_array_is_empty(array address) uint8 {
+    if load_uint64(array, SARLIN_ARRAY_LENGTH) == 0 {
+        return 1
+    }
+    return 0
+}
+
+## The place of the element at an index, counted from the end when it is negative.
+func sarlin_array_element(array address, index int64) address {
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local var position int64 = index
+    if position < 0 {
+        position = position + length
+    }
+    if position < 0 or position >= length {
+        sarlin_array_index_error(index, length)
+    }
+    return address_add(load_address(array, SARLIN_ARRAY_DATA), position * load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE))
+}
+
+func sarlin_array_retain(array address) {
+    store_uint64(array, SARLIN_ARRAY_REFERENCES, load_uint64(array, SARLIN_ARRAY_REFERENCES) + 1)
+}
+
+func sarlin_array_release_elements(array address) {
+    local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
+    if not sarlin_kind_is_managed(kind) {
+        return
+    }
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local const data address = load_address(array, SARLIN_ARRAY_DATA)
+    local var position int64 = 0
+    if kind == SARLIN_KIND_STRING {
+        while position < length {
+            sarlin_string_release(load_address(data, position * 8))
+            position = position + 1
+        }
+        return
+    }
+    while position < length {
+        sarlin_managed_release(kind, address_add(data, position * 8))
+        position = position + 1
+    }
+}
+
+func sarlin_array_destroy(array address) {
+    sarlin_array_release_elements(array)
+    free(load_address(array, SARLIN_ARRAY_DATA))
+    free(array)
+}
+
+func sarlin_array_release(array address) {
+    if array == null {
+        return
+    }
+    local const references uint64 = load_uint64(array, SARLIN_ARRAY_REFERENCES) - 1
+    store_uint64(array, SARLIN_ARRAY_REFERENCES, references)
+    if references == 0 {
+        sarlin_array_destroy(array)
+    }
+}
+
+cold func sarlin_array_reserve(array address, needed uint64) {
+    local var capacity uint64 = load_uint64(array, SARLIN_ARRAY_CAPACITY)
+    if capacity >= needed {
+        return
+    }
+    if capacity == 0 {
+        capacity = 4
+    } else {
+        capacity = capacity * 2
+    }
+    while capacity < needed {
+        capacity = capacity * 2
+    }
+    local const data address = sarlin_reallocate(load_address(array, SARLIN_ARRAY_DATA), capacity * load_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE))
+    store_address(array, SARLIN_ARRAY_DATA, data)
+    store_uint64(array, SARLIN_ARRAY_CAPACITY, capacity)
+}
+
+never func sarlin_array_resize_error() {
+    sarlin_fail(text_address("runtime error: cannot change an array's size while looping through it"))
+}
+
+inline func sarlin_array_require_resizable(array address) {
+    if load_uint64(array, SARLIN_ARRAY_ITERATIONS) != 0 {
+        sarlin_array_resize_error()
+    }
+}
+
+## Makes room for one more element and gives its place; the length counts it already.
+inline func sarlin_array_next(array address, width int64) address {
+    sarlin_array_require_resizable(array)
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    if length >= load_int64(array, SARLIN_ARRAY_CAPACITY) {
+        sarlin_array_reserve(array, length + 1)
+    }
+    store_int64(array, SARLIN_ARRAY_LENGTH, length + 1)
+    return address_add(load_address(array, SARLIN_ARRAY_DATA), length * width)
+}
+
+func sarlin_array_add(array address, value address) {
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    memory_copy(sarlin_array_next(array, width), value, width)
+}
+
+func sarlin_array_add_1(array address, value address) {
+    store_uint8(sarlin_array_next(array, 1), 0, load_uint8(value, 0))
+}
+
+func sarlin_array_add_2(array address, value address) {
+    store_uint16(sarlin_array_next(array, 2), 0, load_uint16(value, 0))
+}
+
+func sarlin_array_add_4(array address, value address) {
+    store_uint32(sarlin_array_next(array, 4), 0, load_uint32(value, 0))
+}
+
+func sarlin_array_add_8(array address, value address) {
+    store_uint64(sarlin_array_next(array, 8), 0, load_uint64(value, 0))
+}
+
+func sarlin_array_insert(array address, position int64, value address) {
+    sarlin_array_require_resizable(array)
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    if position < 0 or position > length {
+        sarlin_error_text(text_address("runtime error: array insert position "))
+        sarlin_error_signed(position)
+        sarlin_error_text(text_address(" must be between 0 and "))
+        sarlin_error_unsigned(length)
+        sarlin_error_end()
+    }
+    sarlin_array_reserve(array, length + 1)
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const target address = address_add(load_address(array, SARLIN_ARRAY_DATA), position * width)
+    memory_move(address_add(target, width), target, (length - position) * width)
+    memory_copy(target, value, width)
+    store_int64(array, SARLIN_ARRAY_LENGTH, length + 1)
+}
+
+func sarlin_array_remove_at(array address, index int64) {
+    sarlin_array_require_resizable(array)
+    local const element address = sarlin_array_element(array, index)
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local var position int64 = index
+    if position < 0 {
+        position = position + length
+    }
+    sarlin_managed_release(load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND), element)
+    memory_move(element, address_add(element, width), (length - position - 1) * width)
+    store_int64(array, SARLIN_ARRAY_LENGTH, length - 1)
+}
+
+func sarlin_array_clear(array address) {
+    sarlin_array_require_resizable(array)
+    sarlin_array_release_elements(array)
+    store_uint64(array, SARLIN_ARRAY_LENGTH, 0)
+}
+
+func sarlin_array_begin_iteration(array address) {
+    store_uint64(array, SARLIN_ARRAY_ITERATIONS, load_uint64(array, SARLIN_ARRAY_ITERATIONS) + 1)
+}
+
+func sarlin_array_end_iteration(array address) {
+    store_uint64(array, SARLIN_ARRAY_ITERATIONS, load_uint64(array, SARLIN_ARRAY_ITERATIONS) - 1)
+}
+
+## Copies are always whole: 'deep' is part of the call compiled programs make.
+func sarlin_array_duplicate(array address, deep uint8) address {
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
+    local const copy address = sarlin_array_new(length, width, kind)
+    local const data address = load_address(copy, SARLIN_ARRAY_DATA)
+    memory_copy(data, load_address(array, SARLIN_ARRAY_DATA), length * width)
+    if sarlin_kind_is_managed(kind) {
+        local var position int64 = 0
+        while position < length {
+            sarlin_managed_copy(kind, address_add(data, position * width))
+            position = position + 1
+        }
+    }
+    return copy
+}
+
+func sarlin_elements_equal(kind uint8, width int64, left address, right address) bool {
+    if kind == SARLIN_KIND_FLOAT32 {
+        return load_float32(left, 0) == load_float32(right, 0)
+    }
+    if kind == SARLIN_KIND_FLOAT64 {
+        return load_float64(left, 0) == load_float64(right, 0)
+    }
+    if kind == SARLIN_KIND_STRING {
+        return sarlin_string_equal(load_address(left, 0), load_address(right, 0)) != 0
+    }
+    if kind == SARLIN_KIND_ARRAY {
+        return sarlin_array_equal(load_address(left, 0), load_address(right, 0)) != 0
+    }
+    if kind == SARLIN_KIND_DICTIONARY {
+        return sarlin_dictionary_equal(load_address(left, 0), load_address(right, 0)) != 0
+    }
+    if kind == SARLIN_KIND_OBJECT or kind == SARLIN_KIND_CALLABLE or kind == SARLIN_KIND_JOB {
+        return load_address(left, 0) == load_address(right, 0)
+    }
+    return memcmp(left, right, width) == 0
+}
+
+func sarlin_array_equal(left address, right address) uint8 {
+    local const length int64 = load_int64(left, SARLIN_ARRAY_LENGTH)
+    local const kind uint8 = load_uint8(left, SARLIN_ARRAY_ELEMENT_KIND)
+    if length != load_int64(right, SARLIN_ARRAY_LENGTH) or kind != load_uint8(right, SARLIN_ARRAY_ELEMENT_KIND) {
+        return 0
+    }
+    local const width int64 = load_int64(left, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const left_data address = load_address(left, SARLIN_ARRAY_DATA)
+    local const right_data address = load_address(right, SARLIN_ARRAY_DATA)
+    local var position int64 = 0
+    while position < length {
+        if not sarlin_elements_equal(kind, width, address_add(left_data, position * width), address_add(right_data, position * width)) {
+            return 0
+        }
+        position = position + 1
+    }
+    return 1
+}
+
+func sarlin_array_contains(array address, value address) uint8 {
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const data address = load_address(array, SARLIN_ARRAY_DATA)
+    local var position int64 = 0
+    while position < length {
+        if sarlin_elements_equal(kind, width, address_add(data, position * width), value) {
+            return 1
+        }
+        position = position + 1
+    }
+    return 0
+}
+
+func sarlin_print_bytes(bytes address, count uint64) {
+    if count != 0 {
+        fwrite(bytes, 1, count, sarlin_standard_output())
+    }
+}
+
+func sarlin_print_text(text address) {
+    sarlin_print_bytes(text, strlen(text))
+}
+
+func sarlin_print_unsigned(value uint64) {
+    local const end address = address_add(stack_space(32), 32)
+    local const start int64 = sarlin_write_digits(end, value)
+    sarlin_print_bytes(address_add(end, start), 0 - start)
+}
+
+func sarlin_print_signed(value int64) {
+    if value < 0 {
+        sarlin_print_text(text_address("-"))
+        sarlin_print_unsigned(0 - value)
+    } else {
+        sarlin_print_unsigned(value)
+    }
+}
+
+func sarlin_print_float(value float64, precision int32) {
+    local const buffer address = stack_space(64)
+    local const length int32 = sarlin_format_float(buffer, 64, value, precision)
+    sarlin_print_bytes(buffer, length)
+}
+
+## Prints an element as it looks inside a printed collection: text goes in quotes.
+func sarlin_print_element(kind uint8, element address) {
+    if kind == SARLIN_KIND_INT8 {
+        sarlin_print_signed(load_int8(element, 0))
+    } else if kind == SARLIN_KIND_INT16 {
+        sarlin_print_signed(load_int16(element, 0))
+    } else if kind == SARLIN_KIND_INT32 {
+        sarlin_print_signed(load_int32(element, 0))
+    } else if kind == SARLIN_KIND_INT64 {
+        sarlin_print_signed(load_int64(element, 0))
+    } else if kind == SARLIN_KIND_UINT8 {
+        sarlin_print_unsigned(load_uint8(element, 0))
+    } else if kind == SARLIN_KIND_UINT16 {
+        sarlin_print_unsigned(load_uint16(element, 0))
+    } else if kind == SARLIN_KIND_UINT32 {
+        sarlin_print_unsigned(load_uint32(element, 0))
+    } else if kind == SARLIN_KIND_UINT64 {
+        sarlin_print_unsigned(load_uint64(element, 0))
+    } else if kind == SARLIN_KIND_FLOAT32 {
+        sarlin_print_float(load_float32(element, 0), 7)
+    } else if kind == SARLIN_KIND_FLOAT64 {
+        sarlin_print_float(load_float64(element, 0), 15)
+    } else if kind == SARLIN_KIND_BOOL {
+        if load_uint8(element, 0) != 0 {
+            sarlin_print_text(text_address("true"))
+        } else {
+            sarlin_print_text(text_address("false"))
+        }
+    } else if kind == SARLIN_KIND_STRING {
+        local const text address = load_address(element, 0)
+        sarlin_print_text(text_address("\""))
+        sarlin_print_bytes(load_address(text, SARLIN_STRING_DATA), load_uint64(text, SARLIN_STRING_LENGTH))
+        sarlin_print_text(text_address("\""))
+    } else if kind == SARLIN_KIND_ARRAY {
+        sarlin_array_print_value(load_address(element, 0))
+    } else if kind == SARLIN_KIND_DICTIONARY {
+        sarlin_dictionary_print_value(load_address(element, 0))
+    } else if kind == SARLIN_KIND_OBJECT {
+        if load_address(element, 0) == null {
+            sarlin_print_text(text_address("null"))
+        } else {
+            sarlin_print_text(text_address("<object>"))
+        }
+    } else if kind == SARLIN_KIND_CALLABLE {
+        sarlin_print_text(text_address("<callable>"))
+    }
+}
+
+func sarlin_array_print_value(array address) {
+    local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
+    local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
+    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const data address = load_address(array, SARLIN_ARRAY_DATA)
+    sarlin_print_text(text_address("["))
+    local var position int64 = 0
+    while position < length {
+        if position != 0 {
+            sarlin_print_text(text_address(", "))
+        }
+        sarlin_print_element(kind, address_add(data, position * width))
+        position = position + 1
+    }
+    sarlin_print_text(text_address("]"))
+}
+
+func sarlin_array_print(array address) {
+    sarlin_array_print_value(array)
+    sarlin_print_text(text_address("\n"))
+}
+
+## An array of the parts of a text between separators.
+func sarlin_string_split(value address, separator address) address {
+    local const length int64 = load_int64(value, SARLIN_STRING_LENGTH)
+    local const separator_length int64 = load_int64(separator, SARLIN_STRING_LENGTH)
+    if separator_length == 0 {
+        local const whole address = sarlin_array_new(1, 8, SARLIN_KIND_STRING)
+        store_address(load_address(whole, SARLIN_ARRAY_DATA), 0, sarlin_string_range(value, 0, length))
+        return whole
+    }
+    if separator_length == 1 {
+        return sarlin_string_split_byte(value, load_uint8(load_address(separator, SARLIN_STRING_DATA), 0))
+    }
+    local var count int64 = 1
+    local var found int64 = sarlin_string_find(value, separator, 0)
+    while found >= 0 {
+        count = count + 1
+        found = sarlin_string_find(value, separator, found + separator_length)
+    }
+    local const result address = sarlin_array_new(count, 8, SARLIN_KIND_STRING)
+    local const parts address = load_address(result, SARLIN_ARRAY_DATA)
+    local var start int64 = 0
+    local var part int64 = 0
+    while part < count - 1 {
+        found = sarlin_string_find(value, separator, start)
+        store_address(parts, part * 8, sarlin_string_range(value, start, found - start))
+        start = found + separator_length
+        part = part + 1
+    }
+    store_address(parts, part * 8, sarlin_string_range(value, start, length - start))
+    return result
+}
+
+func sarlin_string_split_byte(value address, mark uint8) address {
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    local const end address = address_add(data, load_int64(value, SARLIN_STRING_LENGTH))
+    local var count int64 = 1
+    local var found address = memchr(data, mark, address_difference(end, data))
+    while found != null {
+        count = count + 1
+        local const after address = address_add(found, 1)
+        found = memchr(after, mark, address_difference(end, after))
+    }
+    local const result address = sarlin_array_new(count, 8, SARLIN_KIND_STRING)
+    local const parts address = load_address(result, SARLIN_ARRAY_DATA)
+    local var start address = data
+    local var part int64 = 0
+    while part < count {
+        local var stop address = end
+        if part + 1 < count {
+            stop = memchr(start, mark, address_difference(end, start))
+        }
+        store_address(parts, part * 8, sarlin_string_range(value, address_difference(start, data), address_difference(stop, start)))
+        start = address_add(stop, 1)
+        part = part + 1
+    }
+    return result
+}
+
+## Where the first byte is that UTF-8 does not allow, or -1.
+func sarlin_utf8_error_position(text address, length int64) int64 {
+    local var position int64 = 0
+    while position < length {
+        local const lead uint32 = load_uint8(text, position)
+        if lead < 128 {
+            position = position + 1
+            continue
+        }
+        local var continuation int64 = 0
+        local var code uint32 = 0
+        if lead >= 194 and lead <= 223 {
+            continuation = 1
+            code = bit_and(lead, 31)
+        } else if lead >= 224 and lead <= 239 {
+            continuation = 2
+            code = bit_and(lead, 15)
+        } else if lead >= 240 and lead <= 244 {
+            continuation = 3
+            code = bit_and(lead, 7)
+        } else {
+            return position
+        }
+        if length - position <= continuation {
+            return position
+        }
+        local var offset int64 = 1
+        while offset <= continuation {
+            local const next uint32 = load_uint8(text, position + offset)
+            if bit_and(next, 192) != 128 {
+                return position
+            }
+            code = bit_or(shift_left(code, 6), bit_and(next, 63))
+            offset = offset + 1
+        }
+        # Longer forms of short characters, surrogates and numbers past Unicode's end.
+        if continuation == 2 and (code < 2048 or (code >= 55296 and code <= 57343)) {
+            return position
+        }
+        if continuation == 3 and (code < 65536 or code > 1114111) {
+            return position
+        }
+        position = position + continuation + 1
+    }
+    return -1
+}
+
+func sarlin_write_bytes(bytes address) {
+    local const length uint64 = load_uint64(bytes, SARLIN_ARRAY_LENGTH)
+    if length == 0 {
+        return
+    }
+    local const output address = sarlin_standard_output()
+    if target_is("windows") {
+        # Without _O_BINARY, Windows would write "\n" as "\r\n".
+        fflush(output)
+        local const handle int32 = _fileno(output)
+        local const previous int32 = _setmode(handle, 32768)
+        fwrite(load_address(bytes, SARLIN_ARRAY_DATA), 1, length, output)
+        fflush(output)
+        if previous != -1 {
+            _setmode(handle, previous)
+        }
+    } else {
+        fwrite(load_address(bytes, SARLIN_ARRAY_DATA), 1, length, output)
+    }
+}
+
+func sarlin_string_to_bytes(value address) address {
+    local const length int64 = load_int64(value, SARLIN_STRING_LENGTH)
+    local const result address = sarlin_array_new(length, 1, SARLIN_KIND_UINT8)
+    memory_copy(load_address(result, SARLIN_ARRAY_DATA), load_address(value, SARLIN_STRING_DATA), length)
+    return result
+}
+
+func sarlin_array_to_text(bytes address) address {
+    local const length int64 = load_int64(bytes, SARLIN_ARRAY_LENGTH)
+    local const data address = load_address(bytes, SARLIN_ARRAY_DATA)
+    local const invalid int64 = sarlin_utf8_error_position(data, length)
+    if invalid >= 0 {
+        sarlin_error_text(text_address("runtime error: bytes are not valid UTF-8 at position "))
+        sarlin_error_signed(invalid)
+        sarlin_error_end()
+    }
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(load_address(result, SARLIN_STRING_DATA), data, length)
+    return result
+}

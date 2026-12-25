@@ -1,0 +1,11 @@
+callable Action(value int32) int32
+
+func double(number int32) int32 {
+    return number * 2
+}
+
+func main() {
+    local var action Action = double
+    print(action(1, 2))
+    print(action("text"))
+}

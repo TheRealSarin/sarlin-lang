@@ -1,0 +1,12 @@
+func empty(values int32[]) {
+    values.clear()
+}
+
+func main() {
+    local var numbers int32[] = [10, 20, 30]
+
+    for number in numbers {
+        print(number)
+        empty(numbers)
+    }
+}

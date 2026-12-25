@@ -1,0 +1,4 @@
+func main() {
+    local var text string = "-5"
+    print(text.to_uint16())
+}

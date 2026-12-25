@@ -1,0 +1,30 @@
+compiler:
+  - changed-files:
+      - any-glob-to-any-file: 'source/**'
+runtime:
+  - changed-files:
+      - any-glob-to-any-file: 'runtime/**'
+tests:
+  - changed-files:
+      - any-glob-to-any-file: 'tests/**'
+documentation:
+  - changed-files:
+      - any-glob-to-any-file: ['docs/**', '**/*.md']
+performance:
+  - changed-files:
+      - any-glob-to-any-file: 'benchmarks/**'
+needs-owner-approval:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+          - 'runtime/**'
+          - 'tools/**'
+          - 'source/packages.sar'
+          - 'source/platform.sar'
+          - 'source/runtime_text.sar'
+          - 'source/sha256.sar'
+          - 'source/upgrade.sar'
+          - 'sarlin.project'
+          - 'LICENSE*'
+          - 'GOVERNANCE.md'
+          - 'SECURITY.md'

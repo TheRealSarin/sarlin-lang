@@ -1,0 +1,349 @@
+## Connections and servers over TCP. A failure gives null or false, never a runtime
+## error. WASI has no sockets, so there every call fails and no socket function is linked.
+##
+## Handles are int32 results and int64 arguments: Windows gives 64-bit handles of which
+## only the low 32 bits matter, and the other systems read only the low half.
+
+external symbol func getaddrinfo(host address, service address, hints address, found address) int32
+external symbol func freeaddrinfo(info address)
+external symbol func socket(family int32, kind int32, protocol int32) int32
+external symbol func connect(handle int64, target address, length int32) int32
+external symbol func bind(handle int64, target address, length int32) int32
+external symbol func listen(handle int64, backlog int32) int32
+external symbol func accept(handle int64, source address, length address) int32
+external symbol func getsockname(handle int64, target address, length address) int32
+external symbol func setsockopt(handle int64, level int32, name int32, value address, length int32) int32
+external symbol func send(handle int64, data address, count size, flags int32) int64
+external symbol func recv(handle int64, data address, count size, flags int32) int64
+external symbol func closesocket(handle int64) int32
+external symbol func WSAStartup(version uint16, data address) int32
+external symbol func WSAGetLastError() int32
+
+const SARLIN_RECEIVE_LIMIT int64 = 65536
+const SARLIN_HOST_LIMIT int64 = 255
+const SARLIN_LARGEST_INT32 int64 = 2147483647
+
+## A connection or server is an object that holds its socket and its port.
+const SARLIN_SOCKET_HANDLE int64 = 16
+const SARLIN_SOCKET_PORT int64 = 24
+const sarlin_connection_descriptor address = constant_data(0, 16, null, null)
+const sarlin_server_descriptor address = constant_data(0, 16, null, null)
+
+## 1 once Windows sockets are ready, -1 when they cannot be. Two threads may both start
+## them, which Windows allows.
+var sarlin_socket_state int32 = 0
+
+func sarlin_socket_startup() bool {
+    if target_is("windows") {
+        if sarlin_socket_state == 0 {
+            # Version 2.2.
+            if WSAStartup(514, stack_bytes(408)) == 0 {
+                sarlin_socket_state = 1
+            } else {
+                sarlin_socket_state = -1
+            }
+        }
+        return sarlin_socket_state > 0
+    }
+    return true
+}
+
+func sarlin_socket_close(handle int64) {
+    if target_is("windows") {
+        closesocket(handle)
+    } else {
+        close(handle)
+    }
+}
+
+func sarlin_socket_interrupted() bool {
+    if target_is("windows") {
+        return WSAGetLastError() == SARLIN_WINDOWS_INTERRUPTED
+    }
+    return sarlin_errno() == SARLIN_POSIX_INTERRUPTED
+}
+
+func sarlin_socket_option(handle int64, level int32, name int32, value int32) int32 {
+    local const slot address = stack_bytes(16)
+    store_int32(slot, 0, value)
+    return setsockopt(handle, level, name, slot, 4)
+}
+
+## On macOS writing to a closed connection must be asked not to stop the program; Linux
+## is asked at each send, and Windows never does it.
+func sarlin_socket_configure(handle int64) {
+    if target_is("macos") {
+        sarlin_socket_option(handle, sarlin_sol_socket(), SARLIN_SO_NOSIGPIPE, 1)
+    }
+}
+
+## A socket call's count: only 32 bits on Windows.
+inline func sarlin_socket_count(result int64) int64 {
+    if target_is("windows") {
+        local const narrow int32 = result
+        return narrow
+    }
+    return result
+}
+
+inline func sarlin_socket_chunk(count int64) int64 {
+    if target_is("windows") {
+        if count > SARLIN_LARGEST_INT32 {
+            return SARLIN_LARGEST_INT32
+        }
+    }
+    return count
+}
+
+func sarlin_socket_send(handle int64, data address, count int64) int64 {
+    local var flags int32 = 0
+    if target_is("linux") {
+        flags = SARLIN_MSG_NOSIGNAL
+    }
+    return sarlin_socket_count(send(handle, data, sarlin_socket_chunk(count), flags))
+}
+
+func sarlin_socket_receive(handle int64, data address, count int64) int64 {
+    return sarlin_socket_count(recv(handle, data, sarlin_socket_chunk(count), 0))
+}
+
+func sarlin_socket_object(descriptor address, handle int64, port int32) address {
+    local const object address = sarlin_object_new(descriptor)
+    store_int64(object, SARLIN_SOCKET_HANDLE, handle)
+    store_int32(object, SARLIN_SOCKET_PORT, port)
+    return object
+}
+
+func sarlin_socket_is_network_object(descriptor address) bool {
+    return descriptor == sarlin_connection_descriptor or descriptor == sarlin_server_descriptor
+}
+
+func sarlin_socket_discard(object address) {
+    if not target_is("wasi") {
+        local const handle int64 = load_int64(object, SARLIN_SOCKET_HANDLE)
+        if handle >= 0 {
+            sarlin_socket_close(handle)
+            store_int64(object, SARLIN_SOCKET_HANDLE, -1)
+        }
+    }
+}
+
+func sarlin_network_connect(host address, port int32) address {
+    if target_is("wasi") {
+        return null
+    } else {
+        local const name address = load_address(host, SARLIN_STRING_DATA)
+        local const length int64 = load_int64(host, SARLIN_STRING_LENGTH)
+        if port < 1 or port > 65535 or length == 0 or length > SARLIN_HOST_LIMIT {
+            return null
+        }
+        # A zero byte in the name would cut it short.
+        if memchr(name, 0, length) != null {
+            return null
+        }
+        if not sarlin_socket_startup() {
+            return null
+        }
+        local const service address = stack_bytes(32)
+        local const digits int64 = sarlin_write_digits(address_add(service, 31), port)
+        local const hints address = stack_bytes(48)
+        store_int32(hints, SARLIN_ADDRINFO_TYPE, SARLIN_SOCK_STREAM)
+        local const slot address = stack_bytes(16)
+        if getaddrinfo(name, address_add(service, 31 + digits), hints, slot) != 0 {
+            return null
+        }
+        local const found address = load_address(slot, 0)
+        local var handle int64 = -1
+        local var info address = found
+        while info != null {
+            local const candidate int64 = socket(load_int32(info, SARLIN_ADDRINFO_FAMILY), load_int32(info, SARLIN_ADDRINFO_TYPE), load_int32(info, SARLIN_ADDRINFO_PROTOCOL))
+            if candidate >= 0 {
+                sarlin_socket_configure(candidate)
+                if connect(candidate, sarlin_addrinfo_address(info), load_int32(info, SARLIN_ADDRINFO_LENGTH)) == 0 {
+                    handle = candidate
+                    break
+                }
+                sarlin_socket_close(candidate)
+            }
+            info = load_address(info, SARLIN_ADDRINFO_NEXT)
+        }
+        freeaddrinfo(found)
+        if handle < 0 {
+            return null
+        }
+        return sarlin_socket_object(sarlin_connection_descriptor, handle, port)
+    }
+}
+
+## A socket listening on every address of the family, or -1. The zeros of stack_bytes are
+## the "any" address of both families.
+func sarlin_socket_bind(family int32, port int32) int64 {
+    local const handle int64 = socket(family, SARLIN_SOCK_STREAM, 0)
+    if handle < 0 {
+        return -1
+    }
+    sarlin_socket_configure(handle)
+    local var option int32 = sarlin_so_reuseaddr()
+    if target_is("windows") {
+        option = SARLIN_SO_EXCLUSIVEADDRUSE
+    }
+    local var ready bool = sarlin_socket_option(handle, sarlin_sol_socket(), option, 1) == 0
+    local var length int64 = SARLIN_SOCKADDR_IN_SIZE
+    if family == sarlin_af_inet6() {
+        length = SARLIN_SOCKADDR_IN6_SIZE
+        if ready {
+            ready = sarlin_socket_option(handle, SARLIN_IPPROTO_IPV6, sarlin_ipv6_v6only(), 0) == 0
+        }
+    }
+    if ready {
+        local const target address = stack_bytes(32)
+        sarlin_store_family(target, family, length)
+        # The port, high byte first.
+        store_uint8(target, SARLIN_SOCKADDR_PORT, port / 256)
+        store_uint8(target, SARLIN_SOCKADDR_PORT + 1, port % 256)
+        ready = bind(handle, target, length) == 0
+    }
+    if ready {
+        ready = listen(handle, sarlin_somaxconn()) == 0
+    }
+    if not ready {
+        sarlin_socket_close(handle)
+        return -1
+    }
+    return handle
+}
+
+func sarlin_socket_bound_port(handle int64) int32 {
+    local const target address = stack_bytes(128)
+    local const length address = stack_bytes(16)
+    store_int32(length, 0, SARLIN_SOCKADDR_STORAGE_SIZE)
+    if getsockname(handle, target, length) != 0 {
+        return -1
+    }
+    # The port is at the same place in both families.
+    local const family int32 = sarlin_load_family(target)
+    if family != sarlin_af_inet6() and family != SARLIN_AF_INET {
+        return -1
+    }
+    local const high int32 = load_uint8(target, SARLIN_SOCKADDR_PORT)
+    local const low int32 = load_uint8(target, SARLIN_SOCKADDR_PORT + 1)
+    return high * 256 + low
+}
+
+func sarlin_network_listen(port int32) address {
+    if target_is("wasi") {
+        return null
+    } else {
+        if port < 0 or port > 65535 {
+            return null
+        }
+        if not sarlin_socket_startup() {
+            return null
+        }
+        local var handle int64 = sarlin_socket_bind(sarlin_af_inet6(), port)
+        if handle < 0 {
+            handle = sarlin_socket_bind(SARLIN_AF_INET, port)
+        }
+        if handle < 0 {
+            return null
+        }
+        local const bound int32 = sarlin_socket_bound_port(handle)
+        if bound < 0 {
+            sarlin_socket_close(handle)
+            return null
+        }
+        return sarlin_socket_object(sarlin_server_descriptor, handle, bound)
+    }
+}
+
+func sarlin_server_accept(server address) address {
+    if target_is("wasi") {
+        return null
+    } else {
+        while true {
+            local const handle int64 = load_int64(server, SARLIN_SOCKET_HANDLE)
+            if handle < 0 {
+                break
+            }
+            local const client int64 = accept(handle, null, null)
+            if client >= 0 {
+                sarlin_socket_configure(client)
+                return sarlin_socket_object(sarlin_connection_descriptor, client, 0)
+            }
+            if not sarlin_socket_interrupted() {
+                break
+            }
+        }
+        return null
+    }
+}
+
+func sarlin_server_port(server address) int32 {
+    return load_int32(server, SARLIN_SOCKET_PORT)
+}
+
+func sarlin_server_close(server address) {
+    sarlin_socket_discard(server)
+}
+
+func sarlin_connection_close(connection address) {
+    sarlin_socket_discard(connection)
+}
+
+func sarlin_connection_send(connection address, text address) uint8 {
+    if target_is("wasi") {
+        return 0
+    } else {
+        local const handle int64 = load_int64(connection, SARLIN_SOCKET_HANDLE)
+        if handle < 0 {
+            return 0
+        }
+        local const data address = load_address(text, SARLIN_STRING_DATA)
+        local const length int64 = load_int64(text, SARLIN_STRING_LENGTH)
+        local var sent int64 = 0
+        while sent < length {
+            local const written int64 = sarlin_socket_send(handle, address_add(data, sent), length - sent)
+            if written > 0 {
+                sent = sent + written
+            } else if written == 0 {
+                return 0
+            } else if not sarlin_socket_interrupted() {
+                return 0
+            }
+        }
+        return 1
+    }
+}
+
+func sarlin_connection_receive(connection address) address {
+    if target_is("wasi") {
+        return sarlin_string_allocate(0)
+    } else {
+        local const handle int64 = load_int64(connection, SARLIN_SOCKET_HANDLE)
+        if handle < 0 {
+            return sarlin_string_allocate(0)
+        }
+        local var value address = sarlin_string_allocate(SARLIN_RECEIVE_LIMIT)
+        local var received int64 = -1
+        while true {
+            received = sarlin_socket_receive(handle, load_address(value, SARLIN_STRING_DATA), SARLIN_RECEIVE_LIMIT)
+            if received >= 0 {
+                break
+            }
+            if not sarlin_socket_interrupted() {
+                break
+            }
+        }
+        if received <= 0 {
+            free(value)
+            return sarlin_string_allocate(0)
+        }
+        value = sarlin_reallocate(value, SARLIN_STRING_SIZE + received + 1)
+        local const data address = address_add(value, SARLIN_STRING_SIZE)
+        store_address(value, SARLIN_STRING_DATA, data)
+        store_int64(value, SARLIN_STRING_LENGTH, received)
+        store_int64(value, SARLIN_STRING_CAPACITY, received)
+        store_uint8(data, received, 0)
+        return value
+    }
+}

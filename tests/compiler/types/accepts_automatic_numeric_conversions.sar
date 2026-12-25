@@ -1,0 +1,1 @@
+func widen(value int64) float64 { return value } func main() { local var small int8 = 10 local var large int64 = small local var unsigned uint16 = large local var decimal float32 = unsigned local var whole int32 = decimal local var literal_float float64 = 25 local var literal_int int16 = 12.75 print(widen(whole)) }

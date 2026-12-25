@@ -1,0 +1,181 @@
+## Objects that stand for memory of a C library: their own storage or a view into
+## another's, and the texts and objects C still points at, which are kept until the
+## outermost owner goes.
+
+external symbol func free(memory address)
+external symbol func memchr(text address, byte int32, count size) address
+
+const SARLIN_KIND_C_OWNER uint8 = 19
+const SARLIN_KIND_C_KEEP uint8 = 20
+
+func sarlin_c_keep_release(keep address) {
+    if keep == null {
+        return
+    }
+    local const length int64 = load_int64(keep, SARLIN_KEEP_LENGTH)
+    local var item address = address_add(keep, SARLIN_KEEP_ITEMS)
+    local var index int64 = 0
+    while index < length {
+        local const value address = load_address(item, SARLIN_KEPT_VALUE)
+        if load_uint8(item, SARLIN_KEPT_KIND) == SARLIN_KIND_STRING {
+            sarlin_string_release(value)
+        } else {
+            sarlin_object_release(value)
+        }
+        item = address_add(item, SARLIN_KEPT_SIZE)
+        index = index + 1
+    }
+    free(keep)
+}
+
+## Adds a value to what is kept, and gives the list, which may have moved.
+func sarlin_c_keep_push(keep address, kind uint8, value address) address {
+    if value == null {
+        return keep
+    }
+    local var list address = keep
+    local var length int64 = 0
+    local var capacity int64 = 0
+    if keep != null {
+        length = load_int64(keep, SARLIN_KEEP_LENGTH)
+        capacity = load_int64(keep, SARLIN_KEEP_CAPACITY)
+    }
+    if length == capacity {
+        capacity = capacity * 2
+        if capacity == 0 {
+            capacity = 4
+        }
+        list = sarlin_reallocate(keep, SARLIN_KEEP_ITEMS + capacity * SARLIN_KEPT_SIZE)
+        store_int64(list, SARLIN_KEEP_CAPACITY, capacity)
+    }
+    if kind == SARLIN_KIND_STRING {
+        sarlin_string_retain(value)
+    } else {
+        sarlin_object_retain(value)
+    }
+    local const item address = address_add(list, SARLIN_KEEP_ITEMS + length * SARLIN_KEPT_SIZE)
+    store_uint8(item, SARLIN_KEPT_KIND, kind)
+    store_address(item, SARLIN_KEPT_VALUE, value)
+    store_int64(list, SARLIN_KEEP_LENGTH, length + 1)
+    return list
+}
+
+## Adds everything one list keeps to another.
+func sarlin_c_keep_push_all(keep address, from address) address {
+    local var list address = keep
+    if from == null {
+        return list
+    }
+    local const length int64 = load_int64(from, SARLIN_KEEP_LENGTH)
+    local var index int64 = 0
+    while index < length {
+        local const item address = address_add(from, SARLIN_KEEP_ITEMS + index * SARLIN_KEPT_SIZE)
+        list = sarlin_c_keep_push(list, load_uint8(item, SARLIN_KEPT_KIND), load_address(item, SARLIN_KEPT_VALUE))
+        index = index + 1
+    }
+    return list
+}
+
+func sarlin_c_keep_copy(keep address) address {
+    return sarlin_c_keep_push_all(null, keep)
+}
+
+## Gives a copied object C memory of its own. What the original pointed at is copied
+## into the storage after the object's fields, and place is made to point there.
+func sarlin_c_copy_storage(object address, place address, payload_size int64) {
+    local const stored int64 = payload_size - (SARLIN_C_STORAGE - SARLIN_OBJECT_PAYLOAD)
+    if stored <= 0 {
+        return
+    }
+    local const storage address = address_add(object, SARLIN_C_STORAGE)
+    local const source address = load_address(place, 0)
+    if source != storage {
+        memory_copy(storage, source, stored)
+    }
+    store_address(place, 0, storage)
+}
+
+func sarlin_c_root(object address) address {
+    local var root address = object
+    local var owner address = load_address(root, SARLIN_C_OWNER)
+    while owner != null {
+        root = owner
+        owner = load_address(root, SARLIN_C_OWNER)
+    }
+    return root
+}
+
+func sarlin_c_keep_text(object address, value address) {
+    local const root address = sarlin_c_root(object)
+    store_address(root, SARLIN_C_KEEP, sarlin_c_keep_push(load_address(root, SARLIN_C_KEEP), SARLIN_KIND_STRING, value))
+}
+
+func sarlin_c_keep_object(object address, value address) {
+    if value == null {
+        return
+    }
+    local const root address = sarlin_c_root(object)
+    if sarlin_c_root(value) == root {
+        return
+    }
+    store_address(root, SARLIN_C_KEEP, sarlin_c_keep_push(load_address(root, SARLIN_C_KEEP), SARLIN_KIND_OBJECT, value))
+}
+
+func sarlin_c_keep_merge(target address, source address) {
+    if source == null {
+        return
+    }
+    local const from address = sarlin_c_root(source)
+    local const to address = sarlin_c_root(target)
+    if from == to {
+        return
+    }
+    store_address(to, SARLIN_C_KEEP, sarlin_c_keep_push_all(load_address(to, SARLIN_C_KEEP), load_address(from, SARLIN_C_KEEP)))
+}
+
+func sarlin_c_view(view address, owner address, memory address) address {
+    store_address(view, SARLIN_C_ADDRESS, memory)
+    sarlin_object_retain(owner)
+    store_address(view, SARLIN_C_OWNER, owner)
+    return view
+}
+
+never func sarlin_c_length_error(what address, expected uint64, found uint64) {
+    sarlin_error_text(text_address("runtime error: C field '"))
+    sarlin_error_text(what)
+    sarlin_error_text(text_address("' holds "))
+    sarlin_error_unsigned(expected)
+    sarlin_error_text(text_address(" values, but the Sarlin array has "))
+    sarlin_error_unsigned(found)
+    sarlin_error_end()
+}
+
+never func sarlin_c_text_length_error(what address, capacity uint64) {
+    sarlin_error_text(text_address("runtime error: C field '"))
+    sarlin_error_text(what)
+    sarlin_error_text(text_address("' holds at most "))
+    sarlin_error_unsigned(capacity)
+    sarlin_error_text(text_address(" bytes of text"))
+    sarlin_error_end()
+}
+
+## The text in a C array of characters, up to its zero byte or the end of the array.
+func sarlin_c_fixed_string(text address, capacity uint64) address {
+    local const end address = memchr(text, 0, capacity)
+    local var length uint64 = capacity
+    if end != null {
+        length = address_difference(end, text)
+    }
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(load_address(result, SARLIN_STRING_DATA), text, length)
+    return result
+}
+
+func sarlin_c_store_fixed_text(target address, capacity uint64, value address, what address) {
+    local const text address = sarlin_c_text(value)
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    if length >= capacity {
+        sarlin_c_text_length_error(what, capacity - 1)
+    }
+    memory_copy(target, text, length + 1)
+}

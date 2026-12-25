@@ -1,0 +1,21 @@
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+index 587be6b..0000000
+--- a/old.txt
++++ /dev/null
+@@ -1 +0,0 @@
+-x
+diff --git a/source/main.sar b/source/main.sar
+index c9f8afd..3ea02a6 100644
+--- a/source/main.sar
++++ b/source/main.sar
+@@ -2 +2 @@ func main() {
+-    print("a")
++    print("b")
+diff --git a/tests/programs/a_valid.sar b/tests/programs/a_valid.sar
+new file mode 100644
+index 0000000..3186612
+--- /dev/null
++++ b/tests/programs/a_valid.sar
+@@ -0,0 +1 @@
++func main() {}

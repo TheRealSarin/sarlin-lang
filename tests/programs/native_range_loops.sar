@@ -1,0 +1,84 @@
+#### Range loops include both ends, count down when the start is larger and stop safely at type limits.
+
+func twice(value int32) int32 {
+    return value * 2
+}
+
+func main() {
+    for i in 1 to 5 {
+        print(i)
+    }
+
+    for i in 5 to 1 {
+        print(i)
+    }
+
+    for i in 7 to 7 {
+        print(i)
+    }
+
+    local var items int32[] = [4, 5, 6]
+    for i in 0 to items.length - 1 {
+        print(items[i])
+    }
+
+    local var limit int32 = 3
+    for i in 1 to limit {
+        print(i * 10)
+    }
+
+    for i in twice(1) to twice(2) {
+        print(i)
+    }
+
+    local var end int32 = 3
+    local var runs int32 = 0
+    for i in 1 to end {
+        end = 100
+        runs = runs + 1
+    }
+    print(runs)
+
+    for i in 1 to 10 {
+        if i == 3 {
+            continue
+        }
+        if i == 6 {
+            break
+        }
+        print(i)
+    }
+
+    for row in 1 to 2 {
+        for column in 3 to 1 {
+            print(row * 10 + column)
+        }
+    }
+
+    local var low uint8 = 250
+    local var high uint8 = 255
+    for i in low to high {
+        print(i)
+    }
+    for i in high to low {
+        print(i)
+    }
+
+    local var top int32 = 2147483647
+    for i in 2147483645 to top {
+        print(i)
+    }
+
+    local var bottom int32 = -2147483647
+    for i in bottom - 1 to bottom + 1 {
+        print(i)
+    }
+    for i in bottom + 1 to bottom - 1 {
+        print(i)
+    }
+
+    local var maximum int64 = 9223372036854775807
+    for i in maximum - 1 to maximum {
+        print(i)
+    }
+}

@@ -1,0 +1,17 @@
+#### Network, Connection and Server are built-in names and cannot be declared again.
+
+class Connection {
+    var value int32 = 1
+}
+
+define Server {
+    var value int32 = 1
+}
+
+class Network {
+    var value int32 = 1
+}
+
+func main() {
+    print("unreachable")
+}

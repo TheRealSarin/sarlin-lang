@@ -1,0 +1,58 @@
+#### The program's process, environment, folders and files, as the system library gives them.
+
+func main() {
+    local const platforms string[] = ["linux", "macos", "windows", "wasi"]
+    local const machines string[] = ["x86_64", "aarch64", "wasm32"]
+    print(platforms.contains(system.platform()))
+    print(machines.contains(system.architecture()))
+    print(system.process_id() > 0)
+    print(file.exists(system.executable_path()))
+
+    print(system.arguments().length)
+    print(system.has_environment("SARLIN_TEST_MISSING"))
+    print(system.environment("SARLIN_TEST_MISSING").length)
+    system.set_environment("SARLIN_TEST_VALUE", "a b")
+    print(system.environment("SARLIN_TEST_VALUE"))
+    print(system.has_environment("SARLIN_TEST_VALUE"))
+
+    print(system.run("exit 0"))
+    print(system.run("exit 7"))
+
+    local var watch Time = Time.stopwatch(01:00:000)
+    watch.start()
+    system.sleep(30)
+    print(watch.elapsed >= 25)
+
+    print(directory.exists(directory.current()))
+    print(directory.exists(directory.temporary()))
+
+    file.write("build/system_first.txt", "first")
+    file.write("build/system_second.txt", "second")
+    print(file.rename("build/system_first.txt", "build/system_second.txt"))
+    print(file.exists("build/system_first.txt"))
+    print(file.read("build/system_second.txt"))
+    print(file.rename("build/system_missing.txt", "build/system_third.txt"))
+    print(file.set_mode("build/system_second.txt", 420))
+    print(file.set_mode("build/system_missing.txt", 420))
+    print(file.is_link("build/system_second.txt"))
+    print(path.real("build/../build/system_second.txt") == path.real("build/system_second.txt"))
+    links_and_signals()
+    file.remove("build/system_second.txt")
+    system.error("no line end")
+    system.error(", then more\n")
+    system.exit(3)
+    print("unreachable")
+}
+
+## Symbolic links and signals exist everywhere but on Windows, where this only prints the same.
+func links_and_signals() {
+    if system.platform() == "windows" {
+        print("true true 137")
+        return
+    }
+    system.run("ln -s system_second.txt build/system_link.txt")
+    local const link bool = file.is_link("build/system_link.txt")
+    local const same bool = path.real("build/system_link.txt") == path.real("build/system_second.txt")
+    print(link + " " + same + " " + system.run("kill -9 $$"))
+    file.remove("build/system_link.txt")
+}

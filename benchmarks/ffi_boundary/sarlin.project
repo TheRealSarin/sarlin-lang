@@ -1,0 +1,3 @@
+name: ffi_boundary
+entry: source/main.sar
+language: 1

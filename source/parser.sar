@@ -1,0 +1,1158 @@
+## The parser: turns the tokens of a Lexer into a syntax tree.
+##
+## The tree is kept in post-order, in four parallel arrays with one entry per node: its
+## kind, the size of its subtree, and the first and last token it covers. A rule notes
+## where its subtree starts, parses its children, which are written as they finish,
+## and writes its own node last. So no node ever points at another: the last child of
+## a node is the node just before it, and each child before that is found by stepping
+## back over the subtree of the one after it. See tree.sar for each kind's children.
+##
+## Parsing stops at the first error. The error is kept and the parser jumps
+## to the end of the file, so every rule still running ends quickly. Later errors are
+## ignored: only the first one is reported.
+
+var DICTIONARY_WORD uint8[] = "dictionary".to_bytes()
+var JOB_WORD uint8[] = "job".to_bytes()
+var C_WORD uint8[] = "C".to_bytes()
+var CPP_WORD uint8[] = "Cpp".to_bytes()
+var RUST_WORD uint8[] = "Rust".to_bytes()
+var DIGITS uint8[] = "0123456789".to_bytes()
+## The largest number a size or duration field can hold: 64 bits.
+var LARGEST_NUMBER uint8[] = "18446744073709551615".to_bytes()
+## Milliseconds in each field of a duration, from the last field to the first.
+var DURATION_UNITS uint64[] = [1, 1000, 60000, 3600000, 86400000, 604800000]
+
+class Parser {
+    var lexer Lexer = Lexer.new()
+    var current int32 = 0
+    var token_count int32 = 0
+    var loop_depth int32 = 0
+    var pending_documentation int32[] = []
+
+    var failed bool = false
+    var error_message string = ""
+    var error_start int32 = 0
+    var error_end int32 = 0
+
+    var node_count int32 = 0
+    var kinds uint8[] = []
+    var sizes int32[] = []
+    var first_tokens int32[] = []
+    var last_tokens int32[] = []
+    ## The value in milliseconds of each INTEGER made from a duration.
+    var texts dictionary[int32, string] = []
+    var root int32 = 0
+
+    ## Parses the whole program. Its node, the last one, is root.
+    func parse() {
+        token_count = lexer.token_total
+        root = parse_program()
+    }
+
+    ## The children of a node, first child first.
+    func children(node int32) int32[] {
+        # Gathers the children from the last, then reverses them in place.
+        local const start int32 = node - sizes[node] + 1
+        local var found int32[] = []
+        local var child int32 = node - 1
+        while child >= start {
+            found.add(child)
+            child = child - sizes[child]
+        }
+        local var low int64 = 0
+        local var high int64 = found.length - 1
+        while low < high {
+            local const swapped int32 = found[low]
+            found[low] = found[high]
+            found[high] = swapped
+            low = low + 1
+            high = high - 1
+        }
+        return found
+    }
+
+    ## The first child of a node that has this kind, or -1 when there is none.
+    func child_of_kind(node int32, kind uint8) int32 {
+        # Walks the children from the last, so the match kept is the first, without
+        # gathering them into an array.
+        local const start int32 = node - sizes[node] + 1
+        local var child int32 = node - 1
+        local var found int32 = -1
+        while child >= start {
+            if kinds[child] == kind {
+                found = child
+            }
+            child = child - sizes[child]
+        }
+        return found
+    }
+
+    ## The source text of a token: a name, a number, or a string's contents.
+    func token_text(token int32) string {
+        return lexer.token_value(token)
+    }
+
+    ## The name a node declares, from its NAME child.
+    func name_of(node int32) string {
+        return token_text(first_tokens[child_of_kind(node, NODE_NAME)])
+    }
+
+    ## The name a declaration, parameter or identifier node is written with.
+    func declared_name(node int32) string {
+        local const kind uint8 = kinds[node]
+        if kind == NODE_VAR or kind == NODE_CONST or kind == NODE_TAKE_PARAMETER {
+            return token_text(first_tokens[node] + 1)
+        }
+        return token_text(first_tokens[node])
+    }
+
+    ## The byte where a node starts in the source.
+    func start_byte(node int32) int64 {
+        return lexer.starts[first_tokens[node]]
+    }
+
+    ## The byte just after a node ends in the source.
+    func end_byte(node int32) int64 {
+        return lexer.ends[last_tokens[node]]
+    }
+
+    func parse_program() int32 {
+        local const start int32 = current
+        while peek() != KIND_END_OF_FILE {
+            local const kind int32 = peek()
+            if kind == KIND_FILE_COMMENT {
+                token_node(NODE_DOC, advance())
+            } else if kind == KIND_DOC_COMMENT {
+                pending_documentation.add(advance())
+            } else if kind == KIND_FUNC {
+                parse_function()
+            } else if kind == KIND_EXTERNAL {
+                if kind_at(current + 2) == KIND_STRING {
+                    parse_foreign_import()
+                } else {
+                    parse_foreign_function()
+                }
+            } else if kind == KIND_CALLABLE {
+                if kind_at(current + 2) == KIND_LEFT_PAREN {
+                    parse_callable_shape()
+                } else {
+                    parse_callable()
+                }
+            } else if kind == KIND_SIGNAL {
+                parse_signal()
+            } else if kind == KIND_VAR or kind == KIND_CONST {
+                parse_declaration()
+            } else if kind == KIND_DEFINE {
+                parse_type_declaration(NODE_DEFINE, KIND_DEFINE, "expected 'define'", "expected a define name")
+            } else if kind == KIND_CLASS {
+                parse_type_declaration(NODE_CLASS, KIND_CLASS, "expected 'class'", "expected a class name")
+            } else {
+                fail("expected a function or global declaration", current)
+            }
+        }
+        return finish(NODE_PROGRAM, start, current, 0)
+    }
+
+    func parse_callable() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_CALLABLE, "expected 'callable'")
+        token_node(NODE_NAME, expect_identifier("expected a callable name"))
+        expect(KIND_EQUAL, "expected '=' after callable name")
+        local const function_name int32 = expect_identifier("expected a function name")
+        token_node(NODE_NAME, function_name)
+        return finish(NODE_CALLABLE, start, function_name, from)
+    }
+
+    func parse_callable_shape() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_CALLABLE, "expected 'callable'")
+        token_node(NODE_NAME, expect_identifier("expected a callable name"))
+        expect(KIND_LEFT_PAREN, "expected '(' after callable name")
+        parse_parameters()
+        local var end int32 = expect(KIND_RIGHT_PAREN, "expected ')' after callable parameters")
+        if peek() == KIND_IDENTIFIER {
+            end = last_tokens[parse_type_reference("expected a return type")]
+        }
+        return finish(NODE_SHAPE, start, end, from)
+    }
+
+    func parse_signal() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_SIGNAL, "expected 'signal'")
+        token_node(NODE_NAME, expect_identifier("expected a signal name"))
+        expect(KIND_LEFT_PAREN, "expected '(' after signal name")
+        parse_parameters()
+        local const end int32 = expect(KIND_RIGHT_PAREN, "expected ')' after signal parameters")
+        return finish(NODE_SIGNAL, start, end, from)
+    }
+
+    func parse_foreign_function() int32 {
+        local const from int32 = node_count
+        take_documentation()
+        local const start int32 = expect(KIND_EXTERNAL, "expected 'external'")
+        local const language int32 = expect_identifier("expected C, Cpp, or Rust after 'external'")
+        if not failed and not (token_is(language, C_WORD) or token_is(language, CPP_WORD) or token_is(language, RUST_WORD)) {
+            fail("unsupported external language '" + lexer.token_value(language) + "'; expected C, Cpp, or Rust", language)
+        }
+        expect(KIND_FUNC, "expected 'func' after external language")
+        token_node(NODE_NAME, expect_identifier("expected a function name"))
+        expect(KIND_LEFT_PAREN, "expected '(' after function name")
+        parse_parameters()
+        expect(KIND_RIGHT_PAREN, "expected ')' after parameters")
+        optional_return_type()
+        local const body int32 = advance()
+        if lexer.kinds[body] != KIND_EXTERNAL_BODY {
+            fail("expected the external function body on the next line", body)
+        }
+        token_node(NODE_BODY, body)
+        return finish(NODE_EXTERNAL, start, body, from)
+    }
+
+    func parse_foreign_import() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_EXTERNAL, "expected 'external'")
+        local const language int32 = expect_identifier("expected C after 'external'")
+        if not failed and not token_is(language, C_WORD) {
+            fail("only C headers can be imported, found '" + lexer.token_value(language) + "'; write 'external C \"header.h\"'", language)
+        }
+        local const header int32 = advance()
+        if lexer.kinds[header] != KIND_STRING {
+            fail("expected a header name in quotes", header)
+        } else if not is_header_name(lexer.token_value(header).to_bytes()) {
+            fail("a C header name must be a file name such as \"raylib.h\"", header)
+        }
+        return finish(NODE_IMPORT, start, header, from)
+    }
+
+    ## A define or class: documentation, name, compositions, then fields and functions.
+    func parse_type_declaration(kind uint8, keyword int32, keyword_message string, name_message string) int32 {
+        local const from int32 = node_count
+        take_documentation()
+        local const start int32 = expect(keyword, keyword_message)
+        token_node(NODE_NAME, expect_identifier(name_message))
+        parse_compositions()
+        local const end int32 = parse_type_body()
+        return finish(kind, start, end, from)
+    }
+
+    func parse_compositions() {
+        if peek() != KIND_LEFT_BRACKET {
+            return
+        }
+        advance()
+        while peek() != KIND_RIGHT_BRACKET and peek() != KIND_END_OF_FILE {
+            local const from int32 = node_count
+            local const define_name int32 = expect_identifier("expected a define name in composition")
+            token_node(NODE_NAME, define_name)
+            if peek() == KIND_AS {
+                advance()
+                token_node(NODE_ALIAS, expect_identifier("expected an alias after 'as'"))
+            }
+            local const configured bool = parse_configuration_block()
+            local var end int32 = previous()
+            if configured {
+                end = last_tokens[node_count - 1]
+            }
+            finish(NODE_COMPOSITION, define_name, end, from)
+        }
+        expect(KIND_RIGHT_BRACKET, "expected ']' after composition list")
+    }
+
+    ## Parses { name = value ... } after a composition; returns whether it held any.
+    func parse_configuration_block() bool {
+        if peek() != KIND_LEFT_BRACE {
+            return false
+        }
+        advance()
+        local var configured bool = false
+        while peek() != KIND_RIGHT_BRACE and peek() != KIND_END_OF_FILE {
+            local const from int32 = node_count
+            local const name int32 = expect_identifier("expected a field name in component configuration")
+            token_node(NODE_NAME, name)
+            expect(KIND_EQUAL, "expected '=' in component configuration")
+            local const value int32 = parse_expression()
+            finish(NODE_CONFIGURE, name, last_tokens[value], from)
+            configured = true
+        }
+        expect(KIND_RIGHT_BRACE, "expected '}' after component configuration")
+        return configured
+    }
+
+    ## Parses { fields and functions } and returns the closing brace.
+    func parse_type_body() int32 {
+        expect(KIND_LEFT_BRACE, "expected '{'")
+        while peek() != KIND_RIGHT_BRACE and peek() != KIND_END_OF_FILE {
+            local const kind int32 = peek()
+            if kind == KIND_DOC_COMMENT {
+                pending_documentation.add(advance())
+            } else if kind == KIND_VAR or kind == KIND_CONST {
+                parse_declaration()
+            } else if kind == KIND_FUNC {
+                parse_function()
+            } else {
+                fail("expected a field or function declaration", current)
+            }
+        }
+        return expect(KIND_RIGHT_BRACE, "expected '}' after type body")
+    }
+
+    func parse_function() int32 {
+        local const from int32 = node_count
+        take_documentation()
+        local const start int32 = expect(KIND_FUNC, "expected 'func'")
+        token_node(NODE_NAME, expect_identifier("expected a function name"))
+        expect(KIND_LEFT_PAREN, "expected '(' after function name")
+        parse_parameters()
+        expect(KIND_RIGHT_PAREN, "expected ')' after parameters")
+        optional_return_type()
+        local const body int32 = parse_block()
+        return finish(NODE_FUNCTION, start, last_tokens[body], from)
+    }
+
+    func optional_return_type() {
+        if peek() == KIND_IDENTIFIER {
+            parse_type_reference("expected a return type")
+        }
+    }
+
+    func parse_parameters() {
+        if peek() == KIND_RIGHT_PAREN {
+            return
+        }
+        while not failed {
+            local const from int32 = node_count
+            local const start int32 = current
+            local var kind uint8 = NODE_PARAMETER
+            if peek() == KIND_TAKE {
+                advance()
+                kind = NODE_TAKE_PARAMETER
+            }
+            expect_identifier("expected a parameter name")
+            local const parameter_type int32 = parse_type_reference("expected a parameter type")
+            finish(kind, start, last_tokens[parameter_type], from)
+            if peek() != KIND_COMMA {
+                break
+            }
+            advance()
+        }
+    }
+
+    func parse_type_reference(message string) int32 {
+        local const from int32 = node_count
+        local const name int32 = expect_identifier(message)
+        local var end int32 = name
+        if token_is(name, DICTIONARY_WORD) {
+            local const dictionary_from int32 = node_count
+            expect(KIND_LEFT_BRACKET, "expected '[' after 'dictionary'")
+            parse_type_reference("expected a dictionary key type")
+            expect(KIND_COMMA, "expected ',' between dictionary key and value types")
+            parse_type_reference("expected a dictionary value type")
+            if peek() == KIND_COMMA {
+                advance()
+                local const size int32 = advance()
+                if lexer.kinds[size] != KIND_INTEGER {
+                    fail("expected a fixed dictionary size", size)
+                }
+                length_node(size, "dictionary size is too large")
+            }
+            finish(NODE_DICTIONARY_TYPE, name, name, dictionary_from)
+            end = expect(KIND_RIGHT_BRACKET, "expected ']' after dictionary type")
+        } else if token_is(name, JOB_WORD) and peek() == KIND_LEFT_BRACKET and peek_next() == KIND_IDENTIFIER {
+            advance()
+            parse_type_reference("expected the job's result type")
+            end = expect(KIND_RIGHT_BRACKET, "expected ']' after job type")
+        }
+        while peek() == KIND_LEFT_BRACKET {
+            advance()
+            if peek() == KIND_INTEGER {
+                length_node(advance(), "array size is too large")
+            } else {
+                finish(NODE_DYNAMIC, current, current, node_count)
+            }
+            end = expect(KIND_RIGHT_BRACKET, "expected ']' after array size")
+        }
+        return finish(NODE_TYPE, name, end, from)
+    }
+
+    ## A fixed size written as an integer token. It must fit in 64 bits.
+    func length_node(token int32, message string) int32 {
+        if not failed and not fits_largest_number(without_leading_zeros(lexer.token_value(token).to_bytes())) {
+            fail(message, token)
+        }
+        return token_node(NODE_LENGTH, token)
+    }
+
+    func parse_block() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_LEFT_BRACE, "expected '{'")
+        while peek() != KIND_RIGHT_BRACE and peek() != KIND_END_OF_FILE {
+            parse_statement()
+        }
+        local const end int32 = expect(KIND_RIGHT_BRACE, "expected '}' to close block")
+        return finish(NODE_BLOCK, start, end, from)
+    }
+
+    func parse_statement() int32 {
+        local const kind int32 = peek()
+        if kind == KIND_IF {
+            return parse_if()
+        }
+        if kind == KIND_WHILE {
+            return parse_while()
+        }
+        if kind == KIND_FOR {
+            return parse_for()
+        }
+        if kind == KIND_BREAK or kind == KIND_CONTINUE {
+            local const token int32 = advance()
+            if loop_depth == 0 {
+                if kind == KIND_BREAK {
+                    fail("'break' can only be used inside a loop", token)
+                } else {
+                    fail("'continue' can only be used inside a loop", token)
+                }
+            }
+            if kind == KIND_BREAK {
+                return token_node(NODE_BREAK, token)
+            }
+            return token_node(NODE_CONTINUE, token)
+        }
+        if kind == KIND_LOCAL {
+            local const local_token int32 = advance()
+            if peek() == KIND_CALLABLE {
+                return parse_callable()
+            }
+            if peek() != KIND_VAR and peek() != KIND_CONST {
+                fail("expected 'var' or 'const' after 'local'", local_token)
+                return missing()
+            }
+            return parse_declaration()
+        }
+        if kind == KIND_EMIT {
+            local const from int32 = node_count
+            local const start int32 = advance()
+            token_node(NODE_NAME, expect_identifier("expected a signal name after 'emit'"))
+            expect(KIND_LEFT_PAREN, "expected '(' after signal name")
+            if peek() != KIND_RIGHT_PAREN {
+                while not failed {
+                    parse_expression()
+                    if peek() != KIND_COMMA {
+                        break
+                    }
+                    advance()
+                }
+            }
+            local const end int32 = expect(KIND_RIGHT_PAREN, "expected ')' after signal arguments")
+            return finish(NODE_EMIT, start, end, from)
+        }
+        if kind == KIND_VAR or kind == KIND_CONST {
+            fail("global declarations are not allowed inside functions; use 'local var' or 'local const'", current)
+            return missing()
+        }
+        if kind == KIND_RETURN {
+            return parse_return()
+        }
+        if kind == KIND_TOGETHER {
+            return parse_together()
+        }
+        if kind == KIND_IDENTIFIER and peek_next() == KIND_EQUAL {
+            return parse_assignment()
+        }
+        local const from int32 = node_count
+        local const expression int32 = parse_expression()
+        if peek() == KIND_EQUAL {
+            if kinds[expression] == NODE_SELF {
+                fail_tokens("'self' cannot be assigned to", first_tokens[expression], last_tokens[expression])
+                return missing()
+            }
+            if kinds[expression] != NODE_MEMBER and kinds[expression] != NODE_INDEX {
+                fail_tokens("invalid assignment target", first_tokens[expression], last_tokens[expression])
+                return missing()
+            }
+            advance()
+            local const value int32 = parse_expression()
+            return finish(NODE_ASSIGN_MEMBER, first_tokens[expression], last_tokens[value], from)
+        }
+        return expression
+    }
+
+    ## The call after 'run': it must call a function by name.
+    func parse_run_call(run_token int32) int32 {
+        local const call int32 = parse_unary()
+        if kinds[call] != NODE_CALL or kinds[first_child(call)] != NODE_IDENTIFIER {
+            fail("expected a function call after 'run', such as 'run work(data)'", run_token)
+        }
+        return call
+    }
+
+    func parse_together() int32 {
+        local const from int32 = node_count
+        local const start int32 = advance()
+        expect(KIND_LEFT_BRACE, "expected '{' after 'together'")
+        while peek() != KIND_RIGHT_BRACE and peek() != KIND_END_OF_FILE {
+            local const line_from int32 = node_count
+            local const line_start int32 = current
+            if peek() == KIND_IDENTIFIER and peek_next() == KIND_EQUAL {
+                token_node(NODE_NAME, expect_identifier("expected a variable name"))
+                advance()
+            }
+            if peek() != KIND_RUN {
+                fail("only 'run' lines are allowed inside 'together', such as 'total = run sum(values)'", current)
+                break
+            }
+            local const call int32 = parse_run_call(advance())
+            finish(NODE_RUN_LINE, line_start, last_tokens[call], line_from)
+        }
+        local const end int32 = expect(KIND_RIGHT_BRACE, "expected '}' to close 'together'")
+        return finish(NODE_TOGETHER, start, end, from)
+    }
+
+    func parse_if() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_IF, "expected 'if'")
+        parse_expression()
+        if peek() == KIND_EQUAL {
+            fail("assignment is not allowed inside an if condition. Use '==' to compare values", current)
+            return missing()
+        }
+        local var end int32 = last_tokens[parse_block()]
+        if peek() == KIND_ELSE {
+            advance()
+            if peek() == KIND_IF {
+                end = last_tokens[parse_if()]
+            } else {
+                end = last_tokens[parse_block()]
+            }
+        }
+        return finish(NODE_IF, start, end, from)
+    }
+
+    func parse_while() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_WHILE, "expected 'while'")
+        parse_expression()
+        if peek() == KIND_EQUAL {
+            fail("assignment is not allowed inside a while condition. Use '==' to compare values", current)
+            return missing()
+        }
+        loop_depth = loop_depth + 1
+        local const body int32 = parse_block()
+        loop_depth = loop_depth - 1
+        return finish(NODE_WHILE, start, last_tokens[body], from)
+    }
+
+    func parse_for() int32 {
+        local const from int32 = node_count
+        local const start int32 = expect(KIND_FOR, "expected 'for'")
+        token_node(NODE_NAME, expect_identifier("expected a value name after 'for'"))
+        local var has_position bool = false
+        if peek() == KIND_COMMA {
+            advance()
+            token_node(NODE_NAME, expect_identifier("expected a position name after ','"))
+            has_position = true
+        }
+        expect(KIND_IN, "expected 'in' after for loop names")
+        parse_expression()
+        if peek() == KIND_TO {
+            local const range_token int32 = advance()
+            if has_position {
+                fail("a range loop takes a single loop variable, not a value and a position", range_token)
+                return missing()
+            }
+            parse_expression()
+        }
+        loop_depth = loop_depth + 1
+        local const body int32 = parse_block()
+        loop_depth = loop_depth - 1
+        return finish(NODE_FOR, start, last_tokens[body], from)
+    }
+
+    func parse_declaration() int32 {
+        local const from int32 = node_count
+        take_documentation()
+        local const keyword int32 = advance()
+        local var kind uint8 = NODE_CONST
+        if lexer.kinds[keyword] == KIND_VAR {
+            kind = NODE_VAR
+        }
+        expect_identifier("expected a declaration name")
+        parse_type_reference("expected a declaration type")
+        expect(KIND_EQUAL, "expected '=' before initializer")
+        local const initializer int32 = parse_expression()
+        return finish(kind, keyword, last_tokens[initializer], from)
+    }
+
+    func parse_assignment() int32 {
+        local const from int32 = node_count
+        local const target int32 = expect_identifier("expected an assignment target")
+        token_node(NODE_NAME, target)
+        expect(KIND_EQUAL, "expected '=' in assignment")
+        local const value int32 = parse_expression()
+        return finish(NODE_ASSIGN, target, last_tokens[value], from)
+    }
+
+    ## A return with nothing after it on the same line returns no value.
+    func parse_return() int32 {
+        local const from int32 = node_count
+        local const keyword int32 = advance()
+        local const after int32 = peek()
+        if after == KIND_RIGHT_BRACE or after == KIND_END_OF_FILE or newline_between(lexer.ends[keyword], lexer.starts[current]) {
+            return finish(NODE_RETURN, keyword, keyword, from)
+        }
+        local const value int32 = parse_expression()
+        return finish(NODE_RETURN, keyword, last_tokens[value], from)
+    }
+
+    ## The arguments of a call; callee is already written and its subtree starts at from.
+    func parse_call(callee int32, from int32) int32 {
+        expect(KIND_LEFT_PAREN, "expected '(' after function name")
+        local var named bool = false
+        if peek() != KIND_RIGHT_PAREN {
+            while not failed {
+                local const argument_from int32 = node_count
+                local const argument int32 = parse_expression()
+                if peek() == KIND_COLON {
+                    if not is_field_path(argument) {
+                        fail_tokens("constructor argument name must be a field path", first_tokens[argument], last_tokens[argument])
+                        break
+                    }
+                    advance()
+                    local const value int32 = parse_expression()
+                    finish(NODE_NAMED, first_tokens[argument], last_tokens[value], argument_from)
+                    named = true
+                } else if named {
+                    fail_tokens("positional arguments cannot follow named arguments", first_tokens[argument], last_tokens[argument])
+                    break
+                }
+                if peek() == KIND_COMMA {
+                    advance()
+                } else if not named or peek() == KIND_RIGHT_PAREN {
+                    break
+                }
+            }
+        }
+        local const end int32 = expect(KIND_RIGHT_PAREN, "expected ')' after arguments")
+        return finish(NODE_CALL, first_tokens[callee], end, from)
+    }
+
+    func parse_expression() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_and()
+        while peek() == KIND_OR {
+            advance()
+            expression = binary(NODE_OR, expression, parse_and(), from)
+        }
+        return expression
+    }
+
+    func parse_and() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_equality()
+        while peek() == KIND_AND {
+            advance()
+            expression = binary(NODE_AND, expression, parse_equality(), from)
+        }
+        return expression
+    }
+
+    func parse_equality() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_comparison()
+        while true {
+            local const kind int32 = peek()
+            local var operator uint8 = NODE_EQUAL
+            if kind == KIND_BANG_EQUAL {
+                operator = NODE_NOT_EQUAL
+            } else if kind != KIND_EQUAL_EQUAL {
+                break
+            }
+            advance()
+            expression = binary(operator, expression, parse_comparison(), from)
+        }
+        return expression
+    }
+
+    func parse_comparison() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_additive()
+        while true {
+            local const kind int32 = peek()
+            local var operator uint8 = NODE_GREATER
+            if kind == KIND_GREATER_EQUAL {
+                operator = NODE_GREATER_EQUAL
+            } else if kind == KIND_LESS {
+                operator = NODE_LESS
+            } else if kind == KIND_LESS_EQUAL {
+                operator = NODE_LESS_EQUAL
+            } else if kind != KIND_GREATER {
+                break
+            }
+            advance()
+            expression = binary(operator, expression, parse_additive(), from)
+        }
+        return expression
+    }
+
+    func parse_additive() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_multiplicative()
+        while true {
+            local const kind int32 = peek()
+            local var operator uint8 = NODE_ADD
+            if kind == KIND_MINUS {
+                operator = NODE_SUBTRACT
+            } else if kind != KIND_PLUS {
+                break
+            }
+            advance()
+            expression = binary(operator, expression, parse_multiplicative(), from)
+        }
+        return expression
+    }
+
+    func parse_multiplicative() int32 {
+        local const from int32 = node_count
+        local var expression int32 = parse_unary()
+        while true {
+            local const kind int32 = peek()
+            local var operator uint8 = NODE_MULTIPLY
+            if kind == KIND_SLASH {
+                operator = NODE_DIVIDE
+            } else if kind == KIND_PERCENT {
+                operator = NODE_MODULO
+            } else if kind != KIND_STAR {
+                break
+            }
+            advance()
+            expression = binary(operator, expression, parse_unary(), from)
+        }
+        return expression
+    }
+
+    func parse_unary() int32 {
+        local const kind int32 = peek()
+        local var operator uint8 = NODE_NOT
+        if kind == KIND_MINUS and peek_next() != KIND_INTEGER and peek_next() != KIND_FLOAT {
+            operator = NODE_NEGATE
+        } else if kind != KIND_NOT {
+            return parse_primary()
+        }
+        local const from int32 = node_count
+        local const start int32 = advance()
+        local const operand int32 = parse_unary()
+        return finish(operator, start, last_tokens[operand], from)
+    }
+
+    func parse_primary() int32 {
+        local const from int32 = node_count
+        local const token int32 = advance()
+        local const kind int32 = lexer.kinds[token]
+        local var expression int32 = 0
+        if kind == KIND_TRUE {
+            expression = token_node(NODE_TRUE, token)
+        } else if kind == KIND_FALSE {
+            expression = token_node(NODE_FALSE, token)
+        } else if kind == KIND_NULL {
+            expression = token_node(NODE_NULL, token)
+        } else if kind == KIND_RUN {
+            local const call int32 = parse_run_call(token)
+            return finish(NODE_RUN, token, last_tokens[call], from)
+        } else if kind == KIND_SELF_VALUE {
+            expression = token_node(NODE_SELF, token)
+        } else if kind == KIND_STRING {
+            expression = token_node(NODE_STRING, token)
+        } else if kind == KIND_INTEGER {
+            expression = token_node(NODE_INTEGER, token)
+        } else if kind == KIND_DURATION {
+            expression = duration(token)
+        } else if kind == KIND_FLOAT {
+            expression = token_node(NODE_FLOAT, token)
+        } else if kind == KIND_MINUS {
+            local const number int32 = advance()
+            local const number_kind int32 = lexer.kinds[number]
+            if number_kind == KIND_INTEGER {
+                expression = finish(NODE_INTEGER, token, number, from)
+            } else if number_kind == KIND_FLOAT {
+                expression = finish(NODE_FLOAT, token, number, from)
+            } else {
+                fail("expected a numeric literal after '-'", number)
+                return missing()
+            }
+        } else if kind == KIND_IDENTIFIER {
+            expression = token_node(NODE_IDENTIFIER, token)
+        } else if kind == KIND_LEFT_PAREN {
+            expression = parse_expression()
+            expect(KIND_RIGHT_PAREN, "expected ')' after expression")
+        } else if kind == KIND_LEFT_BRACKET {
+            expression = parse_collection(token, from)
+        } else {
+            fail("expected an expression", token)
+            return missing()
+        }
+
+        while not failed {
+            local const after int32 = peek()
+            if after == KIND_DOT {
+                advance()
+                # After a '.' the word 'run' can only be a member, as in system.run.
+                if peek() == KIND_RUN {
+                    lexer.kinds[current] = KIND_IDENTIFIER
+                }
+                local const member int32 = expect_identifier("expected a member name")
+                token_node(NODE_NAME, member)
+                expression = finish(NODE_MEMBER, first_tokens[expression], member, from)
+            } else if after == KIND_LEFT_PAREN {
+                expression = parse_call(expression, from)
+            } else if after == KIND_LEFT_BRACKET {
+                advance()
+                parse_expression()
+                local const close int32 = expect(KIND_RIGHT_BRACKET, "expected ']' after array index")
+                expression = finish(NODE_INDEX, first_tokens[expression], close, from)
+            } else {
+                break
+            }
+        }
+        return expression
+    }
+
+    ## An array or dictionary literal; open is its '[' and from where its subtree starts.
+    func parse_collection(open int32, from int32) int32 {
+        if peek() == KIND_RIGHT_BRACKET {
+            return finish(NODE_ARRAY, open, advance(), from)
+        }
+        local var key_from int32 = node_count
+        local var key int32 = parse_expression()
+        if peek() == KIND_COLON {
+            while not failed {
+                advance()
+                local const value int32 = parse_expression()
+                finish(NODE_ENTRY, first_tokens[key], last_tokens[value], key_from)
+                if peek() == KIND_RIGHT_BRACKET {
+                    break
+                }
+                key_from = node_count
+                key = parse_expression()
+                if peek() != KIND_COLON {
+                    fail("expected ':' after dictionary key", current)
+                }
+            }
+            local const close int32 = expect(KIND_RIGHT_BRACKET, "expected ']' after dictionary entries")
+            return finish(NODE_DICTIONARY, open, close, from)
+        }
+        while peek() == KIND_COMMA {
+            advance()
+            parse_expression()
+        }
+        local const close int32 = expect(KIND_RIGHT_BRACKET, "expected ']' after array values")
+        return finish(NODE_ARRAY, open, close, from)
+    }
+
+    ## A duration such as 1:30 becomes an integer: its length in milliseconds.
+    func duration(token int32) int32 {
+        local const literal int32 = token_node(NODE_INTEGER, token)
+        local const text uint8[] = lexer.token_value(token).to_bytes()
+        local var fields uint64[] = []
+        local var field_start int64 = 0
+        local var index int64 = 0
+        while index <= text.length {
+            if index == text.length or text[index] == 58 {
+                local const field uint8[] = without_leading_zeros(slice_bytes(text, field_start, index))
+                if not fits_largest_number(field) {
+                    fail("invalid duration literal", token)
+                    return literal
+                }
+                fields.add(number_value(field))
+                field_start = index + 1
+            }
+            index = index + 1
+        }
+        local const count uint64 = fields.length
+        if count > 6 {
+            fail("a duration supports at most weeks:days:hours:minutes:seconds:milliseconds", token)
+            return literal
+        }
+        local var offset uint64 = 0
+        while offset < count {
+            local const field uint64 = fields[count - 1 - offset]
+            local var maximum uint64 = 18446744073709551615
+            if offset == 0 {
+                maximum = 999
+            } else if offset == 1 or offset == 2 {
+                maximum = 59
+            } else if offset == 3 and count >= 5 {
+                maximum = 23
+            } else if offset == 4 and count == 6 {
+                maximum = 6
+            }
+            if field > maximum {
+                fail("duration component '" + number_text(field) + "' is out of range", token)
+                return literal
+            }
+            offset = offset + 1
+        }
+        local var total uint64 = 0
+        offset = 0
+        while offset < count {
+            local const field uint64 = fields[count - 1 - offset]
+            local const unit uint64 = DURATION_UNITS[offset]
+            if field > 18446744073709551615 / unit {
+                fail("duration literal is too large", token)
+                return literal
+            }
+            local const part uint64 = field * unit
+            if total > 18446744073709551615 - part {
+                fail("duration literal is too large", token)
+                return literal
+            }
+            total = total + part
+            offset = offset + 1
+        }
+        texts[literal] = number_text(total)
+        return literal
+    }
+
+    ## Whether an argument written before ':' names a field: a name, or names joined by dots.
+    func is_field_path(expression int32) bool {
+        local var part int32 = expression
+        while kinds[part] == NODE_MEMBER {
+            part = first_child(part)
+        }
+        return kinds[part] == NODE_IDENTIFIER
+    }
+
+    ## The first child of a node that has children.
+    func first_child(node int32) int32 {
+        local const subtree_start int32 = node - sizes[node] + 1
+        local var child int32 = node - 1
+        while child - sizes[child] + 1 > subtree_start {
+            child = child - sizes[child]
+        }
+        return child
+    }
+
+    ## Writes the documentation lines read since the last declaration, and starts
+    ## collecting again.
+    func take_documentation() {
+        for token in pending_documentation {
+            token_node(NODE_DOC, token)
+        }
+        pending_documentation.clear()
+    }
+
+    ## Whether a newline lies between two bytes of the source.
+    func newline_between(from int32, until int32) bool {
+        local var index int32 = from
+        while index < until {
+            if lexer.bytes[index] == 10 {
+                return true
+            }
+            index = index + 1
+        }
+        return false
+    }
+
+    ## Whether a token's source text is exactly word.
+    func token_is(token int32, word uint8[]) bool {
+        local const start int32 = lexer.starts[token]
+        if lexer.ends[token] - start != word.length {
+            return false
+        }
+        local var index int32 = 0
+        while index < word.length {
+            if lexer.bytes[start + index] != word[index] {
+                return false
+            }
+            index = index + 1
+        }
+        return true
+    }
+
+    ## Writes a node covering the tokens first_token to last_token, whose subtree starts
+    ## at from: its children are the nodes written since then.
+    func finish(kind uint8, first_token int32, last_token int32, from int32) int32 {
+        local const index int32 = node_count
+        node_count = node_count + 1
+        kinds.add(kind)
+        sizes.add(index - from + 1)
+        first_tokens.add(first_token)
+        last_tokens.add(last_token)
+        return index
+    }
+
+    ## A node with no children covering one token.
+    func token_node(kind uint8, token int32) int32 {
+        return finish(kind, token, token, node_count)
+    }
+
+    ## Stands in for a part that failed to parse.
+    func missing() int32 {
+        return finish(NODE_MISSING, current, current, node_count)
+    }
+
+    func binary(operator uint8, left int32, right int32, from int32) int32 {
+        return finish(operator, first_tokens[left], last_tokens[right], from)
+    }
+
+    func peek() int32 {
+        return lexer.kinds[current]
+    }
+
+    func peek_next() int32 {
+        if current + 1 < token_count {
+            return lexer.kinds[current + 1]
+        }
+        return lexer.kinds[token_count - 1]
+    }
+
+    ## The kind of the token at index, or -1 past the end.
+    func kind_at(index int32) int32 {
+        if index < token_count {
+            return lexer.kinds[index]
+        }
+        return -1
+    }
+
+    func previous() int32 {
+        if current == 0 {
+            return 0
+        }
+        return current - 1
+    }
+
+    ## Moves past the current token, but never past the end of the file, and returns it.
+    func advance() int32 {
+        local const token int32 = current
+        if lexer.kinds[token] != KIND_END_OF_FILE {
+            current = current + 1
+        }
+        return token
+    }
+
+    func expect(kind int32, message string) int32 {
+        local const token int32 = advance()
+        if lexer.kinds[token] != kind {
+            fail(message, token)
+        }
+        return token
+    }
+
+    func expect_identifier(message string) int32 {
+        return expect(KIND_IDENTIFIER, message)
+    }
+
+    func fail(message string, token int32) {
+        fail_tokens(message, token, token)
+    }
+
+    ## Keeps the first error, covering first_token to last_token, and jumps to the end
+    ## of the file.
+    func fail_tokens(message string, first_token int32, last_token int32) {
+        if not failed {
+            failed = true
+            error_message = message
+            error_start = lexer.starts[first_token]
+            error_end = lexer.ends[last_token]
+        }
+        current = token_count - 1
+    }
+}
+
+## Whether a C header name is usable: not blank, and without quotes or line breaks.
+func is_header_name(name uint8[]) bool {
+    local var blank bool = true
+    local var index int64 = 0
+    while index < name.length {
+        local const character int64 = code_point_at(name, index)
+        if character == 34 or character == 10 or character == 13 {
+            return false
+        }
+        if not is_whitespace(character) {
+            blank = false
+        }
+        index = index + char_width(name[index])
+    }
+    return not blank
+}
+
+## The character that starts at index in UTF-8 text.
+func code_point_at(text uint8[], index int64) int64 {
+    local const lead int64 = text[index]
+    if lead < 128 {
+        return lead
+    }
+    local const width int64 = char_width(lead)
+    local var value int64 = 0
+    if width == 2 {
+        value = lead % 32
+    } else if width == 3 {
+        value = lead % 16
+    } else {
+        value = lead % 8
+    }
+    local var offset int64 = 1
+    while offset < width {
+        value = value * 64 + text[index + offset] % 64
+        offset = offset + 1
+    }
+    return value
+}
+
+func slice_bytes(text uint8[], from int64, until int64) uint8[] {
+    local var part uint8[] = []
+    local var index int64 = from
+    while index < until {
+        part.add(text[index])
+        index = index + 1
+    }
+    return part
+}
+
+## Digits without the zeros in front, or a single zero when they are all zeros.
+func without_leading_zeros(digits uint8[]) uint8[] {
+    local var start int64 = 0
+    while start + 1 < digits.length and digits[start] == 48 {
+        start = start + 1
+    }
+    return slice_bytes(digits, start, digits.length)
+}
+
+## Whether decimal digits, without leading zeros, fit in 64 bits without a sign.
+func fits_largest_number(digits uint8[]) bool {
+    if digits.length != LARGEST_NUMBER.length {
+        return digits.length < LARGEST_NUMBER.length
+    }
+    local var index int64 = 0
+    while index < digits.length {
+        if digits[index] != LARGEST_NUMBER[index] {
+            return digits[index] < LARGEST_NUMBER[index]
+        }
+        index = index + 1
+    }
+    return true
+}
+
+func number_value(digits uint8[]) uint64 {
+    local var value uint64 = 0
+    for digit in digits {
+        value = value * 10 + (digit - 48)
+    }
+    return value
+}
+
+func number_text(value uint64) string {
+    local var reversed uint8[] = []
+    local var rest uint64 = value
+    reversed.add(DIGITS[rest % 10])
+    rest = rest / 10
+    while rest > 0 {
+        reversed.add(DIGITS[rest % 10])
+        rest = rest / 10
+    }
+    local var text uint8[] = []
+    local var index int64 = reversed.length
+    while index > 0 {
+        index = index - 1
+        text.add(reversed[index])
+    }
+    return text.to_text()
+}

@@ -1,0 +1,10 @@
+define Pricing {
+    var price int64 = 0
+    var discount_percent int32 = 0
+
+    func discounted_total(quantity int32) int64 {
+        local var gross int64 = price * quantity
+        local var discount int64 = gross * discount_percent / 100
+        return gross - discount
+    }
+}

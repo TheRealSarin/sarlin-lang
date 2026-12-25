@@ -1,0 +1,6 @@
+test: callables_invoke_functions_and_signals_manage_listeners
+build: ok
+exit: 0
+stdout:
+|Mr. Bobby
+|Bobby

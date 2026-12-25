@@ -1,0 +1,3 @@
+test: recursive_field_defaults_are_rejected
+build: fails
+error: class default initialization is recursive

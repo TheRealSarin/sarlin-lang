@@ -1,0 +1,48 @@
+external C "c_headers/shapes.h"
+
+func main() {
+    local var sum Vector2 = vector_add(Vector2.new(x: 1.5 y: 2.0), Vector2.new(x: 0.5 y: 3.0))
+    print(sum.x)
+    print(sum.y)
+
+    local var scaled Point = point_scale(sum, 2.0)
+    print(scaled.y)
+
+    local var red Color = Color.new(r: 255 a: 255)
+    local var faded Color = fade(red, 0.5)
+    print(faded.r)
+    print(faded.a)
+    print(red.a)
+
+    local var box Box = Box.new()
+    box.size.x = 3.0
+    box.size.y = 4.0
+    box.visible = true
+    box.label = "first"
+    box.id = 7
+    box.weight = 1.25
+    box.extra.depth = 10
+    print(area(box))
+
+    local var bigger Rectangle = grow(box, 1.0)
+    print(area(bigger))
+    print(bigger.layer)
+    print(bigger.flags)
+    print(bigger.id)
+    print(bigger.weight)
+    print(bigger.extra.depth)
+    print(bigger.label)
+    print(describe(box))
+    print(box.size.x)
+
+    local var copy Rectangle = box.duplicate()
+    copy.size.x = 50.0
+    copy.label = "copy"
+    copy.position.y = 8.0
+    print(box.size.x)
+    print(copy.size.x)
+    print(copy.position.y)
+    print(box.position.y)
+    print(describe(copy))
+    print(describe(box))
+}

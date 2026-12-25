@@ -1,0 +1,8 @@
+func main() {
+    local var divisor int64 = 2
+
+    print(10 / divisor)
+    print(divisor / 10)
+    print(10 % divisor)
+    print(divisor % 10)
+}

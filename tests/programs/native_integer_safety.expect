@@ -1,0 +1,8 @@
+test: program_native_integer_safety
+build: ok
+exit: 0
+stdout:
+|5
+|0
+|0
+|2

@@ -1,0 +1,1 @@
+func main() { local var scores dictionary[string, int32] = ["Bob": 100 "Alice": 80] local var fixed dictionary[string, int32, 2] = ["A": 1 "B": 2] local var players dictionary[string, dictionary[string, int32]] = ["Bob": ["Health": 100] ] scores["Bob"] = 120 print(scores.length) print(fixed["A"]) print(players["Bob"]["Health"]) }

@@ -1,0 +1,12 @@
+define Value {
+    var amount int32 = 0
+}
+
+class BrokenContainer [
+    Value as Data
+    Value as Data
+] {
+}
+
+func main() {
+}

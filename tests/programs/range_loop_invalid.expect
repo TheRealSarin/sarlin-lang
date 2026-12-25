@@ -1,0 +1,6 @@
+test: range_loops_reject_non_integer_bounds
+build: fails
+error: range loop bounds must be integers, found 'float32'
+error: range loop bounds must be integers, found 'string'
+error: range loop bounds must be integers, found 'bool'
+error: range loop bounds must be integers, found 'array'

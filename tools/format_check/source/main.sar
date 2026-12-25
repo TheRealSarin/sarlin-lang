@@ -1,0 +1,130 @@
+#### Checks every file of the repository, from its folder:
+####
+#### - a text file ends its lines with "\n" and its last line with one, and has no spaces at
+####   the end of a line; a Sarlin file has no tabs either;
+#### - Sarlin is the only programming language in the repository, except for the programs in
+####   benchmarks/*/compare/, which are left as they are.
+####
+#### It writes one line per problem, "file:line: problem", and ends with 1 when there is one.
+
+class Problems {
+    var lines string[] = []
+
+    func add_problem(place string, line int64, message string) {
+        if line > 0 {
+            lines.add(place + ":" + line + ": " + message)
+        } else {
+            lines.add(place + ": " + message)
+        }
+    }
+}
+
+func main() {
+    if not file.exists("sarlin.project") or not directory.exists("tools/format_check") {
+        system.error("run format_check from the repository's folder\n")
+        system.exit(2)
+    }
+    local var problems Problems = Problems.new()
+    local const count int64 = check_folder(".", "", problems)
+    for line in problems.lines {
+        print(line)
+    }
+    print("" + count + " files checked, " + problems.lines.length + " problems")
+    if problems.lines.length > 0 {
+        system.exit(1)
+    }
+}
+
+## Folders that hold what a build or git writes.
+func is_skipped_folder(name string, place string) bool {
+    return name == ".git" or name == "output" or place == "build"
+}
+
+func check_folder(folder string, prefix string, problems Problems) int64 {
+    local var count int64 = 0
+    for name in directory.list(folder) {
+        local const item string = folder + "/" + name
+        local const place string = prefix + name
+        if file.is_link(item) {
+            problems.add_problem(place, 0, "a symbolic link is not allowed")
+        } else if directory.exists(item) {
+            if not is_skipped_folder(name, place) {
+                count = count + check_folder(item, place + "/", problems)
+            }
+        } else {
+            check_file(item, name, place, problems)
+            count = count + 1
+        }
+    }
+    return count
+}
+
+## The input of the contribution checks holds, on purpose, what they refuse.
+func is_refused_input(place string) bool {
+    return place.starts_with("tests/contribution/cases/")
+}
+
+## Files whose exact bytes are the test, such as a file without a last line end.
+func is_exact_input(place string) bool {
+    return is_refused_input(place) or place.starts_with("tests/stages/") or place.starts_with("tests/headers/")
+}
+
+func check_file(item string, name string, place string, problems Problems) {
+    if is_comparison(place) {
+        return
+    }
+    if not is_refused_input(place) and is_other_language(name) {
+        problems.add_problem(place, 0, "Sarlin is the only programming language in this repository")
+        return
+    }
+    local const bytes uint8[] = file.read_bytes(item)
+    if bytes.contains(0) {
+        return
+    }
+    if bytes.length > 1 and bytes[0] == 35 and bytes[1] == 33 {
+        problems.add_problem(place, 1, "scripts for another program are not allowed; write a tool in Sarlin under tools/")
+    }
+    if not is_exact_input(place) {
+        check_format(bytes, name, place, problems)
+    }
+    if not is_refused_input(place) and not place.starts_with("tools/format_check/") {
+    }
+}
+
+func check_format(bytes uint8[], name string, place string, problems Problems) {
+    local const sarlin bool = name.ends_with(".sar")
+    # Markdown breaks a line with two spaces at its end, and a program may print some.
+    local const kept bool = name.ends_with(".md") or name.ends_with(".expect") or place.starts_with("tests/transcripts/")
+    local var line int64 = 1
+    local var previous int64 = 10
+    for byte in bytes {
+        if byte == 13 {
+            problems.add_problem(place, line, "the line ends with a carriage return")
+        } else if byte == 9 and sarlin {
+            problems.add_problem(place, line, "indent with four spaces, not a tab")
+        } else if byte == 10 {
+            if previous == 32 and not kept {
+                problems.add_problem(place, line, "spaces at the end of the line")
+            }
+            line = line + 1
+        }
+        previous = byte
+    }
+    if bytes.length > 0 and previous != 10 {
+        problems.add_problem(place, line, "the last line has no line end")
+    }
+}
+
+## Whether a file is a program of another language that a benchmark is measured against.
+func is_comparison(place string) bool {
+    return place.starts_with("benchmarks/") and place.contains("/compare/")
+}
+
+func is_other_language(name string) bool {
+    if name == "Makefile" or name == "Dockerfile" or name == "CMakeLists.txt" {
+        return true
+    }
+    local const endings string[] = ["c", "h", "cc", "cpp", "cxx", "hh", "hpp", "m", "mm", "rs", "go", "zig", "py", "pyi", "rb", "pl", "pm", "js", "mjs", "cjs", "jsx", "ts", "tsx", "sh", "bash", "zsh", "fish", "ps1", "bat", "cmd", "lua", "java", "kt", "cs", "swift", "s", "asm", "ll", "wat", "wasm", "php", "hs", "ml", "nim", "d", "r", "jl", "cmake", "mk"]
+    local const parts string[] = name.to_lower().split(".")
+    return parts.length > 1 and endings.contains(parts[parts.length - 1])
+}

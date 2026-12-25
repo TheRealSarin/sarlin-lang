@@ -1,0 +1,1 @@
+var base int32 = starting_value() const doubled int64 = base * 2 var label string = "Total: " + doubled func starting_value() int32 { return 21 } func main() { print(label) }

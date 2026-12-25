@@ -1,0 +1,1 @@
+func main() { together { print(1) } }

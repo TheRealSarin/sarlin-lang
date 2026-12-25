@@ -1,0 +1,3 @@
+test: functions_cannot_take_the_name_of_a_built_in_function
+build: fails
+error: 3:6: error: 'write' is a built-in function and cannot be used as a function name

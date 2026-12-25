@@ -1,0 +1,1 @@
+func main() { local var signed int32 = -10 local var decimal float64 = 10.6 print(absolute(signed)) print(minimum(10, 20)) print(maximum(10, 20)) print(round(decimal)) print(round_up(decimal)) print(round_down(decimal)) print(square_root(16.0)) print(power(2.0, 3.0)) }

@@ -1,0 +1,32 @@
+var scores dictionary[string, int32] = [
+    "Bob": 100
+    "Alice": 80
+]
+
+const starting_health dictionary[string, int32, 2] = [
+    "Player": 100
+    "Enemy": 75
+]
+
+func add_score(name string, amount int32) {
+    scores[name] = scores.get(name, 0) + amount
+}
+
+func replace_scores() {
+    scores = ["Danny": 50]
+}
+
+func main() {
+    print(scores)
+    add_score("Bob", 20)
+    add_score("Carl", 40)
+    print(scores)
+    print(starting_health["Enemy"])
+
+    for score, name in scores {
+        print(name + ": " + score)
+    }
+
+    replace_scores()
+    print(scores)
+}

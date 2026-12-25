@@ -1,0 +1,8 @@
+test: program_native_global_expressions
+build: ok
+exit: 0
+stdout:
+|21
+|42
+|Starting score: 42
+|true

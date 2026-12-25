@@ -1,0 +1,5 @@
+var score int = 100
+var speed float = 5.5
+
+func main() {
+}

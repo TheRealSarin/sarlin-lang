@@ -1,0 +1,1 @@
+external C "a\"b.h"

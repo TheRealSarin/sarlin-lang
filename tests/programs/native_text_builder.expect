@@ -1,0 +1,23 @@
+test: text_builder_appends_in_place_and_resets_after_build
+build: ok
+exit: 0
+stdout:
+|0
+|true
+|20000
+|true
+|after
+|20000
+|0
+|15
+|héllo ✓𝄞
+|[97, 0, 98, 97, 0, 98]
+|first
+|second
+|2
+|kept moved
+|a;b;c;
+|120
+|true
+|shared!
+|shared?

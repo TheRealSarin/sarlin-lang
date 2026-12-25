@@ -1,0 +1,1 @@
+class Item { var size int64 = 1 func grow() { size = size + 1 } } func main() { local var items Item[] = [Item.new()] for item in items { item.grow() print(item.size) } }

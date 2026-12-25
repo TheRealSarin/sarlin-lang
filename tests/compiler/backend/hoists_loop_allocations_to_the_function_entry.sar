@@ -1,0 +1,1 @@
+func main() { local var scores dictionary[string, uint64] = ["red": 0] local var key string = "red" local var tick uint64 = 0 while tick < 10 { local var amount uint64 = tick + 1 scores[key] = (scores[key] + amount) % 97 tick = tick + 1 } print(scores[key]) }

@@ -1,0 +1,3 @@
+test: checks_conditions_and_complete_return_paths
+check: fails
+first: expected 'bool', found 'int32'

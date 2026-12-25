@@ -1,0 +1,5 @@
+func main() {
+    local var negative int8 = -1
+    local var unsigned uint64 = negative
+    print(unsigned)
+}

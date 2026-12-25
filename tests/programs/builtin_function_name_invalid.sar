@@ -1,0 +1,9 @@
+#### Top-level functions cannot reuse the name of a built-in function.
+
+func write(text string) {
+    print(text)
+}
+
+func main() {
+    write("hello")
+}

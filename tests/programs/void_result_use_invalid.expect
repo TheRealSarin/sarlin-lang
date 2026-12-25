@@ -1,0 +1,6 @@
+test: results_of_calls_that_return_nothing_cannot_be_used
+build: fails
+error: 17:5: error: function 'grow' does not return a value
+error: 18:14: error: function 'grow' does not return a value
+error: 19:25: error: function 'grow' does not return a value
+error: 20:11: error: function 'grow' does not return a value

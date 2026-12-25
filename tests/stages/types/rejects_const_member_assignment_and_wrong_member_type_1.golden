@@ -1,0 +1,2 @@
+error 1:110:109-1:129:128 cannot assign to constant 'name'
+error 1:143:142-1:150:149 expected 'int32', found 'string'

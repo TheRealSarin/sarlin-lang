@@ -1,0 +1,104 @@
+## Where every value shared by the runtime and compiled programs keeps its parts, as byte
+## offsets from the start of the value. Every pointer slot takes 8 bytes on every target.
+
+## Text: a header followed by its bytes and a zero byte. A string literal's header is a
+## constant whose references are SARLIN_IMMORTAL, and its data points elsewhere.
+const SARLIN_STRING_REFERENCES int64 = 0
+const SARLIN_STRING_LENGTH int64 = 8
+const SARLIN_STRING_HASH int64 = 16
+const SARLIN_STRING_CAPACITY int64 = 24
+const SARLIN_STRING_DATA int64 = 32
+const SARLIN_STRING_SIZE int64 = 40
+const SARLIN_IMMORTAL uint64 = 18446744073709551615
+
+const SARLIN_ARRAY_REFERENCES int64 = 0
+const SARLIN_ARRAY_LENGTH int64 = 8
+const SARLIN_ARRAY_DATA int64 = 16
+const SARLIN_ARRAY_CAPACITY int64 = 24
+const SARLIN_ARRAY_ITERATIONS int64 = 32
+const SARLIN_ARRAY_ELEMENT_SIZE int64 = 40
+const SARLIN_ARRAY_ELEMENT_KIND int64 = 48
+const SARLIN_ARRAY_SIZE int64 = 56
+
+## The kinds and flags of a dictionary are single bytes.
+const SARLIN_DICTIONARY_REFERENCES int64 = 0
+const SARLIN_DICTIONARY_LENGTH int64 = 8
+const SARLIN_DICTIONARY_CAPACITY int64 = 16
+const SARLIN_DICTIONARY_KEY_SIZE int64 = 24
+const SARLIN_DICTIONARY_VALUE_SIZE int64 = 32
+const SARLIN_DICTIONARY_BUCKET_CAPACITY int64 = 40
+const SARLIN_DICTIONARY_KEY_KIND int64 = 48
+const SARLIN_DICTIONARY_VALUE_KIND int64 = 49
+const SARLIN_DICTIONARY_FIXED int64 = 50
+const SARLIN_DICTIONARY_ITERATIONS int64 = 51
+const SARLIN_DICTIONARY_BUCKETS int64 = 56
+const SARLIN_DICTIONARY_KEYS int64 = 64
+const SARLIN_DICTIONARY_HASHES int64 = 72
+const SARLIN_DICTIONARY_VALUES int64 = 80
+const SARLIN_DICTIONARY_SIZE int64 = 88
+
+## An object: this header, then its payload.
+const SARLIN_OBJECT_REFERENCES int64 = 0
+const SARLIN_OBJECT_DESCRIPTOR int64 = 8
+const SARLIN_OBJECT_PAYLOAD int64 = 16
+
+## What an object is made of: managed_offsets is a list of uint64 offsets into the
+## payload and managed_kinds a list of uint8 kinds.
+const SARLIN_DESCRIPTOR_MANAGED_COUNT int64 = 0
+const SARLIN_DESCRIPTOR_PAYLOAD_SIZE int64 = 8
+const SARLIN_DESCRIPTOR_MANAGED_OFFSETS int64 = 16
+const SARLIN_DESCRIPTOR_MANAGED_KINDS int64 = 24
+const SARLIN_DESCRIPTOR_SIZE int64 = 32
+
+## The type a JSON text is read into.
+const SARLIN_TYPE_KIND int64 = 0
+const SARLIN_TYPE_SIZE int64 = 8
+const SARLIN_TYPE_FIXED int64 = 16
+const SARLIN_TYPE_LENGTH int64 = 24
+const SARLIN_TYPE_KEY int64 = 32
+const SARLIN_TYPE_VALUE int64 = 40
+
+const SARLIN_BUILDER_BUFFER int64 = 16
+
+const SARLIN_TIME_REFERENCES int64 = 0
+const SARLIN_TIME_DESCRIPTOR int64 = 8
+const SARLIN_TIME_LIMIT int64 = 16
+const SARLIN_TIME_ACCUMULATED int64 = 24
+const SARLIN_TIME_STARTED int64 = 32
+const SARLIN_TIME_STATE int64 = 40
+const SARLIN_TIME_SIZE int64 = 48
+
+const SARLIN_SIGNAL_LISTENERS int64 = 0
+const SARLIN_SIGNAL_LENGTH int64 = 8
+const SARLIN_SIGNAL_CAPACITY int64 = 16
+const SARLIN_SIGNAL_SIZE int64 = 24
+
+## An object that stands for memory of a C library.
+const SARLIN_C_ADDRESS int64 = 16
+const SARLIN_C_OWNER int64 = 24
+const SARLIN_C_KEEP int64 = 32
+const SARLIN_C_STORAGE int64 = 48
+
+## What such an object keeps alive: this header, then entries of a kind and a value.
+const SARLIN_KEEP_LENGTH int64 = 0
+const SARLIN_KEEP_CAPACITY int64 = 8
+const SARLIN_KEEP_ITEMS int64 = 16
+const SARLIN_KEPT_KIND int64 = 0
+const SARLIN_KEPT_VALUE int64 = 8
+const SARLIN_KEPT_SIZE int64 = 16
+
+const SARLIN_JOB_REFERENCES int64 = 0
+const SARLIN_JOB_ENTRY int64 = 8
+const SARLIN_JOB_FRAME int64 = 16
+const SARLIN_JOB_RESULT_KIND int64 = 24
+const SARLIN_JOB_JOINED int64 = 25
+const SARLIN_JOB_WAITED int64 = 26
+const SARLIN_JOB_THREAD int64 = 32
+const SARLIN_JOB_SIZE int64 = 40
+
+## The kinds that say how a managed value is copied and released.
+const SARLIN_KIND_STRING uint8 = 10
+const SARLIN_KIND_ARRAY uint8 = 11
+const SARLIN_KIND_DICTIONARY uint8 = 14
+const SARLIN_KIND_OBJECT uint8 = 15
+const SARLIN_KIND_C_STORAGE uint8 = 18

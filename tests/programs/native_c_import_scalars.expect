@@ -1,0 +1,29 @@
+test: imported_c_headers_pass_scalars_bools_text_and_constants
+build: ok
+exit: 0
+stdout:
+|-5
+|0
+|1234
+|60000
+|42
+|2000000000
+|123456000000
+|9223372036854775808
+|4.500000
+|0.250000
+|4.500000
+|true
+|false
+|0
+|6
+|-3
+|50
+?windows|-294967296
+?other|4000000000
+|6
+|Good day
+|Hi!
+|true
+|65
+|1099511627776

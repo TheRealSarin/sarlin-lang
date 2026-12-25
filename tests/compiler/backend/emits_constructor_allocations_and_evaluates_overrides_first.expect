@@ -1,0 +1,8 @@
+test: emits_constructor_allocations_and_evaluates_overrides_first
+check: ok
+section: define ptr @new.Outer()
+order: alloca i32
+order: @sarlin_dictionary_new
+section: define i32 @main
+after: call ptr @replacement()
+ir: getelementptr inbounds i8

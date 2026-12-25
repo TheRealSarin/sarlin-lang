@@ -1,0 +1,6 @@
+test: program_class_members_invalid
+build: fails
+error: 13:16: error: 'Value' has no member named 'missing'
+error: 14:5: error: cannot assign to constant 'name'
+error: 15:25: error: expected 'int32', found 'string'
+error: 16:5: error: define 'Value' cannot be constructed directly; only classes use '.new()'

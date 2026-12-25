@@ -1,0 +1,7 @@
+test: mixed_external_languages_support_all_scalar_types_and_void
+build: ok
+exit: 0
+stdout:
+|21.000000
+|42.000000
+|63.000000

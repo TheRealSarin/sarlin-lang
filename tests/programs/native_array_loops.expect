@@ -1,0 +1,11 @@
+test: program_native_array_loops
+build: ok
+exit: 0
+stdout:
+|10
+|20
+|30
+|40
+|[20, 20, 60, 40]
+|Name 0: Bob
+|Name 1: Alice

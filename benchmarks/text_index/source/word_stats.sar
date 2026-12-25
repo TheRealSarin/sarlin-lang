@@ -1,0 +1,18 @@
+#### Running totals for every word pushed through the index.
+
+define WordStats {
+    var total_words int64 = 0
+    var total_characters int64 = 0
+    var longest int64 = 0
+
+    func observe(word string) {
+        local var size int64 = word.length
+
+        total_words = total_words + 1
+        total_characters = total_characters + size
+
+        if size > longest {
+            longest = size
+        }
+    }
+}

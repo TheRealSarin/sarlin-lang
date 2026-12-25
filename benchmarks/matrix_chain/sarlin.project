@@ -1,0 +1,3 @@
+name: matrix_chain
+entry: source/main.sar
+language: 1

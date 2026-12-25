@@ -1,0 +1,7 @@
+test: emits_float32_and_float64_operations_calls_and_comparisons
+check: ok
+ir: define float @speed(float %distance.value, float %time.value)
+ir: fdiv float
+ir: fadd double
+ir: fcmp ogt double
+ir: fpext float

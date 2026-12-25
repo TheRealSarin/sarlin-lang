@@ -1,0 +1,514 @@
+## The native settings of sarlin.project and the C sources they name:
+## reading them and building the sources.
+
+var PLATFORMS string[] = ["linux", "windows", "macos"]
+var LINK_FILE_EXTENSIONS string[] = [".a", ".lib", ".so", ".dylib", ".o", ".obj"]
+
+## The include, link, native and macro settings of one sarlin.project.
+class NativeSettings {
+    var includes string[] = []
+    ## Each link is a kind, "library", "file" or "framework", and a name or path.
+    var link_kinds string[] = []
+    var link_values string[] = []
+    var sources string[] = []
+    var macros string[] = []
+}
+
+## C sources named by one project, with the macros and folders they are compiled with.
+class NativeSources {
+    var files string[] = []
+    var macros string[] = []
+    var include_directories string[] = []
+}
+
+## What the projects of a program add to its build.
+class NativeContext {
+    var include_directories string[] = []
+    var link_kinds string[] = []
+    var link_values string[] = []
+    var native_sources NativeSources[] = []
+}
+
+## Reads one setting into the settings. Gives "known" when it is a native setting,
+## "unknown" when it is not, and otherwise the error.
+func parse_native_setting(settings NativeSettings, line int64, key string, value string) string {
+    if key == "include" {
+        local const failure string = relative_path_failure(line, "include", value)
+        if failure.length > 0 {
+            return failure
+        }
+        settings.includes.add(value)
+        return "known"
+    }
+    local var setting string = key
+    local var platform string = ""
+    local var has_platform bool = false
+    local const bytes uint8[] = key.to_bytes()
+    local var space int64 = 0
+    while space < bytes.length and not is_space_byte(bytes[space]) {
+        space = space + 1
+    }
+    if space < bytes.length {
+        setting = slice_bytes(bytes, 0, space).to_text()
+        platform = slice_bytes(bytes, space + 1, bytes.length).to_text().trim()
+        has_platform = true
+    }
+    if setting != "link" and setting != "native" and setting != "macro" {
+        return "unknown"
+    }
+    if has_platform and not PLATFORMS.contains(platform) {
+        return "sarlin.project line " + line + ": unknown platform '" + platform + "'; expected '" + setting + " linux', '" + setting + " windows' or '" + setting + " macos'"
+    }
+    local const applies bool = not has_platform or platform == current_platform()
+    if setting == "link" {
+        local var kinds string[] = []
+        local var values string[] = []
+        local const words string[] = split_whitespace(value)
+        local var index int64 = 0
+        while index < words.length {
+            local const word string = words[index]
+            index = index + 1
+            if word == "framework" {
+                if platform != "macos" {
+                    return "sarlin.project line " + line + ": frameworks only exist on macOS; write them on a 'link macos:' line"
+                }
+                if index >= words.length {
+                    return "sarlin.project line " + line + ": 'framework' needs a framework name after it"
+                }
+                local const name string = words[index]
+                index = index + 1
+                local const failure string = library_name_failure(line, name)
+                if failure.length > 0 {
+                    return failure
+                }
+                kinds.add("framework")
+                values.add(name)
+            } else if is_link_file(word) {
+                local const failure string = relative_path_failure(line, "link", word)
+                if failure.length > 0 {
+                    return failure
+                }
+                kinds.add("file")
+                values.add(word)
+            } else {
+                local const failure string = library_name_failure(line, word)
+                if failure.length > 0 {
+                    return failure
+                }
+                kinds.add("library")
+                values.add(word)
+            }
+        }
+        if applies {
+            local var at int64 = 0
+            while at < kinds.length {
+                settings.link_kinds.add(kinds[at])
+                settings.link_values.add(values[at])
+                at = at + 1
+            }
+        }
+    } else if setting == "native" {
+        local const failure string = relative_path_failure(line, "native", value)
+        if failure.length > 0 {
+            return failure
+        }
+        if applies {
+            settings.sources.add(value)
+        }
+    } else {
+        local var macros string[] = []
+        for definition in split_whitespace(value) {
+            if not is_macro_definition(definition) {
+                return "sarlin.project line " + line + ": '" + definition + "' is not a macro; write NAME or NAME=VALUE with letters, digits, '_', '.', '+' and '-'"
+            }
+            macros.add(definition)
+        }
+        if applies {
+            for definition in macros {
+                settings.macros.add(definition)
+            }
+        }
+    }
+    return "known"
+}
+
+func is_space_byte(byte uint8) bool {
+    return byte == 32 or byte == 9 or byte == 10 or byte == 13 or byte == 11 or byte == 12
+}
+
+## The words of a text, split at white space.
+func split_whitespace(text string) string[] {
+    local var words string[] = []
+    local var current uint8[] = []
+    for byte in text.to_bytes() {
+        if is_space_byte(byte) {
+            if not current.is_empty() {
+                words.add(current.to_text())
+                current = []
+            }
+        } else {
+            current.add(byte)
+        }
+    }
+    if not current.is_empty() {
+        words.add(current.to_text())
+    }
+    return words
+}
+
+func is_alphanumeric_byte(byte uint8) bool {
+    return (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57)
+}
+
+## Whether every byte is a letter, a digit or one of the given punctuation bytes.
+func only_name_bytes(text string, punctuation string) bool {
+    local const allowed uint8[] = punctuation.to_bytes()
+    for byte in text.to_bytes() {
+        if not is_alphanumeric_byte(byte) and not allowed.contains(byte) {
+            return false
+        }
+    }
+    return true
+}
+
+func is_macro_definition(definition string) bool {
+    local const bytes uint8[] = definition.to_bytes()
+    local var equals int64 = index_of_byte(bytes, 61)
+    local var name string = definition
+    local var value string = ""
+    if equals >= 0 {
+        name = slice_bytes(bytes, 0, equals).to_text()
+        value = slice_bytes(bytes, equals + 1, bytes.length).to_text()
+    }
+    if name.length == 0 or not only_name_bytes(name, "_") {
+        return false
+    }
+    local const first uint8 = name.to_bytes()[0]
+    if first >= 48 and first <= 57 {
+        return false
+    }
+    return only_name_bytes(value, "_.+-")
+}
+
+func is_link_file(word string) bool {
+    if word.contains("/") {
+        return true
+    }
+    for extension in LINK_FILE_EXTENSIONS {
+        if word.ends_with(extension) {
+            return true
+        }
+    }
+    return false
+}
+
+## "" when the name can be given to the linker, or else the error.
+func library_name_failure(line int64, name string) string {
+    if name.length > 0 and not name.starts_with("-") and only_name_bytes(name, "_.+-") {
+        return ""
+    }
+    return "sarlin.project line " + line + ": '" + name + "' is not a library name; use letters, digits, '_', '.', '+' and '-'"
+}
+
+## "" when the path is relative and stays inside the project, or else the error.
+func relative_path_failure(line int64, key string, value string) string {
+    local var inside bool = not value.contains("\\") and not value.starts_with("-") and not value.starts_with("/")
+    for part in value.split("/") {
+        if part == ".." {
+            inside = false
+        }
+    }
+    if inside {
+        return ""
+    }
+    return "sarlin.project line " + line + ": '" + key + "' path '" + value + "' must be relative to the project and stay inside it, using '/' between folders"
+}
+
+## Adds what a project's settings name to the build, or gives the error.
+func apply_native_settings(settings NativeSettings, root string, context NativeContext) string {
+    local var own_includes string[] = [root]
+    for include in settings.includes {
+        own_includes.add(path_join(root, include))
+    }
+    local var files string[] = []
+    for pattern in settings.sources {
+        local const matched string[] = expand_native_pattern(root, pattern)
+        if EXPAND_FAILURE.length > 0 {
+            return EXPAND_FAILURE
+        }
+        if matched.is_empty() {
+            return "sarlin.project names native sources '" + pattern + "', but no file matches"
+        }
+        for path in matched {
+            files.add(path)
+        }
+    }
+    if not files.is_empty() {
+        context.native_sources.add(NativeSources.new(files: files macros: settings.macros.duplicate() include_directories: own_includes))
+    }
+    for include in settings.includes {
+        local const folder string = path_join(root, include)
+        if not directory.exists(folder) {
+            return "sarlin.project names include folder '" + include + "', but '" + folder + "' is not a folder"
+        }
+        if not context.include_directories.contains(folder) {
+            context.include_directories.add(folder)
+        }
+    }
+    local var index int64 = 0
+    while index < settings.link_kinds.length {
+        local const kind string = settings.link_kinds[index]
+        local var value string = settings.link_values[index]
+        index = index + 1
+        if kind == "file" {
+            local const path string = path_join(root, value)
+            if not file.exists(path) {
+                return "sarlin.project links '" + value + "', but '" + path + "' is not a file"
+            }
+            value = path
+        }
+        local var known bool = false
+        local var at int64 = 0
+        while at < context.link_kinds.length {
+            if context.link_kinds[at] == kind and context.link_values[at] == value {
+                known = true
+            }
+            at = at + 1
+        }
+        if not known {
+            context.link_kinds.add(kind)
+            context.link_values.add(value)
+        }
+    }
+    return ""
+}
+
+## Why expand_native_pattern stopped, or "".
+var EXPAND_FAILURE string = ""
+
+## The files a native source pattern names, sorted. A pattern may hold one '*', in its
+## file name.
+func expand_native_pattern(root string, pattern string) string[] {
+    EXPAND_FAILURE = ""
+    local const bytes uint8[] = pattern.to_bytes()
+    local var slash int64 = bytes.length - 1
+    while slash >= 0 and bytes[slash] != 47 {
+        slash = slash - 1
+    }
+    local var folder string = root
+    local var name string = pattern
+    if slash >= 0 {
+        folder = path_join(root, slice_bytes(bytes, 0, slash).to_text())
+        name = slice_bytes(bytes, slash + 1, bytes.length).to_text()
+    }
+    if not name.contains("*") {
+        local const path string = path_join(folder, name)
+        if file.exists(path) {
+            return [path]
+        }
+        return []
+    }
+    if folder.contains("*") {
+        EXPAND_FAILURE = "native source pattern '" + pattern + "' may use '*' only in the file name"
+        return []
+    }
+    local const name_bytes uint8[] = name.to_bytes()
+    local const star int64 = index_of_byte(name_bytes, 42)
+    local const prefix string = slice_bytes(name_bytes, 0, star).to_text()
+    local const suffix string = slice_bytes(name_bytes, star + 1, name_bytes.length).to_text()
+    if suffix.contains("*") {
+        EXPAND_FAILURE = "native source pattern '" + pattern + "' may use '*' only once"
+        return []
+    }
+    if not directory.exists(folder) {
+        EXPAND_FAILURE = "could not read native source folder '" + folder + "': No such file or directory (os error 2)"
+        return []
+    }
+    local var files string[] = []
+    for entry in directory.list(folder) {
+        local const path string = path_join(folder, entry)
+        if file.exists(path) and entry.length >= prefix.length + suffix.length and entry.starts_with(prefix) and entry.ends_with(suffix) {
+            files.add(path)
+        }
+    }
+    return sorted_paths(files)
+}
+
+## Why build_native_objects stopped, or "".
+var NATIVE_FAILURE string = ""
+
+## The object files for the native sources, built with the flags or taken from the
+## cache in ~/.sarlin/native. On failure NATIVE_FAILURE says why.
+func build_native_objects(all NativeSources[], flags string[]) string[] {
+    NATIVE_FAILURE = ""
+    local var objects string[] = []
+    local var job_count int64 = 0
+    for sources in all {
+        job_count = job_count + sources.files.length
+    }
+    if job_count == 0 {
+        return objects
+    }
+    local var cache string = system.environment("SARLIN_NATIVE_CACHE")
+    if cache.length == 0 {
+        local const home string = system.environment(home_variable())
+        if home.length == 0 {
+            NATIVE_FAILURE = "could not find the native build cache: set " + home_variable() + " or SARLIN_NATIVE_CACHE"
+            return []
+        }
+        cache = path_join(path_join(home, ".sarlin"), "native")
+    }
+    directory.ensure(cache)
+    local const identity_scratch string = path_join(directory.temporary(), "sarlin-identity-" + system.process_id() + ".txt")
+    local const identity string = command_output("clang --version", identity_scratch)
+    for sources in all {
+        for source_file in sources.files {
+            local const object string = build_native_object(source_file, sources, flags, identity, cache)
+            if NATIVE_FAILURE.length > 0 {
+                return []
+            }
+            objects.add(object)
+        }
+    }
+    return objects
+}
+
+func hash_file(path string) string {
+    return sha256_hex(file.read_bytes(path))
+}
+
+func build_native_object(source_file string, sources NativeSources, flags string[], identity string, cache string) string {
+    local var arguments string[] = flags.duplicate()
+    for definition in sources.macros {
+        arguments.add("-D" + definition)
+    }
+    for folder in sources.include_directories {
+        arguments.add("-I" + folder)
+    }
+    local var hasher Sha256 = new_sha256()
+    local const zero uint8[] = [0]
+    hasher.update(identity.to_bytes())
+    hasher.update(zero)
+    hasher.update(source_file.to_bytes())
+    hasher.update(zero)
+    hasher.update(hash_file(source_file).to_bytes())
+    hasher.update(zero)
+    for argument in arguments {
+        hasher.update(argument.to_bytes())
+        hasher.update(zero)
+    }
+    local const key string = to_hex(hasher.finish())
+    local const object string = path_join(cache, key + ".o")
+    local const dependencies string = path_join(cache, key + ".deps")
+    if file.exists(object) and dependencies_unchanged(dependencies) {
+        return object
+    }
+    local const identity_text string = "" + system.process_id()
+    local const temporary string = path_join(cache, key + "." + identity_text + ".tmp.o")
+    local const depfile string = path_join(cache, key + "." + identity_text + ".d")
+    local const errors string = path_join(cache, key + "." + identity_text + ".err")
+    local var command TextBuilder = TextBuilder.new()
+    command.add("clang")
+    for argument in arguments {
+        command.add(" " + shell_quoted(argument))
+    }
+    command.add(" -x c -c " + shell_quoted(source_file) + " -o " + shell_quoted(temporary) + " -MD -MF " + shell_quoted(depfile) + " > " + null_device() + " 2> " + shell_quoted(errors))
+    local const status int32 = system.run(command.build())
+    local var error_text string = ""
+    if file.exists(errors) {
+        error_text = file.read(errors)
+        remove_temporary(errors)
+    }
+    if status != 0 {
+        if file.exists(temporary) {
+            remove_temporary(temporary)
+        }
+        if file.exists(depfile) {
+            remove_temporary(depfile)
+        }
+        NATIVE_FAILURE = "native source '" + source_file + "' did not compile:\n" + trim_end_text(error_text)
+        return ""
+    }
+    local var listed string = ""
+    if file.exists(depfile) {
+        listed = file.read(depfile)
+        remove_temporary(depfile)
+    }
+    local var record TextBuilder = TextBuilder.new()
+    for path in parse_depfile(listed) {
+        if file.exists(path) {
+            record.add(hash_file(path) + " " + path + "\n")
+        }
+    }
+    file.write(dependencies, record.build())
+    if not file.rename(temporary, object) {
+        NATIVE_FAILURE = "could not store a native object in the cache"
+        return ""
+    }
+    return object
+}
+
+## The text without the white space at its end.
+func trim_end_text(text string) string {
+    local const bytes uint8[] = text.to_bytes()
+    local var end int64 = bytes.length
+    while end > 0 and is_space_byte(bytes[end - 1]) {
+        end = end - 1
+    }
+    return slice_bytes(bytes, 0, end).to_text()
+}
+
+## Whether every file a cached object was built from still has the hash it had.
+func dependencies_unchanged(record string) bool {
+    if not file.exists(record) {
+        return false
+    }
+    for line in file.read(record).split("\n") {
+        if line.length == 0 {
+            continue
+        }
+        local const bytes uint8[] = line.to_bytes()
+        local const space int64 = index_of_byte(bytes, 32)
+        if space < 0 {
+            return false
+        }
+        local const path string = slice_bytes(bytes, space + 1, bytes.length).to_text()
+        if not file.exists(path) or hash_file(path) != slice_bytes(bytes, 0, space).to_text() {
+            return false
+        }
+    }
+    return true
+}
+
+## The files a make dependency list from clang -MD names.
+func parse_depfile(text string) string[] {
+    local const joined_text string = text.replace("\\\r\n", " ").replace("\\\n", " ")
+    local const bytes uint8[] = joined_text.to_bytes()
+    local const marker string = ": "
+    local const at int64 = find_bytes(bytes, 0, bytes.length, marker.to_bytes())
+    local var paths string[] = []
+    if at < 0 {
+        return paths
+    }
+    local var current uint8[] = []
+    local var index int64 = at + 2
+    while index < bytes.length {
+        local const byte uint8 = bytes[index]
+        if byte == 92 and index + 1 < bytes.length and bytes[index + 1] == 32 {
+            current.add(32)
+            index = index + 1
+        } else if byte == 32 or byte == 9 or byte == 10 or byte == 13 {
+            if not current.is_empty() {
+                paths.add(current.to_text())
+                current = []
+            }
+        } else {
+            current.add(byte)
+        }
+        index = index + 1
+    }
+    if not current.is_empty() {
+        paths.add(current.to_text())
+    }
+    return paths
+}

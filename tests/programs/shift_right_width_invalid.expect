@@ -1,0 +1,6 @@
+test: shifts_outside_the_width_stop_the_program
+build: ok
+exit: 1
+error: error: a shift by 65 is outside the 0 to 63 places
+stdout:
+|before

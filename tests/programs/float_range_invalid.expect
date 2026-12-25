@@ -1,0 +1,5 @@
+test: out_of_range_float_conversions_fail_at_runtime
+build: ok
+exit: nonzero
+error: float value is outside the target integer range
+stdout:

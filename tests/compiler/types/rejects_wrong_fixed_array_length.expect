@@ -1,0 +1,3 @@
+test: rejects_wrong_fixed_array_length
+check: fails
+first: fixed array requires exactly 3 values, but 2 were provided

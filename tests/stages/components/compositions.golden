@@ -1,0 +1,7 @@
+error 3:32:133-3:59:160 component namespace 'data' is already used in 'Container'
+error 3:48:149-3:55:156 define 'Value' has no field named 'missing'
+error 3:62:163-3:69:170 unknown define 'Missing'
+error 3:70:171-3:99:200 component namespace 'other' is already used in 'Container'
+error 3:89:190-3:95:196 field 'amount' is configured more than once for 'other'
+error 7:14:370-7:19:375 component namespace 'value' is already used in 'Clash'
+error 9:48:496-9:78:526 component namespace 'main_health' is already used in 'Snake'

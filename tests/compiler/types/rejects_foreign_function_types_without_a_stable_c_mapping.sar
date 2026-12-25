@@ -1,0 +1,3 @@
+external C func consume(value string, flag bool)
+end external
+func main() {}

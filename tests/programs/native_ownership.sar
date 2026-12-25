@@ -1,0 +1,103 @@
+#### Managed values have one owner: assignment moves, parameters borrow, 'take' moves in, duplicate() copies.
+
+class Item {
+    var name string = "item"
+    var tags string[] = []
+}
+
+class Bag {
+    var items Item[] = []
+    var best Item = null
+
+    func keep(take item Item) {
+        items.add(item)
+    }
+
+    func crown(take item Item) {
+        best = item
+    }
+}
+
+func make(name string) Item {
+    local var item Item = Item.new(name: name)
+    item.tags.add(name + "-tag")
+    return item
+}
+
+func count_tags(item Item) uint64 {
+    return item.tags.length
+}
+
+func rename(item Item, name string) {
+    item.name = name
+}
+
+func consume(take values int32[]) int32 {
+    local var total int32 = 0
+    for value in values {
+        total = total + value
+    }
+    return total
+}
+
+func main() {
+    local var first Item = make("sword")
+    local var second Item = first
+    print(second.name)
+    first = make("shield")
+    print(first.name)
+
+    rename(second, "axe")
+    print(second.name)
+    print(count_tags(second))
+
+    local var copy Item = second.duplicate()
+    copy.tags.add("extra")
+    print(second.tags)
+    print(copy.tags)
+
+    local var bag Bag = Bag.new()
+    bag.keep(second)
+    bag.keep(make("bow"))
+    bag.crown(copy)
+    print(bag.items.length)
+    print(bag.items[0].name)
+    print(bag.best.tags)
+
+    local var numbers int32[] = [1, 2, 3]
+    print(consume(numbers))
+    numbers = [4, 5]
+    print(consume(numbers.duplicate()))
+    print(numbers)
+
+    local var maybe Item = make("ring")
+    if bag.items.length > 1 {
+        bag.keep(maybe)
+        maybe = make("spare")
+    }
+    print(maybe.name)
+
+    local var round int32 = 0
+    local var carried Item = make("carried")
+    while round < 3 {
+        bag.keep(carried)
+        carried = make("next")
+        round = round + 1
+    }
+    print(bag.items.length)
+
+    local var grid int32[][] = [[1], [2]]
+    local var row int32[] = grid[0].duplicate()
+    row.add(9)
+    print(grid)
+    print(row)
+
+    local var table dictionary[string, Item] = ["a": make("first")]
+    local var fresh Item = make("second")
+    table["b"] = fresh
+    print(table["b"].name)
+    print(table.get("a", null).name)
+    local var snapshot Item[] = table.values()
+    snapshot[0].name = "changed"
+    print(table["a"].name)
+}

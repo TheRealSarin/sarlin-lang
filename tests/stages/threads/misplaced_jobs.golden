@@ -1,0 +1,15 @@
+error 1:10:9-1:20:19 a job can only be kept in a local variable or a local array of jobs
+error 6:17:126-6:27:136 a job can only be kept in a local variable or a local array of jobs
+error 10:17:186-10:47:216 a job can only be kept in a local variable or a local array of jobs
+error 2:22:55-2:25:58 a job can only be kept in a local variable or a local array of jobs
+error 2:27:60-2:37:70 a job can only be kept in a local variable or a local array of jobs
+error 3:19:89-3:22:92 a job can only be kept in a local variable or a local array of jobs
+error 21:13:305-21:16:308 a job can only be kept in a local variable or a local array of jobs
+error 25:17:353-25:27:363 a job can only be kept in a local variable or a local array of jobs
+error 25:29:365-25:39:375 a job can only be kept in a local variable or a local array of jobs
+error 30:21:432-30:51:462 a job can only be kept in a local variable or a local array of jobs
+error 31:22:489-31:37:504 a job can only be kept in a local variable or a local array of jobs
+error 33:25:567-33:48:590 a job can only be kept in a local variable or a local array of jobs
+error 35:25:642-35:33:650 a job can only be kept in a local variable or a local array of jobs
+error 38:26:713-38:55:742 a job can only be kept in a local variable or a local array of jobs
+error 41:27:806-41:49:828 a job can only be kept in a local variable or a local array of jobs

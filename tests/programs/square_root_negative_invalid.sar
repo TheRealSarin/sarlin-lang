@@ -1,0 +1,4 @@
+func main() {
+    local var negative float64 = -1.0
+    print(square_root(negative))
+}

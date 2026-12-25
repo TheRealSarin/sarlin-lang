@@ -1,0 +1,16 @@
+#### Sarlin dense matrix benchmark covering large arrays and strided access.
+
+func main() {
+    local var size int64 = 440
+    local var left Matrix = filled(size, 31, 17)
+    local var right Matrix = filled(size, 13, 29)
+    local var product Matrix = multiplied(left, right)
+    local var chained Matrix = multiplied(product, left)
+
+    print(product.cells[0][0])
+    print(product.cells[size - 1][size - 1])
+    print(trace(product))
+    print(trace(chained))
+    print(border(chained))
+    print(trace(product) + trace(chained) + border(chained))
+}

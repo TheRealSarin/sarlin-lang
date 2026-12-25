@@ -1,0 +1,23 @@
+func main() {
+    local var scores dictionary[string, int32] = ["Bob": 100 "Alice": 80]
+
+    print(scores.length)
+    print(scores.contains("Bob"))
+    print(scores.contains("Missing"))
+    print(scores.get("Bob", 0))
+    print(scores.get("Missing", 0))
+    print(scores.keys())
+    print(scores.values())
+
+    local var copy dictionary[string, int32] = scores.duplicate()
+    copy["Bob"] = 50
+    print(scores)
+    print(copy)
+
+    print(scores.remove("Alice"))
+    print(scores.remove("Missing"))
+    print(scores)
+    scores.clear()
+    print(scores)
+    print(scores.is_empty())
+}

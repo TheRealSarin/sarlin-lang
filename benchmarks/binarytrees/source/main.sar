@@ -1,0 +1,63 @@
+#### Benchmarks Game binary-trees: allocate and walk many full binary trees, one depth per thread.
+
+class Node {
+    var left Node = null
+    var right Node = null
+}
+
+func bottom_up(depth int64) Node {
+    if depth == 0 {
+        return Node.new()
+    }
+    return Node.new(left: bottom_up(depth - 1) right: bottom_up(depth - 1))
+}
+
+func check(node Node) int64 {
+    if node.left == null {
+        return 1
+    }
+    return 1 + check(node.left) + check(node.right)
+}
+
+func power_of_two(exponent int64) int64 {
+    local var result int64 = 1
+    local var index int64 = 0
+    while index < exponent {
+        result = result * 2
+        index = index + 1
+    }
+    return result
+}
+
+func depth_line(iterations int64, depth int64) string {
+    local var total int64 = 0
+    local var index int64 = 0
+    while index < iterations {
+        total = total + check(bottom_up(depth))
+        index = index + 1
+    }
+    return iterations + "\t trees of depth " + depth + "\t check: " + total
+}
+
+func main() {
+    local var requested int64 = system.arguments()[0].to_int64()
+    local var minimum int64 = 4
+    local var maximum int64 = requested
+    if minimum + 2 > maximum {
+        maximum = minimum + 2
+    }
+    local var stretch int64 = maximum + 1
+    print("stretch tree of depth " + stretch + "\t check: " + check(bottom_up(stretch)))
+
+    local var long_lived Node = bottom_up(maximum)
+    local var jobs job[string][] = []
+    local var depth int64 = minimum
+    while depth <= maximum {
+        jobs.add(run depth_line(power_of_two(maximum - depth + minimum), depth))
+        depth = depth + 2
+    }
+    for job in jobs {
+        print(job.wait())
+    }
+    print("long lived tree of depth " + maximum + "\t check: " + check(long_lived))
+}

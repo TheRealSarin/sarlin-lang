@@ -1,0 +1,256 @@
+# Packages from a Nook with acras 0.1.0 and 0.2.0, lumen 1.0.0, which requires acras 0.2.0,
+# and clash 1.0.0, which defines names of the project and of acras.
+packages
+write-open game/sarlin.project
+> # my game
+> name: Game
+>
+> entry: source/main.sar
+> language: 1
+write game/source/main.sar
+> func main() {
+>     local var player Player = Player.new(name: "Bob")
+>     print(player.name)
+> }
+$ package-list game
+| this project requires no packages
+= 0
+$ package-search
+| acras  0.2.0  Players and [31mscores
+| clash  1.0.0
+| lumen  1.0.0  Light and more
+| 3 packages
+= 0
+$ package-search SCORES
+| acras  0.2.0  Players and [31mscores
+| 1 package
+= 0
+$ package-search nothing
+| no packages match 'nothing'
+= 0
+$ package-search one two
+! error: package-search takes at most one search text
+= 1
+$ package-info acras game
+| acras 0.2.0
+| Players and [31mscores
+| license:     MIT
+| repository:  https://github.com/owner/acras
+| versions:    0.2.0, 0.1.0
+= 0
+$ package-info missing_one game
+! error: package 'missing_one' is not in the Nook
+= 1
+$ package-info Bad game
+! error: invalid package name 'Bad'; use 2 to 40 lower case letters, digits and underscores, starting with a letter
+= 1
+$ add acras@0.1.0 game
+| added acras 0.1.0
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.1.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.1.0 https://github.com/owner/acras 4db19f06bbba5454c9b1ca9566f589dee47f391a
+$ package-list game
+| acras 0.1.0 (0.2.0 available)  Players and [31mscores
+| 1 package
+= 0
+$ package-info acras game
+| acras 0.2.0
+| Players and [31mscores
+| license:     MIT
+| repository:  https://github.com/owner/acras
+| versions:    0.2.0, 0.1.0
+| in this project: 0.1.0 (0.2.0 available)
+= 0
+$ collisions game
+| no collisions found
+= 0
+$ update --check game
+| acras 0.1.0 can be updated to 0.2.0
+| 1 package can be updated; run 'sarlin update' to apply
+= 0
+$ update game
+| updated acras from 0.1.0 to 0.2.0
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+$ add acras@9.9.9 game
+! error: package 'acras' has no version '9.9.9' in the Nook (available: 0.2.0, 0.1.0)
+= 1
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+$ add acras@1.2 game
+! error: invalid version '1.2'; expected major.minor.patch such as 1.2.3
+= 1
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+$ add lumen game
+| added lumen 1.0.0
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ check game
+| checked 0 define(s), 1 class(es), 2 top-level function(s), and 0 external function(s)
+= 0
+$ package-list game
+| acras 0.2.0  Players and [31mscores
+| lumen 1.0.0  Light and more
+| 2 packages
+= 0
+$ add github.com/owner/clash game
+| added clash 1.0.0
+| warning: 'Player' is defined by acras 0.2.0 (source/main.sar:1) and by clash 1.0.0 (source/main.sar:1)
+| warning: 'main' is defined by clash 1.0.0 (source/main.sar:3) and by your project (source/main.sar:1)
+| 2 collisions found. The build will fail until they are resolved.
+! error: package clash 1.0.0 defines 'func main' in source/main.sar; packages must not define a program entry point
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+| require: clash 1.0.0 https://github.com/owner/clash
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| clash 1.0.0 https://github.com/owner/clash 6592d13dcdd835c5c4360192049b5300857decbf
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ collisions game
+| warning: 'Player' is defined by acras 0.2.0 (source/main.sar:1) and by clash 1.0.0 (source/main.sar:1)
+| warning: 'main' is defined by clash 1.0.0 (source/main.sar:3) and by your project (source/main.sar:1)
+| 2 collisions found. The build will fail until they are resolved.
+! error: package clash 1.0.0 defines 'func main' in source/main.sar; packages must not define a program entry point
+= 1
+$ remove clash game
+| removed clash
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ remove nothing_here game
+! error: 'nothing_here' is not required by this project
+= 1
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ add --force acras game
+! error: unknown add option '--force'
+= 1
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ update --bogus game
+! error: unknown update option '--bogus'
+= 1
+$- add github.com/owner/missing game
+= 1
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+| require: lumen 1.0.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+| lumen 1.0.0 https://github.com/owner/lumen 75428c637c0784abdcd60d0840be17120f857c6f
+$ remove lumen game
+| removed lumen
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+| require: acras 0.2.0
+show game/sarlin.lock
+| sarlin-lock 1
+| acras 0.2.0 https://github.com/owner/acras 0e6a05195d48f37bcba3f5244c23b7e6984584ae
+$ remove acras game
+| removed acras
+= 0
+show game/sarlin.project
+| # my game
+| name: Game
+|
+| entry: source/main.sar
+| language: 1
+show game/sarlin.lock
+| <no file {folder}/game/sarlin.lock>
+$ package-list game
+| this project requires no packages
+= 0

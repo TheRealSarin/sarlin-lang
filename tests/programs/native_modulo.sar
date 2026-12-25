@@ -1,0 +1,14 @@
+func main() {
+    local var ten int32 = 10
+    local var integer_result int32 = ten % 3
+    local var unsigned_result uint16 = 20 % 6
+    local var decimal_result float32 = 10.5 % 3.0
+
+    print(integer_result)
+    print(unsigned_result)
+    print(decimal_result)
+
+    if ten % 2 == 0 {
+        print("Even")
+    }
+}

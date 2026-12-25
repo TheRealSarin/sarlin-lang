@@ -1,0 +1,135 @@
+## Memory, the standard streams, and the pool that small blocks are taken from.
+
+external symbol func malloc(count size) address
+external symbol func calloc(count size, width size) address
+external symbol func realloc(memory address, count size) address
+external symbol func free(memory address)
+external symbol func abort()
+external symbol func exit(status int32)
+external symbol func memcmp(left address, right address, count size) int32
+external symbol func memchr(text address, byte int32, count size) address
+external symbol func strlen(text address) size
+external symbol func fwrite(data address, width size, count size, stream address) size
+
+## Set before the first job starts, and never cleared: from then on strings, which jobs
+## can share, are counted with atomic steps.
+var sarlin_threads_started int32 = 0
+
+## Standard output (1) or standard error (2).
+inline func sarlin_stream(number int32) address {
+    if number == 1 {
+        return sarlin_standard_output()
+    }
+    return sarlin_standard_error()
+}
+
+never func sarlin_abort() {
+    abort()
+    trap()
+}
+
+## Whether the system can be asked for this many bytes. On WebAssembly C counts bytes in
+## 32 bits, so a larger count would be cut to a small one without a word.
+inline func sarlin_can_allocate(count uint64) bool {
+    if target_is("wasi") {
+        return count <= 4294967295
+    }
+    return true
+}
+
+## Memory of count bytes. All memory of the runtime comes from this and the two functions
+## after it, which stop the program when there is not enough.
+inline func sarlin_allocate(count uint64) address {
+    if not sarlin_can_allocate(count) {
+        sarlin_out_of_memory(count)
+    }
+    local const memory address = malloc(count)
+    if memory == null {
+        sarlin_out_of_memory(count)
+    }
+    return memory
+}
+
+inline func sarlin_reallocate(memory address, count uint64) address {
+    if not sarlin_can_allocate(count) {
+        sarlin_out_of_memory(count)
+    }
+    local const moved address = realloc(memory, count)
+    if moved == null {
+        sarlin_out_of_memory(count)
+    }
+    return moved
+}
+
+## Memory for count values of width bytes, filled with zeros.
+inline func sarlin_allocate_zeroed(count uint64, width uint64) address {
+    if multiply_overflows(count, width) {
+        sarlin_out_of_memory(SARLIN_IMMORTAL)
+    }
+    if not sarlin_can_allocate(count * width) {
+        sarlin_out_of_memory(count * width)
+    }
+    local const memory address = calloc(count, width)
+    if memory == null {
+        sarlin_out_of_memory(count * width)
+    }
+    return memory
+}
+
+## Blocks of up to 256 bytes that were freed wait here, by size in steps of 16 bytes, for
+## the next value of that size. Each thread has its own.
+const SARLIN_POOL_CLASSES uint64 = 16
+const SARLIN_POOL_CLASS_BYTES uint64 = 4194304
+thread var sarlin_pool_heads address = zeroed_bytes(128)
+thread var sarlin_pool_counts address = zeroed_bytes(128)
+
+inline func sarlin_pool_allocate(size uint64) address {
+    local var needed uint64 = size
+    if not target_is("sanitized") {
+        local const class_index uint64 = shift_right(size - 1, 4)
+        if class_index < SARLIN_POOL_CLASSES {
+            local const slot int64 = class_index * 8
+            local const block address = load_address(sarlin_pool_heads, slot)
+            if block != null {
+                store_address(sarlin_pool_heads, slot, load_address(block, 0))
+                store_uint64(sarlin_pool_counts, slot, load_uint64(sarlin_pool_counts, slot) - 1)
+                return block
+            }
+            needed = shift_left(class_index + 1, 4)
+        }
+    }
+    return sarlin_allocate(needed)
+}
+
+inline func sarlin_pool_free(memory address, size uint64) {
+    if not target_is("sanitized") {
+        local const class_index uint64 = shift_right(size - 1, 4)
+        if class_index < SARLIN_POOL_CLASSES {
+            local const slot int64 = class_index * 8
+            local const count uint64 = load_uint64(sarlin_pool_counts, slot)
+            if (count + 1) * shift_left(class_index + 1, 4) <= SARLIN_POOL_CLASS_BYTES {
+                store_address(memory, 0, load_address(sarlin_pool_heads, slot))
+                store_address(sarlin_pool_heads, slot, memory)
+                store_uint64(sarlin_pool_counts, slot, count + 1)
+                return
+            }
+        }
+    }
+    free(memory)
+}
+
+## Gives the blocks this thread keeps back to the system, before the thread ends.
+func sarlin_pool_flush() {
+    local var slot int64 = 0
+    while slot < 128 {
+        local var block address = load_address(sarlin_pool_heads, slot)
+        while block != null {
+            local const next address = load_address(block, 0)
+            free(block)
+            block = next
+        }
+        store_address(sarlin_pool_heads, slot, null)
+        store_uint64(sarlin_pool_counts, slot, 0)
+        slot = slot + 8
+    }
+}

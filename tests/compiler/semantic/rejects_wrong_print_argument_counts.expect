@@ -1,0 +1,4 @@
+test: rejects_wrong_print_argument_counts
+check: fails
+message: function 'print' expects 1 argument(s), but 0 were provided
+message: function 'print' expects 1 argument(s), but 2 were provided

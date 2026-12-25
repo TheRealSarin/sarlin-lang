@@ -1,0 +1,1 @@
+var difficulty int32 = 2 const multiplier int32 = 100 func reward(level int32) int32 { local var result int32 = level * multiplier return result } func main() { difficulty = difficulty + 1 print(reward(difficulty)) }

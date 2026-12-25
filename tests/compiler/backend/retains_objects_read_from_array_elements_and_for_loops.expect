@@ -1,0 +1,4 @@
+test: retains_objects_read_from_array_elements_and_for_loops
+check: ok
+section: define i32 @main
+balance: 0 @sarlin_object_retain( @sarlin_object_release(

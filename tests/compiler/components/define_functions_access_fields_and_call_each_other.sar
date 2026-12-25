@@ -1,0 +1,1 @@
+define Counter { var value int32 = 0 const minimum int32 = 0 func add(amount int32) { value = value + amount } func increment() { add(1) } } func main() {}

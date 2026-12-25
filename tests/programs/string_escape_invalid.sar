@@ -1,0 +1,5 @@
+#### Unknown escape sequences are rejected instead of being kept as text.
+
+func main() {
+    print("C:\data")
+}

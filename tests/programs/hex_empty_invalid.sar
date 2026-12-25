@@ -1,0 +1,6 @@
+#### A hexadecimal literal needs at least one digit after 0x.
+
+func main() {
+    local var value int32 = 0x
+    print(value)
+}

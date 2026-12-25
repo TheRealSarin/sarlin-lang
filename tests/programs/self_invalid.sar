@@ -1,0 +1,24 @@
+#### self is only valid inside class functions.
+
+define Marker {
+    var id int32 = 1
+
+    func me() int32 {
+        return self.id
+    }
+}
+
+class Holder [Marker as Tag] {
+    var first Holder = self
+    var count int32 = 0
+}
+
+var global_value Holder = self
+
+func free_function() {
+    print(self)
+}
+
+func main() {
+    free_function()
+}

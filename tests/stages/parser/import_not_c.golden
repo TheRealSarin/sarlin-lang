@@ -1,0 +1,1 @@
+error 1:10:9-1:14:13 only C headers can be imported, found 'Rust'; write 'external C \"header.h\"'

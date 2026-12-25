@@ -1,0 +1,6 @@
+test: absolute_of_the_smallest_signed_integer_stops_the_program
+build: ok
+exit: nonzero
+error: integer arithmetic overflowed its type
+stdout:
+|127

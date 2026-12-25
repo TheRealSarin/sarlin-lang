@@ -1,0 +1,3 @@
+test: program_array_loop_resize_invalid
+build: fails
+error: 5:9: error: cannot change the size of array 'numbers' while looping through it

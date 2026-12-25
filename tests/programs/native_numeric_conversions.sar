@@ -1,0 +1,24 @@
+var global_decimal float64 = 10
+var global_whole int32 = 9.75
+
+func decimal_from_integer(value int8) float64 {
+    return value
+}
+
+func main() {
+    local var small int8 = 100
+    local var large int64 = small
+    local var unsigned uint16 = large
+    local var decimal float32 = unsigned
+    local var precise float64 = decimal
+    local var whole int32 = 12.75
+
+    print(large)
+    print(unsigned)
+    print(decimal)
+    print(precise)
+    print(whole)
+    print(decimal_from_integer(small))
+    print(global_decimal)
+    print(global_whole)
+}

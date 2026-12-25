@@ -1,0 +1,3 @@
+var value int32 = 1
+#### Too late
+func main() {}

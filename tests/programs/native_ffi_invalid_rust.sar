@@ -1,0 +1,5 @@
+external Rust func broken_rust(value int32) int32
+    this is not valid Rust;
+end external
+
+func main() {}

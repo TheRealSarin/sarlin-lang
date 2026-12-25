@@ -1,0 +1,6 @@
+test: reports_duplicate_functions_globals_and_local_names
+check: fails
+message: global name 'total' is already declared
+message: function 'helper' is already declared
+message: name 'value' is already declared in this scope
+message: name 'bob' is already declared in this scope

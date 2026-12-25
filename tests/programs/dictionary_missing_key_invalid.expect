@@ -1,0 +1,5 @@
+test: program_dictionary_missing_key_invalid
+build: ok
+exit: nonzero
+error: runtime error: key "Alice" does not exist in dictionary
+stdout:

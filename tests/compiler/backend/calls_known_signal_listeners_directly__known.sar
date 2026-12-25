@@ -1,0 +1,1 @@
+signal changed(value int64) func observe(value int64) { print(value) } func main() { changed.connect(observe) emit changed(1) }

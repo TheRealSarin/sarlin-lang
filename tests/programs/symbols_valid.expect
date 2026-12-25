@@ -1,0 +1,5 @@
+test: program_symbols_valid
+build: ok
+exit: 0
+stdout:
+|15

@@ -1,0 +1,13 @@
+test: emits_classes_nested_components_methods_and_constructors
+check: ok
+ir: define ptr @new.Container()
+ir: define void @Value.set(ptr %self, i32 %next.value)
+ir: @Container.descriptor = private unnamed_addr constant
+ir: call ptr @sarlin_object_allocate(ptr @Container.descriptor)
+no-ir: define ptr @new.Wrapper()
+no-ir: @Wrapper.descriptor
+no-ir: @sarlin_object_field
+no-ir: @sarlin_object_component
+section: define i32 @main
+count: 1 @sarlin_object_allocate
+balance: 1 @sarlin_object_retain @sarlin_object_release

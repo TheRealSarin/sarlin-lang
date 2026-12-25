@@ -1,0 +1,5 @@
+test: using_a_null_object_stops_the_program
+build: ok
+exit: nonzero
+error: runtime error: cannot assign field 'value' of null
+stdout:

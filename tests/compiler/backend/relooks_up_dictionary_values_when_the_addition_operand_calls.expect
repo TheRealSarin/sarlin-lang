@@ -1,0 +1,5 @@
+test: relooks_up_dictionary_values_when_the_addition_operand_calls
+check: ok
+section: define void @update
+count: 2 @sarlin_dictionary_get_string(
+count: 0 @sarlin_dictionary_set(

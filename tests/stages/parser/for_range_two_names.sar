@@ -1,0 +1,1 @@
+func main() { for value, position in 0 to 9 {} }

@@ -1,0 +1,4 @@
+func main() {
+    local var text string = "300"
+    print(text.to_int8())
+}

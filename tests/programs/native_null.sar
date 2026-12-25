@@ -1,0 +1,111 @@
+#### Class values may be null; null compares, passes, returns, stores and releases without leaking.
+
+class Node {
+    var value int32 = 0
+    var next Node = null
+}
+
+class Box {
+    var item Node = null
+    var label string = "box"
+}
+
+var global_node Node = null
+
+func make(value int32) Node {
+    local var node Node = Node.new()
+    node.value = value
+    return node
+}
+
+func nothing() Node {
+    return null
+}
+
+func describe(node Node) string {
+    if node == null {
+        return "none"
+    }
+    return "node " + node.value
+}
+
+func length(head Node) int32 {
+    if head == null {
+        return 0
+    }
+    return 1 + length(head.next)
+}
+
+func main() {
+    local var a Node = null
+    print(a == null)
+    print(a != null)
+    print(null == a)
+    print(null == null)
+    print(null != null)
+
+    a = make(4)
+    print(a == null)
+    print(null != a)
+    print(describe(a))
+    print(describe(null))
+    print(describe(nothing()))
+
+    a = null
+    print(describe(a))
+    a = make(9)
+    print(describe(a))
+
+    local var head Node = null
+    local var index int32 = 3
+    while index > 0 {
+        local var node Node = make(index)
+        node.next = head
+        head = node
+        index = index - 1
+    }
+    print(length(head))
+    print(head.value)
+    print(head.next.next.value)
+    print(head.next.next.next == null)
+    head.next.next = null
+    print(length(head))
+    head = null
+    print(length(head))
+
+    local var box Box = Box.new()
+    print(box.item == null)
+    box.item = make(5)
+    print(box.item.value)
+    box.item = null
+    print(box.item == null)
+
+    local var nodes Node[] = [make(1), null, make(3)]
+    print(nodes)
+    print(nodes[1] == null)
+    nodes[0] = null
+    nodes[1] = make(2)
+    print(nodes[0] == null)
+    print(nodes[1].value)
+    local var copy Node[] = nodes.duplicate()
+    local var deep Node[] = nodes.duplicate()
+    print(copy[0] == null)
+    print(deep[0] == null)
+    print(deep[2].value)
+
+    local var lookup dictionary[string, Node] = ["present": make(7) "absent": null]
+    print(lookup["absent"] == null)
+    print(lookup["present"].value)
+    lookup["present"] = null
+    print(lookup["present"] == null)
+    local var lookup_copy dictionary[string, Node] = lookup.duplicate()
+    print(lookup_copy["absent"] == null)
+
+    global_node = make(12)
+    print(global_node.value)
+    global_node = null
+    print(global_node == null)
+
+    local var empty Node[] = [null, null]
+    print(empty)
+}

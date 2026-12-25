@@ -1,0 +1,4 @@
+func main() {
+    local var numbers int32[3] = [10, 20, 30]
+    numbers.add(40)
+}

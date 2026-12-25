@@ -1,0 +1,5 @@
+test: program_deep_duplication
+build: ok
+exit: 0
+stdout:
+|1

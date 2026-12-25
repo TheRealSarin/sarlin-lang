@@ -1,0 +1,37 @@
+var results int64[] = []
+var total int64 = 0
+signal finished(value int64)
+
+func listen(value int64) {
+    print(value)
+}
+
+func compute(value int64) int64 {
+    finished.connect(listen)
+    if value > 1 {
+        print(total)
+    } else if value > 0 {
+        total = 2
+    } else {
+        results.add(value)
+    }
+    for item in results {
+        print(item)
+    }
+    while total < 0 {
+        total = total + 1
+    }
+    return value
+}
+
+func main() {
+    local var jobs job[int64][] = [run compute(1), run compute(2)]
+    local var got int64 = 0
+    together {
+        got = run compute(3)
+    }
+    print(got)
+    for waiting in jobs {
+        print(waiting.wait())
+    }
+}

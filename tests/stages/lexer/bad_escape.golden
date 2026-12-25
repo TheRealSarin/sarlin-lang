@@ -1,0 +1,3 @@
+error 1:24:23 1:26:25 unknown escape sequence '\\d' in string literal; write '\\\\' for a backslash
+error 1:39:38 1:41:40 unknown escape sequence '\\u' in string literal; write '\\\\' for a backslash
+error 1:55:54 1:57:57 unknown escape sequence '\\é' in string literal; write '\\\\' for a backslash

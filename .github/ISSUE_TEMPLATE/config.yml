@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Question or idea
+    url: https://github.com/TheRealSarin/sarlin-lang/discussions
+    about: Ask for help, or talk an idea through.
+  - name: Security problem
+    url: https://github.com/TheRealSarin/sarlin-lang/security/advisories/new
+    about: Report it privately. Do not open a public issue.
+  - name: Package in the Nook
+    url: https://github.com/TheRealSarin/sarlin-nook/issues
+    about: Problems with a listed package or with the package list.

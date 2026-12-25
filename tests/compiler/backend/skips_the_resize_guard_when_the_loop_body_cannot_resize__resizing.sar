@@ -1,0 +1,1 @@
+func grow(values int64[]) { values.add(1) } func main() { local var values int64[] = [1, 2] local var other int64[] = [] for value in values { grow(other) } print(other) }

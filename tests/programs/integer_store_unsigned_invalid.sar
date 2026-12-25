@@ -1,0 +1,5 @@
+func main() {
+    local var top uint64 = 18446744073709551615
+    local var signed int64 = top
+    print(signed)
+}

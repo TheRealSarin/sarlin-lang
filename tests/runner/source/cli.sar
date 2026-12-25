@@ -1,0 +1,188 @@
+#### The command line: help, version, new, and one program's way from source to running; and
+#### the scenarios around C code that need more than one build.
+
+func cli_tests() string[] {
+    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
+}
+
+func run_cli_test(setting Setting, name string, results Results) {
+    local var workspace Workspace = new_workspace(setting, "cli")
+    results.begin(name)
+    if name == "help_and_version_are_available" {
+        help_and_version(setting, workspace, results)
+    } else if name == "checks_builds_and_runs_a_source_file" {
+        lifecycle(setting, workspace, results)
+    } else if name == "creates_a_project_that_can_be_checked" {
+        new_project(setting, workspace, results)
+    } else if name == "emit_llvm_writes_ir_that_clang_accepts" {
+        emitted_llvm(setting, workspace, results)
+    } else if name == "invalid_utf8_bytes_do_not_become_text" {
+        invalid_utf8(setting, workspace, results)
+    } else if name == "projects_include_header_folders_and_link_native_files" {
+        linked_project(setting, workspace, results)
+    } else if name == "packages_build_native_sources_once_and_rebuild_when_headers_change" {
+        native_project(setting, workspace, results)
+    } else {
+        results.fail("unknown test")
+    }
+}
+
+func compile(setting Setting, workspace Workspace, arguments string[]) Output {
+    return workspace.capture(Command.new(program: setting.compiler arguments: arguments.duplicate() folder: workspace.root))
+}
+
+func help_and_version(setting Setting, workspace Workspace, results Results) {
+    local const help Output = compile(setting, workspace, ["--help"])
+    results.expect(help.code == 0, help.err)
+    local const commands string[] = ["new", "check", "build", "run", "add", "remove", "update", "collisions", "package-search", "package-info", "package-list", "upgrade", "help"]
+    for command in commands {
+        local var described bool = false
+        for line in lines_of(help.out) {
+            local const text string = line.trim()
+            if text.starts_with(command + " ") and text.length > command.length + 20 {
+                described = true
+            }
+        }
+        results.expect(described, "help does not describe " + command)
+    }
+    local const options string[] = ["--debug", "--output", "--check", "--emit-llvm", "--help", "--version", setting.version]
+    for option in options {
+        results.holds(help.out, option)
+    }
+    local const version Output = compile(setting, workspace, ["--version"])
+    results.expect(version.code == 0, version.err)
+    results.equal(version.out, "sarlin " + setting.version + "\n")
+}
+
+func lifecycle(setting Setting, workspace Workspace, results Results) {
+    local const source string = workspace.folder("hello.sar")
+    write_file(source, "func main() {\n    print(\"hello from cli\")\n}\n")
+    local const checked Output = compile(setting, workspace, ["check", source])
+    results.expect(checked.code == 0, checked.err)
+    results.holds(checked.out, "checked")
+    local const executable string = workspace.folder(program_name("custom-hello"))
+    local const built Output = compile(setting, workspace, ["build", source, "--debug", "--output", executable])
+    results.expect(built.code == 0, built.err)
+    results.expect(file.exists(executable), executable + " was not built")
+    local const ran Output = compile(setting, workspace, ["run", source])
+    results.expect(ran.code == 0, ran.err)
+    results.holds(ran.out, "hello from cli")
+}
+
+func new_project(setting Setting, workspace Workspace, results Results) {
+    local const created Output = compile(setting, workspace, ["new", "CLI Project"])
+    results.expect(created.code == 0, created.err)
+    local const project string = workspace.folder("cli_project")
+    results.expect(file.exists(join_path(project, "sarlin.project")), "no sarlin.project")
+    results.expect(file.exists(join_path(project, "source/main.sar")), "no source/main.sar")
+    local const checked Output = compile(setting, workspace, ["check", project])
+    results.expect(checked.code == 0, checked.err)
+}
+
+func emitted_llvm(setting Setting, workspace Workspace, results Results) {
+    write_file(workspace.folder("hello.sar"), "func main() {\n    print(\"hello from IR\")\n}\n")
+    local const named Output = compile(setting, workspace, ["build", "hello.sar", "--emit-llvm", "-o", "named.ll"])
+    results.expect(named.code == 0, named.err)
+    results.holds(read_file(workspace.folder("named.ll")), "define i32 @main()")
+    # The runtime is part of the IR, so clang needs only the system's libraries.
+    local var arguments string[] = ["-Wno-override-module", "named.ll", "-o", program_name("named")]
+    if on_windows() {
+        arguments.add("-lws2_32")
+    } else {
+        arguments.add("-lm")
+        arguments.add("-pthread")
+    }
+    local const linked Output = workspace.capture(Command.new(program: "clang" arguments: arguments folder: workspace.root))
+    results.expect(linked.code == 0, linked.err)
+    if linked.code == 0 {
+        results.equal(workspace.capture(Command.new(program: workspace.folder(program_name("named")) folder: workspace.root)).out, "hello from IR\n")
+    }
+    failed(compile(setting, workspace, ["run", "hello.sar", "--emit-llvm"]), results)
+    failed(compile(setting, workspace, ["check", "hello.sar", "--emit-llvm"]), results)
+}
+
+func invalid_utf8(setting Setting, workspace Workspace, results Results) {
+    ensure_folder(workspace.folder("build"))
+    local const executable string = workspace.folder(program_name("utf8"))
+    local const built Output = compile(setting, workspace, ["build", join_path(setting.work, "programs/bytes_utf8_invalid.sar"), "-o", executable])
+    if built.code != 0 {
+        results.fail(built.err)
+        return
+    }
+    local const input string = workspace.folder("build/bytes_utf8_case.bin")
+    local const cases uint8[][] = [[104, 105, 255], [192, 128], [97, 237, 160, 128], [244, 144, 128, 128], [97, 98, 226, 130], [128], [224, 128, 128]]
+    local const positions int64[] = [2, 0, 1, 0, 2, 0, 0]
+    local var index int64 = 0
+    while index < cases.length {
+        file.write_bytes(input, cases[index])
+        local const output Output = workspace.capture(Command.new(program: executable folder: workspace.root))
+        results.expect(output.code != 0, "case " + index + " must not convert")
+        results.equal(output.out, "" + cases[index].length + "\n")
+        results.holds(output.err, "runtime error: bytes are not valid UTF-8 at position " + positions[index])
+        index = index + 1
+    }
+    file.write_bytes(input, "valid ✓".to_bytes())
+    local const output Output = workspace.capture(Command.new(program: executable folder: workspace.root))
+    results.expect(output.code == 0, output.err)
+    results.equal(output.out, "9\nvalid ✓\nunreachable\n")
+}
+
+func linked_project(setting Setting, workspace Workspace, results Results) {
+    local const project string = workspace.folder("project")
+    write_linking_project(project)
+    local const object Output = workspace.capture(Command.new(program: "clang" arguments: ["-c", "native/src/counter.c", "-o", "native/counter.o"] folder: project))
+    results.expect(object.code == 0, "the native object did not compile: " + object.err)
+    local const output Output = compile(setting, workspace, ["run", project])
+    results.expect(output.code == 0, "project failed: " + output.err)
+    results.equal(without_first_line(output.out), "3\nlinked counter\n")
+}
+
+func without_first_line(text string) string {
+    local var lines string[] = lines_of(text)
+    if lines.is_empty() {
+        return ""
+    }
+    lines.remove_at(0)
+    return join_lines(lines)
+}
+
+func run_native_project(setting Setting, workspace Workspace, results Results) string {
+    local const output Output = workspace.capture(Command.new(program: setting.compiler arguments: ["run", workspace.folder("project")] folder: workspace.root variables: ["SARLIN_NATIVE_CACHE", workspace.folder("cache")]))
+    results.expect(output.code == 0, "project failed: " + output.err)
+    return without_first_line(output.out)
+}
+
+func object_names(folder string) string[] {
+    local var names string[] = []
+    if directory.exists(folder) {
+        for name in directory.list(folder) {
+            if name.ends_with(".o") {
+                names.add(name)
+            }
+        }
+    }
+    return names
+}
+
+func native_project(setting Setting, workspace Workspace, results Results) {
+    write_native_project(workspace.folder("project"))
+    results.equal(run_native_project(setting, workspace, results), "42\nbuilt\n")
+    local const cache string = workspace.folder("cache")
+    local const first string[] = object_names(cache)
+    results.expect(first.length == 2, "each native source must be cached once, found " + first.length)
+    # A cached object that is used again is not written again, so bytes added to it stay.
+    local var sizes uint64[] = []
+    for name in first {
+        file.append(join_path(cache, name), "mark")
+        sizes.add(file.size(join_path(cache, name)))
+    }
+    results.equal(run_native_project(setting, workspace, results), "42\nbuilt\n")
+    results.expect(object_names(cache) == first, "an unchanged build must reuse the cached objects")
+    local var index int64 = 0
+    while index < first.length {
+        results.expect(file.size(join_path(cache, first[index])) == sizes[index], "an unchanged build must not write " + first[index] + " again")
+        index = index + 1
+    }
+    write_file(workspace.folder("project/native/include/settings.h"), "#define COUNTER_STEP 5\n")
+    results.equal(run_native_project(setting, workspace, results), "50\nbuilt\n")
+}

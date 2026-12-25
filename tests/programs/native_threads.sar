@@ -1,0 +1,60 @@
+#### run starts a function on a thread, job.wait() collects it, together runs borrowed work in parallel.
+
+class Report {
+    var label string = ""
+    var values int64[] = []
+}
+
+func total(values int64[]) int64 {
+    local var sum int64 = 0
+    for value in values {
+        sum = sum + value
+    }
+    return sum
+}
+
+func build(name string, count int64) Report {
+    local var report Report = Report.new(label: name)
+    local var index int64 = 0
+    while index < count {
+        report.values.add(index)
+        index = index + 1
+    }
+    return report
+}
+
+func shout(take words string[]) {
+    words.add("done")
+}
+
+func main() {
+    local var data int64[] = [1, 2, 3, 4]
+    local var job job[int64] = run total(data)
+    print(job.wait())
+
+    local var jobs job[Report][] = []
+    local var round int64 = 0
+    while round < 4 {
+        jobs.add(run build("part " + round, round * 1000))
+        round = round + 1
+    }
+    for part in jobs {
+        local var report Report = part.wait()
+        print(report.label + ": " + total(report.values))
+    }
+
+    local var left int64[] = [1, 2, 3]
+    local var right int64[] = [10, 20]
+    local var left_sum int64 = 0
+    local var right_sum int64 = 0
+    together {
+        left_sum = run total(left)
+        right_sum = run total(right)
+        run shout(["a"])
+    }
+    print(left_sum + right_sum)
+    print(left)
+
+    local var forgotten job[Report] = run build("unused", 10)
+    local var quiet job = run shout(["x"])
+}

@@ -1,0 +1,3 @@
+external 5 func work()
+    x
+end external

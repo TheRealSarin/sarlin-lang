@@ -1,0 +1,1 @@
+func main() { local var player Player = Player.new(name: "Bob") print(player.name) print(player.health.current) }

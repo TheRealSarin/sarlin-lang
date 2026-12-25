@@ -1,0 +1,5 @@
+test: hoists_loop_allocations_to_the_function_entry
+check: ok
+section: define i32 @main
+after: br label %while.condition
+no-ir: alloca

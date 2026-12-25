@@ -1,0 +1,11 @@
+100644 blob d508cf756344aaf9123c531122a9d2d410c4ecfa       5	.github/workflows/new.yml
+100644 blob c70256854d6f76b52b574043138cc7819c9a6308    6240	big.txt
+120000 blob 3594e94c04db171e2767224db355f514b13715c5      11	link
+100755 blob 45b983be36b73c0788dc9cbcb76cbb80fc7bb057       3	na`me|x
+100644 blob 587be6b4c3f93f93c489c0111bba5596147a26cb       2	old.txt
+100644 blob 6d1a0d47b7f73eacb962f3711df06b21ed11f7ca       7	source/fast.c
+100644 blob c9f8afde07e99c1a46a8d151f9392e65bf67b8f8      31	source/main.sar
+100644 blob 8352675d67aed6625ece79af41c27fdb4ee2e867       3	tests/data.bin
+100644 blob aa860abb474c16b64e6a58a44d70206090fc2c56       9	tests/logo.png
+100644 blob b87b671fb0fc4643fb4f24d39f5f5a0f82e3c1e2      13	tests/programs/x.h
+100644 blob 45b983be36b73c0788dc9cbcb76cbb80fc7bb057       3	"t\303\251.txt"

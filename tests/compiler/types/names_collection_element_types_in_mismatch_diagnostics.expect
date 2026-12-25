@@ -1,0 +1,5 @@
+test: names_collection_element_types_in_mismatch_diagnostics
+check: fails
+message: expected 'int32[]', found 'string[]'
+message: expected 'int32[]', found 'int32[][]'
+message: expected 'dictionary[string, string]', found 'dictionary[string, int32]'

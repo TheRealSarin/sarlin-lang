@@ -1,0 +1,4 @@
+func main() {
+    local var values int8[] = JSON.parse("[128]")
+    print(values)
+}

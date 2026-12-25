@@ -1,0 +1,143 @@
+## TextBuilder: an object that holds the string being built. Compiled programs add to it
+## directly while there is room.
+
+const sarlin_text_builder_offsets address = constant_data(0)
+const sarlin_text_builder_kinds address = constant_data(10)
+const sarlin_text_builder_descriptor address = constant_data(1, 8, sarlin_text_builder_offsets, sarlin_text_builder_kinds)
+
+## The most bytes a string can hold: its header and zero byte must still be counted.
+const SARLIN_TEXT_LIMIT uint64 = 18446744073709551574
+
+never func sarlin_text_builder_negative(what address, amount int64) {
+    sarlin_error_text(text_address("runtime error: TextBuilder "))
+    sarlin_error_text(what)
+    sarlin_error_text(text_address(" cannot be negative, found "))
+    sarlin_error_signed(amount)
+    sarlin_error_end()
+}
+
+## An empty string with room for capacity bytes.
+func sarlin_text_allocate(capacity uint64) address {
+    if capacity > SARLIN_TEXT_LIMIT {
+        sarlin_out_of_memory(capacity)
+    }
+    local const text address = sarlin_allocate(SARLIN_STRING_SIZE + capacity + 1)
+    store_address(text, SARLIN_STRING_DATA, address_add(text, SARLIN_STRING_SIZE))
+    store_uint64(text, SARLIN_STRING_REFERENCES, 1)
+    store_uint64(text, SARLIN_STRING_LENGTH, 0)
+    store_uint64(text, SARLIN_STRING_HASH, 0)
+    store_uint64(text, SARLIN_STRING_CAPACITY, capacity)
+    store_uint8(text, SARLIN_STRING_SIZE, 0)
+    return text
+}
+
+func sarlin_text_builder_new(capacity int64) address {
+    if capacity < 0 {
+        sarlin_text_builder_negative(text_address("capacity"), capacity)
+    }
+    local const builder address = sarlin_object_allocate(sarlin_text_builder_descriptor)
+    local var buffer address = null
+    if capacity != 0 {
+        buffer = sarlin_text_allocate(capacity)
+    }
+    store_address(builder, SARLIN_BUILDER_BUFFER, buffer)
+    return builder
+}
+
+## Gives the builder a buffer of its own with room for extra more bytes, and exactly that
+## when exact is set.
+cold func sarlin_text_builder_make_room(builder address, extra uint64, exact bool) address {
+    local const buffer address = load_address(builder, SARLIN_BUILDER_BUFFER)
+    local var length uint64 = 0
+    local var capacity uint64 = 0
+    local var owned bool = false
+    if buffer != null {
+        length = load_uint64(buffer, SARLIN_STRING_LENGTH)
+        capacity = load_uint64(buffer, SARLIN_STRING_CAPACITY)
+        owned = load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1
+    }
+    if extra > SARLIN_TEXT_LIMIT - length {
+        sarlin_out_of_memory(extra)
+    }
+    local const needed uint64 = length + extra
+    if owned and capacity >= needed {
+        return buffer
+    }
+    local var target uint64 = needed
+    if not exact and capacity <= SARLIN_TEXT_LIMIT / 2 {
+        local var grown uint64 = 16
+        if capacity >= 16 {
+            grown = capacity + capacity / 2
+        }
+        if grown > target {
+            target = grown
+        }
+    }
+    if owned {
+        local const moved address = sarlin_reallocate(buffer, SARLIN_STRING_SIZE + target + 1)
+        store_address(moved, SARLIN_STRING_DATA, address_add(moved, SARLIN_STRING_SIZE))
+        store_uint64(moved, SARLIN_STRING_CAPACITY, target)
+        store_address(builder, SARLIN_BUILDER_BUFFER, moved)
+        return moved
+    }
+    local const copy address = sarlin_text_allocate(target)
+    if buffer != null {
+        memory_copy(address_add(copy, SARLIN_STRING_SIZE), load_address(buffer, SARLIN_STRING_DATA), length)
+        store_uint64(copy, SARLIN_STRING_LENGTH, length)
+        store_uint8(copy, SARLIN_STRING_SIZE + length, 0)
+        sarlin_string_release(buffer)
+    }
+    store_address(builder, SARLIN_BUILDER_BUFFER, copy)
+    return copy
+}
+
+## The builder's buffer when it is its own and has room for count more bytes, or a new one.
+inline func sarlin_text_builder_room(builder address, count uint64) address {
+    local const buffer address = load_address(builder, SARLIN_BUILDER_BUFFER)
+    if buffer != null and load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1 and load_uint64(buffer, SARLIN_STRING_CAPACITY) - load_uint64(buffer, SARLIN_STRING_LENGTH) >= count {
+        return buffer
+    }
+    return sarlin_text_builder_make_room(builder, count, false)
+}
+
+inline func sarlin_text_builder_add(builder address, text address) {
+    local const count uint64 = load_uint64(text, SARLIN_STRING_LENGTH)
+    local const buffer address = sarlin_text_builder_room(builder, count)
+    local const length uint64 = load_uint64(buffer, SARLIN_STRING_LENGTH)
+    sarlin_copy_bytes(address_add(buffer, SARLIN_STRING_SIZE + length), load_address(text, SARLIN_STRING_DATA), count)
+    store_uint64(buffer, SARLIN_STRING_LENGTH, length + count)
+}
+
+func sarlin_text_builder_add_line(builder address, text address) {
+    local const count uint64 = load_uint64(text, SARLIN_STRING_LENGTH)
+    if count == SARLIN_IMMORTAL {
+        sarlin_out_of_memory(count)
+    }
+    local const buffer address = sarlin_text_builder_room(builder, count + 1)
+    local const length uint64 = load_uint64(buffer, SARLIN_STRING_LENGTH)
+    local const target address = address_add(buffer, SARLIN_STRING_SIZE + length)
+    memory_copy(target, load_address(text, SARLIN_STRING_DATA), count)
+    store_uint8(target, count, 10)
+    store_uint64(buffer, SARLIN_STRING_LENGTH, length + count + 1)
+}
+
+func sarlin_text_builder_reserve(builder address, amount int64) {
+    if amount < 0 {
+        sarlin_text_builder_negative(text_address("reserve amount"), amount)
+    }
+    sarlin_text_builder_make_room(builder, amount, true)
+}
+
+func sarlin_text_builder_build(builder address) address {
+    local const buffer address = load_address(builder, SARLIN_BUILDER_BUFFER)
+    if buffer == null {
+        return sarlin_text_allocate(0)
+    }
+    store_uint8(buffer, SARLIN_STRING_SIZE + load_int64(buffer, SARLIN_STRING_LENGTH), 0)
+    if load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1 {
+        store_address(builder, SARLIN_BUILDER_BUFFER, null)
+        return buffer
+    }
+    sarlin_string_retain(buffer)
+    return buffer
+}

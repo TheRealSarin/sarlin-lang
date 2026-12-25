@@ -1,0 +1,14 @@
+test: and_or_skip_their_right_side_once_the_answer_is_known
+build: ok
+exit: 0
+stdout:
+|guarded
+|false
+|true
+|false
+|true
+|called
+|false
+|called
+|true
+|true

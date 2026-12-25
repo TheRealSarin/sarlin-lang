@@ -1,0 +1,29 @@
+func main() {
+    local var numbers int32[] = [20, 30, 40]
+
+    print(numbers.length)
+    print(numbers.contains(20))
+    print(numbers.is_empty())
+
+    numbers.add(50)
+    numbers.insert(1, 25)
+    numbers.remove_at(-1)
+    print(numbers)
+
+    local var copy int32[] = numbers.duplicate()
+    copy[0] = 99
+    print(numbers)
+    print(copy)
+    print(numbers == copy)
+    print(numbers != copy)
+
+    local var nested int32[][] = [[1], [2]]
+    local var deep int32[][] = nested.duplicate()
+    deep[0][0] = 7
+    print(nested)
+    print(deep)
+
+    numbers.clear()
+    print(numbers)
+    print(numbers.is_empty())
+}

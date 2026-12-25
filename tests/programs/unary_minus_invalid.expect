@@ -1,0 +1,5 @@
+test: unary_minus_rejects_non_numeric_operands
+build: fails
+error: unary '-' requires a numeric operand, found 'bool'
+error: unary '-' requires a numeric operand, found 'string'
+error: unary '-' requires a numeric operand, found 'array'

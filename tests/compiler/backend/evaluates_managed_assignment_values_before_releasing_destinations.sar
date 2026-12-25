@@ -1,0 +1,1 @@
+class Box { var name string = "start" } func grow(words string[]) string { words.add("new") return words[0] + "!" } func main() { local var box Box = Box.new() box.name = box.name + "!" local var words string[] = ["old"] words[0] = grow(words) }

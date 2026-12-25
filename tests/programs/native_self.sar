@@ -1,0 +1,68 @@
+#### self is the current class object; it can be read, compared and borrowed, but not moved.
+
+class Counter {
+    var count int32 = 0
+    var label string = "counter"
+    var partner Counter = null
+
+    func add(amount int32) {
+        count = count + amount
+    }
+
+    func bump() {
+        self.count = self.count + 10
+    }
+
+    func get() int32 {
+        return self.count
+    }
+
+    func is_same(other Counter) bool {
+        return other == self
+    }
+
+    func adopt(take other Counter) {
+        self.partner = other
+    }
+
+    func peek() int32 {
+        return self.get() + count
+    }
+
+    func has_partner() bool {
+        return self.partner != null
+    }
+
+    func twin() Counter {
+        return self.duplicate()
+    }
+}
+
+func touch(counter Counter) {
+    counter.count = counter.count + 100
+}
+
+func main() {
+    local var counter Counter = Counter.new()
+    counter.add(1)
+    counter.add(2)
+    counter.bump()
+    counter.add(3)
+    print(counter.count)
+    print(counter.get())
+    print(counter.is_same(counter))
+
+    local var other Counter = Counter.new()
+    print(counter.is_same(other))
+    print(counter.peek())
+
+    counter.adopt(other)
+    print(counter.has_partner())
+    print(counter.partner.count)
+
+    local var copy Counter = counter.twin()
+    touch(copy)
+    print(counter.count)
+    print(copy.count)
+    print(copy.partner == counter.partner)
+}

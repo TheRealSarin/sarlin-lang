@@ -1,0 +1,4 @@
+test: calls_known_signal_listeners_directly
+check: ok
+ir: icmp eq ptr %
+ir: call void @observe(i64 1)

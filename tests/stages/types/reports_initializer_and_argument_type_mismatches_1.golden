@@ -1,0 +1,2 @@
+error 1:68:67-1:75:74 expected 'int32', found 'string'
+error 1:83:82-1:89:88 expected 'int16', found 'string'

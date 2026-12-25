@@ -1,0 +1,1 @@
+error 1:20:19-1:21:20 assignment is not allowed inside an if condition. Use '==' to compare values

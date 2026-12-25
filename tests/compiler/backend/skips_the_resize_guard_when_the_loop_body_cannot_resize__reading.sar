@@ -1,0 +1,1 @@
+func main() { local var values int64[] = [1, 2] local var total int64 = 0 for value in values { total = total + value } print(total) }

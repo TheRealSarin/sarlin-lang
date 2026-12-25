@@ -1,0 +1,1 @@
+func update(counts dictionary[string, int64], name string, step int64) { counts[name] = counts[name] + step * 2 } func main() { local var counts dictionary[string, int64] = ["A": 0] update(counts, "A", 1) }

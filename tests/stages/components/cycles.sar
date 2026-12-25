@@ -1,0 +1,7 @@
+define A [B] { var a int32 = 0 }
+define B [C] { var b int32 = 0 }
+define C [A] { var c int32 = 0 }
+define D [D] { var d int32 = 0 }
+define E [A F] { var e int32 = 0 }
+define F { var f int32 = 0 }
+func main() {}

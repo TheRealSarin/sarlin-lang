@@ -1,0 +1,1 @@
+func main() { print(score) } var score int32 = 100

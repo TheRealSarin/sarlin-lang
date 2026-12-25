@@ -1,0 +1,6 @@
+func main() {
+    local var health int32 = 100
+    if health = 0 {
+        print(health)
+    }
+}

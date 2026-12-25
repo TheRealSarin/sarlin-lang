@@ -1,0 +1,6 @@
+test: using_a_null_object_stops_the_program
+build: ok
+exit: nonzero
+error: runtime error: cannot call method 'show' on null
+stdout:
+|5

@@ -1,0 +1,1 @@
+var multiplier int32 = 2 func calculate(value int32) int32 { return value * multiplier } func main() { local var result int32 = calculate(21) print(result) }

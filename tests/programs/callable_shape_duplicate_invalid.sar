@@ -1,0 +1,8 @@
+callable Action(value int32) int32
+callable Action(value string)
+class Action {
+    var value int32 = 1
+}
+
+func main() {
+}

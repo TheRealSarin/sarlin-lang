@@ -1,0 +1,3 @@
+test: rejects_assignment_to_constants
+check: fails
+first: cannot assign to constant 'limit'

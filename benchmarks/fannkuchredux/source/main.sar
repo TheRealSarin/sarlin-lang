@@ -1,0 +1,126 @@
+#### Benchmarks Game fannkuch-redux: count pancake flips over every permutation, in blocks across threads.
+
+const BLOCKS int64 = 48
+
+func count_block(size int64, start int64, finish int64) int64[] {
+    local var factorial int64[] = [1]
+    local var index int64 = 1
+    while index <= size {
+        factorial.add(factorial[index - 1] * index)
+        index = index + 1
+    }
+    local var perm int64[] = []
+    local var count int64[] = []
+    local var work int64[] = []
+    index = 0
+    while index < size {
+        perm.add(index)
+        count.add(0)
+        work.add(0)
+        index = index + 1
+    }
+    local var remainder int64 = start
+    local var level int64 = size - 1
+    while level > 0 {
+        local var digit int64 = remainder / factorial[level]
+        remainder = remainder % factorial[level]
+        count[level] = digit
+        local var position int64 = 0
+        while position <= level {
+            work[position] = perm[(position + digit) % (level + 1)]
+            position = position + 1
+        }
+        position = 0
+        while position <= level {
+            perm[position] = work[position]
+            position = position + 1
+        }
+        level = level - 1
+    }
+
+    local var checksum int64 = 0
+    local var most int64 = 0
+    local var current int64 = start
+    while current < finish {
+        local var first int64 = perm[0]
+        if first != 0 {
+            local var copy int64 = 1
+            while copy < size {
+                work[copy] = perm[copy]
+                copy = copy + 1
+            }
+            local var flips int64 = 1
+            local var top int64 = first
+            local var next int64 = work[top]
+            while next != 0 {
+                work[top] = top
+                local var low int64 = 1
+                local var high int64 = top - 1
+                while low < high {
+                    local var saved int64 = work[low]
+                    work[low] = work[high]
+                    work[high] = saved
+                    low = low + 1
+                    high = high - 1
+                }
+                top = next
+                next = work[top]
+                flips = flips + 1
+            }
+            if flips > most {
+                most = flips
+            }
+            if current % 2 == 0 {
+                checksum = checksum + flips
+            } else {
+                checksum = checksum - flips
+            }
+        }
+
+        local var step int64 = 1
+        while step < size {
+            local var head int64 = perm[0]
+            local var shift int64 = 0
+            while shift < step {
+                perm[shift] = perm[shift + 1]
+                shift = shift + 1
+            }
+            perm[step] = head
+            count[step] = count[step] + 1
+            if count[step] <= step {
+                break
+            }
+            count[step] = 0
+            step = step + 1
+        }
+        current = current + 1
+    }
+    return [checksum, most]
+}
+
+func main() {
+    local var size int64 = system.arguments()[0].to_int64()
+    local var total int64 = 1
+    local var index int64 = 2
+    while index <= size {
+        total = total * index
+        index = index + 1
+    }
+    local var jobs job[int64[]][] = []
+    local var block int64 = 0
+    while block < BLOCKS {
+        jobs.add(run count_block(size, total * block / BLOCKS, total * (block + 1) / BLOCKS))
+        block = block + 1
+    }
+    local var checksum int64 = 0
+    local var most int64 = 0
+    for job in jobs {
+        local var result int64[] = job.wait()
+        checksum = checksum + result[0]
+        if result[1] > most {
+            most = result[1]
+        }
+    }
+    print(checksum)
+    print("Pfannkuchen(" + size + ") = " + most)
+}

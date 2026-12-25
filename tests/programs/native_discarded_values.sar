@@ -1,0 +1,51 @@
+#### Managed values produced by statement expressions must be released, not leaked.
+
+class Item {
+    var value int32 = 1
+}
+
+func text() string {
+    return "text"
+}
+
+func items() Item[] {
+    return [Item.new()]
+}
+
+func lookup() dictionary[string, int32] {
+    return ["a": 1]
+}
+
+func item() Item {
+    return Item.new()
+}
+
+func borrowed_name(box Item) int32 {
+    return box.value
+}
+
+func main() {
+    local var source string = "hello"
+    local var numbers int32[] = [1, 2, 3]
+    local var pairs dictionary[string, int32] = ["a": 1]
+    local var held Item = Item.new()
+    local var index int32 = 0
+
+    while index < 2000 {
+        text()
+        items()
+        lookup()
+        item()
+        source.to_upper()
+        numbers.duplicate()
+        pairs.keys()
+        pairs.values()
+        borrowed_name(held)
+        index = index + 1
+    }
+
+    print(source)
+    print(numbers)
+    print(pairs)
+    print(held.value)
+}

@@ -1,0 +1,1 @@
+define Value { var amount int32 = 0 } class Container [Value as Data Value as Data { missing = 1 }] {} func main() {}

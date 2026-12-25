@@ -1,0 +1,1 @@
+define Value { var amount int32 = 0 } class Container [Value] {} func main() { local var item Container = Container.new() item.value.missing() Value.new() }

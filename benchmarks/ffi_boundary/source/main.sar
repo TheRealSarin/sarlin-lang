@@ -1,0 +1,27 @@
+#### Embedded C, Cpp, and Rust call-boundary benchmark.
+
+external C func step_c(value uint64) uint64
+    return value * 1664525u + 1013904223u;
+end external
+
+external Cpp func step_cpp(value uint64) uint64
+    return value * 1103515245ULL + 12345ULL;
+end external
+
+external Rust func step_rust(value uint64) uint64
+    return value.wrapping_mul(6364136223846793005).wrapping_add(1);
+end external
+
+func main() {
+    local var round uint64 = 0
+    local var state uint64 = 17
+
+    while round < 200000000 {
+        state = step_c(state)
+        state = step_cpp(state)
+        state = step_rust(state)
+        round = round + 1
+    }
+
+    print(state)
+}

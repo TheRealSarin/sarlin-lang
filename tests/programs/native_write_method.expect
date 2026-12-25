@@ -1,0 +1,7 @@
+test: a_class_write_method_takes_precedence_inside_the_class
+build: ok
+exit: 0
+stdout:
+|log: entry
+|log: direct
+|2

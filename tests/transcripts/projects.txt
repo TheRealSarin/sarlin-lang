@@ -1,0 +1,147 @@
+# A project of several files, with a problem in the second one.
+write project/sarlin.project
+> name: project
+> entry: source/main.sar
+> language: 1
+write project/source/main.sar
+> func main() {
+>     print(double(21))
+> }
+write project/source/parts/double.sar
+> func double(number int32) int32 {
+>     return number * 2
+> }
+$ project
+| checked 0 define(s), 0 class(es), 2 top-level function(s), and 0 external function(s)
+= 0
+$ check project/source/main.sar
+| checked 0 define(s), 0 class(es), 2 top-level function(s), and 0 external function(s)
+= 0
+$ check project/sarlin.project
+| checked 0 define(s), 0 class(es), 2 top-level function(s), and 0 external function(s)
+= 0
+$ build project -o program
+| built native executable: program
+= 0
+% program
+| 42
+= 0
+write project/source/parts/double.sar
+> func double(number int32) int32 {
+>     return "two"
+> }
+$ project
+! project/source/parts/double.sar:2:12: error: expected 'int32', found 'string'
+= 1
+
+# Each file is read on its own: a file comment opens any file, and a comment left open
+# ends with its file.
+write project/source/parts/double.sar
+> #### Doubles numbers.
+> func double(number int32) int32 {
+>     return number * 2
+> }
+$ project
+| checked 0 define(s), 0 class(es), 2 top-level function(s), and 0 external function(s)
+= 0
+write project/source/parts/double.sar
+> func double(number int32) int32 {
+>     return number * 2
+> }
+> ### never closed
+$ project
+! project/source/parts/double.sar:4:1: error: multiline comment opening '###' must appear on its own line
+= 1
+
+# Projects whose settings are missing or wrong.
+write empty/notes.txt
+> nothing here
+$ empty
+! empty: error: no sarlin.project found in 'empty'; run this inside a project folder or pass one, and create a project with 'sarlin new <name>'
+= 1
+write broken/notes.txt
+> nothing here
+write broken/sarlin.project
+> name: broken
+$ broken
+! broken: error: sarlin.project must set 'entry'
+= 1
+write broken/sarlin.project
+> name: broken
+> entry: source/main.sar
+> language: 9
+$ broken
+! broken: error: this project needs Sarlin language version 9, but this compiler supports version 1; update Sarlin
+= 1
+write broken/sarlin.project
+> name: broken
+> entry: source/main.sar
+> language: one
+$ broken
+! broken: error: sarlin.project line 3: 'language' must be a whole number
+= 1
+write broken/sarlin.project
+> name broken
+$ broken
+! broken: error: sarlin.project line 1: expected 'key: value'
+= 1
+write broken/sarlin.project
+> name:
+$ broken
+! broken: error: sarlin.project line 1: 'name' has no value
+= 1
+write broken/sarlin.project
+> name: broken
+> entry: source/main.sar
+> colour: red
+$ broken
+! broken: error: sarlin.project line 3: unknown setting 'colour'; expected 'name', 'entry', 'language', 'require', 'include', 'link', 'native' or 'macro'
+= 1
+write broken/sarlin.project
+> name: broken
+> entry: source/main.sar
+$ broken
+! broken: error: project must contain a 'broken/source' folder
+= 1
+write broken/source/other.sar
+> func other() {
+> }
+$ broken
+! broken: error: sarlin.project names entry 'source/main.sar', but that file is not in 'broken/source'
+= 1
+
+# Classes, components and dictionaries shared between files without imports.
+write project_wide_types/sarlin.project
+> name: Project Wide Types
+> entry: source/main.sar
+write project_wide_types/source/main.sar
+> func main() {
+>     local var player Player = Player.new(name: "Bob")
+>     player.damage(25)
+>
+>     print(player.name)
+>     print(player.health_component.current)
+> }
+write project_wide_types/source/player.sar
+> class Player [HealthComponent] {
+>     var name string = "Unknown"
+>
+>     func damage(amount int32) {
+>         health_component.current = health_component.current - amount
+>     }
+> }
+write project_wide_types/source/health_component.sar
+> define HealthComponent {
+>     var current int32 = 100
+>     const minimum int32 = 0
+> }
+$ check project_wide_types
+| checked 1 define(s), 1 class(es), 1 top-level function(s), and 0 external function(s)
+= 0
+$ build project_wide_types -o program
+| built native executable: program
+= 0
+% program
+| Bob
+| 75
+= 0

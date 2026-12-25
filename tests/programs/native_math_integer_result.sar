@@ -1,0 +1,13 @@
+#### Rounding into an integer variable converts the float result and keeps float64 precision.
+
+func main() {
+    local var magnitude float64 = 0.16907516382852447
+    local var scaled int64 = round(magnitude * 1000000000.0)
+    print(scaled)
+    local var up int32 = round_up(2.25)
+    print(up)
+    local var down int64 = round_down(-2.25)
+    print(down)
+    local var root int64 = square_root(1000000000000.0)
+    print(root)
+}

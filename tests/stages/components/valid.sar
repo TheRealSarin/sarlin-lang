@@ -1,0 +1,20 @@
+define Value { var amount int32 = 0 }
+define Wrapper [Value as InnerValue] { const enabled bool = true }
+class Container [Wrapper as MainWrapper { enabled = false }] {
+    var name string = "Container"
+}
+class Item { var kind int32 = 0 }
+class Bag {
+    var items Item[] = []
+    var count int64 = 0
+    func fill() {
+        while count < 3 {
+            local const kind int32 = 1
+            if kind > 0 { local const item Item = Item.new(kind: kind) items.add(item) }
+            else { local const item Item = Item.new() items.add(item) }
+            for value in items { local const seen int32 = value.kind print(seen) }
+            count = count + 1
+        }
+    }
+}
+func main() { local var bag Bag = Bag.new() bag.fill() }

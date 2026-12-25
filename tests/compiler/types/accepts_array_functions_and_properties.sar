@@ -1,0 +1,1 @@
+func main() { local var values int32[] = [1, 2] values.add(3) values.insert(1, 4) values.remove_at(-1) local var copy int32[] = values.duplicate() local var nested int32[][] = [[1]] local var deep int32[][] = nested.duplicate() print(values.length) print(values.contains(4)) print(values.is_empty()) print(values == copy) values.clear() print(deep) }

@@ -1,0 +1,2 @@
+test: accepts_float32_and_float64_across_functions
+check: ok

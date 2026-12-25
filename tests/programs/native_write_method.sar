@@ -1,0 +1,21 @@
+#### A class's own write method takes precedence over the built-in inside that class.
+
+class Log {
+    var lines int32 = 0
+
+    func write(text string) {
+        lines = lines + 1
+        print("log: " + text)
+    }
+
+    func record() {
+        write("entry")
+    }
+}
+
+func main() {
+    local var log Log = Log.new()
+    log.record()
+    log.write("direct")
+    print(log.lines)
+}

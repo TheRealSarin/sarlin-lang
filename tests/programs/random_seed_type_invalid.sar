@@ -1,0 +1,5 @@
+func main() {
+    random_seed(1.5)
+    random_seed("seed")
+    local var roll int32 = random_seed(1)
+}

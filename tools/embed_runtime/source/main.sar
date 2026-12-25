@@ -1,0 +1,63 @@
+## Writes source/runtime_text.sar, which holds the files of runtime/ inside the compiler.
+## Run it from the repository's folder after changing the runtime:
+##
+##     sarlin run tools/embed_runtime
+##
+## With "--check" it writes nothing, and fails when the file is not up to date.
+
+const TARGET string = "source/runtime_text.sar"
+
+func main() {
+    local const arguments string[] = system.arguments()
+    if not directory.exists("runtime") or not directory.exists("source") {
+        system.error("error: run this from the folder that holds runtime/ and source/\n")
+        system.exit(1)
+    }
+    local const text string = embedded_runtime()
+    if arguments.contains("--check") {
+        if not file.exists(TARGET) or file.read(TARGET) != text {
+            system.error("error: " + TARGET + " does not match runtime/; run 'sarlin run tools/embed_runtime'\n")
+            system.exit(1)
+        }
+        print(TARGET + " is up to date")
+        return
+    }
+    file.write(TARGET, text)
+    print("wrote " + TARGET)
+}
+
+func embedded_runtime() string {
+    local var names TextBuilder = TextBuilder.new()
+    local var texts TextBuilder = TextBuilder.new()
+    local var first bool = true
+    for name in directory.list("runtime") {
+        if not name.ends_with(".sar") {
+            continue
+        }
+        if not first {
+            names.add(", ")
+            texts.add(",\n")
+        }
+        first = false
+        names.add("\"" + name + "\"")
+        texts.add("        \"" + literal(file.read(path.join("runtime", name))) + "\"")
+    }
+    return "## The files of runtime/, written by tools/embed_runtime. Change those files, not this one.\n\nfunc runtime_file_names() string[] {\n    return [" + names.build() + "]\n}\n\nfunc runtime_file_texts() string[] {\n    return [\n" + texts.build() + "\n    ]\n}\n"
+}
+
+## A file's text inside a string literal. Lines that are only a comment become empty, so
+## every other line keeps its number.
+func literal(text string) string {
+    local var out TextBuilder = TextBuilder.new()
+    local var first bool = true
+    for line in text.replace("\r\n", "\n").split("\n") {
+        if not first {
+            out.add("\\n")
+        }
+        first = false
+        if not line.trim().starts_with("#") {
+            out.add(line.replace("\\", "\\\\").replace("\"", "\\\"").replace("\t", "\\t"))
+        }
+    }
+    return out.build()
+}

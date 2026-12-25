@@ -1,0 +1,5 @@
+test: program_modulo_by_zero_invalid
+build: ok
+exit: nonzero
+error: error: integer modulo cannot use zero as the second number
+stdout:

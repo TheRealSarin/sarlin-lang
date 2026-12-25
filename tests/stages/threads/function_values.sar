@@ -1,0 +1,27 @@
+var log string[] = []
+callable shortcut = record
+
+func record(value int64) int64 {
+    log.add("" + value)
+    return value
+}
+
+func other(value int64) int64 {
+    print(log.length)
+    return value
+}
+
+func apply(value int64) int64 {
+    local callable action = other
+    return action(value) + shortcut(value)
+}
+
+func main() {
+    local var first int64 = 0
+    local var second int64 = 0
+    together {
+        first = run apply(1)
+        second = run record(2)
+    }
+    print(first + second)
+}

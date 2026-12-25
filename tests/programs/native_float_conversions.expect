@@ -1,0 +1,13 @@
+test: float_to_integer_conversions_stay_in_range
+build: ok
+exit: 0
+stdout:
+|200
+|255
+|0
+|-100
+|-128
+|127
+|9000000000000000000
+|-9000000000000000000
+|-9223372036854775808

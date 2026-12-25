@@ -1,0 +1,29 @@
+func main() {
+    local var scores dictionary[string, int32] = [
+        "Bob": 100
+        "Alice": 80
+    ]
+    local var empty dictionary[string, int32] = []
+    local var fixed dictionary[string, int32, 2] = ["A": 1 "B": 2]
+    local var nested dictionary[string, dictionary[string, int32]] = [
+        "Bob": ["Health": 100 "Score": 50]
+    ]
+    local var groups dictionary[string, int32[]] = ["Scores": [10, 20]]
+
+    scores["Bob"] = 120
+    scores["Danny"] = 70
+    print(scores["Bob"])
+    print(scores.length)
+    print(scores.contains("Alice"))
+    print(scores.get("Missing", 0))
+    print(scores.keys())
+    print(scores.values())
+    print(empty.is_empty())
+    print(fixed)
+    print(nested["Bob"]["Health"])
+    print(groups["Scores"])
+
+    for score, name in scores {
+        print(name + ": " + score)
+    }
+}

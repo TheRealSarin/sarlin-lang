@@ -1,0 +1,78 @@
+#### Network connections and servers exchange text over loopback, report failures with null, and release sockets.
+
+class Session {
+    var link Connection = null
+    var label string = "session"
+}
+
+func describe(link Connection) string {
+    if link == null {
+        return "no connection"
+    }
+    return "connected"
+}
+
+func echo(link Connection) bool {
+    return link.send(link.receive())
+}
+
+func main() {
+    local var server Server = Network.listen(0)
+    print(server != null)
+    print(server.port > 0)
+
+    local var client Connection = Network.connect("127.0.0.1", server.port)
+    print(describe(client))
+    local var accepted Connection = server.accept()
+    print(accepted != null)
+    print(accepted == client)
+    print(accepted == accepted)
+
+    print(client.send("hello"))
+    print(accepted.receive())
+    print(accepted.send("world"))
+    print(client.receive())
+    client.send("ping")
+    print(echo(accepted))
+    print(client.receive())
+
+    local var session Session = Session.new(link: client)
+    print(session.link != null)
+    local var links Connection[] = [accepted]
+    print(links)
+    print(links[0] != null)
+    local var named dictionary[string, Session] = ["client": session]
+    print(named["client"].link != null)
+
+    named["client"].link.close()
+    named["client"].link.close()
+    print(named["client"].link.send("after close"))
+    print("[" + named["client"].link.receive() + "]")
+    print("[" + links[0].receive() + "]")
+    links[0].close()
+    print(links[0].send("closed"))
+
+    server.close()
+    server.close()
+    print(server.accept() == null)
+
+    local var closed_port int32 = server.port
+    print(Network.connect("127.0.0.1", closed_port) == null)
+    print(describe(Network.connect("127.0.0.1", closed_port)))
+    print(Network.connect("host.invalid", 80) == null)
+    print(Network.connect("127.0.0.1", 0) == null)
+    print(Network.connect("127.0.0.1", 70000) == null)
+    print(Network.connect("", 80) == null)
+    print(Network.listen(70000) == null)
+    print(Network.listen(-1) == null)
+
+    local var second Server = Network.listen(0)
+    local var other Server = second
+    print(other != null)
+    print(other.port > 0)
+    local var peer Connection = Network.connect("127.0.0.1", other.port)
+    print(peer != null)
+    local var waiting Connection = other.accept()
+    peer = null
+    print("[" + waiting.receive() + "]")
+}

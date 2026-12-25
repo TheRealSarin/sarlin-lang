@@ -1,0 +1,1 @@
+signal changed(value int64) func observe(value int64) { print(value) } func main() { local callable listener = observe changed.connect(listener) emit changed(1) }

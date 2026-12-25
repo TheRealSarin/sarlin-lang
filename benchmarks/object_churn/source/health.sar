@@ -1,0 +1,10 @@
+#### Hit points drained by each update pass.
+
+define Health {
+    var hp int64 = 100
+
+    func damage(amount int64) bool {
+        hp = hp - amount
+        return hp <= 0
+    }
+}

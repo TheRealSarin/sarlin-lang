@@ -1,0 +1,13 @@
+test: program_native_strings
+build: ok
+exit: 0
+stdout:
+|Player: Bob, score: 100, alive: true, speed: 5.5
+|Changed: 42
+|true
+|true
+|123
+|456
+|false
+|Loop: 0
+|Loop: 2

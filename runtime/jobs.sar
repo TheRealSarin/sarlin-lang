@@ -1,0 +1,124 @@
+## Jobs: functions running on threads of their own. A job's frame holds what its
+## function was given, and its result at the start once it is done. WASI has no threads,
+## so there a job runs to its end when it is started.
+
+external symbol func free(memory address)
+external symbol func pthread_create(thread address, attributes address, entry address, argument address) int32
+external symbol func pthread_join(thread address, result address) int32
+external symbol func CreateThread(security address, stack size, entry address, argument address, flags uint32, identity address) address
+external symbol func WaitForSingleObject(handle address, milliseconds uint32) uint32
+external symbol func CloseHandle(handle address) int32
+
+func sarlin_frame_new(length uint64) address {
+    local const frame address = sarlin_allocate_zeroed(1, length)
+    return frame
+}
+
+func sarlin_job_run(job address) {
+    call_address(load_address(job, SARLIN_JOB_ENTRY), load_address(job, SARLIN_JOB_FRAME))
+}
+
+## Where a new thread starts, on Linux and macOS.
+func sarlin_job_thread_posix(job address) address {
+    sarlin_job_run(job)
+    sarlin_pool_flush()
+    return null
+}
+
+## Where a new thread starts, on Windows.
+func sarlin_job_thread_windows(job address) uint32 {
+    sarlin_job_run(job)
+    sarlin_pool_flush()
+    return 0
+}
+
+## Strings are counted with atomic steps from the first job on. Written once only, while
+## there is a single thread, so later jobs only read it.
+inline func sarlin_job_note_threads() {
+    if sarlin_threads_started == 0 {
+        sarlin_threads_started = 1
+    }
+}
+
+never func sarlin_job_start_failed() {
+    sarlin_fail(text_address("runtime error: could not start a thread"))
+}
+
+func sarlin_job_start(work address, frame address, result_kind uint8) address {
+    local const job address = sarlin_allocate_zeroed(1, SARLIN_JOB_SIZE)
+    store_uint64(job, SARLIN_JOB_REFERENCES, 1)
+    store_address(job, SARLIN_JOB_ENTRY, work)
+    store_address(job, SARLIN_JOB_FRAME, frame)
+    store_uint8(job, SARLIN_JOB_RESULT_KIND, result_kind)
+    if target_is("windows") {
+        sarlin_job_note_threads()
+        local const thread address = CreateThread(null, 0, function_address(sarlin_job_thread_windows), job, 0, null)
+        if thread == null {
+            sarlin_job_start_failed()
+        }
+        store_address(job, SARLIN_JOB_THREAD, thread)
+    } else if target_is("wasi") {
+        sarlin_job_run(job)
+        store_uint8(job, SARLIN_JOB_JOINED, 1)
+    } else {
+        sarlin_job_note_threads()
+        if pthread_create(address_add(job, SARLIN_JOB_THREAD), null, function_address(sarlin_job_thread_posix), job) != 0 {
+            sarlin_job_start_failed()
+        }
+    }
+    return job
+}
+
+func sarlin_job_join(job address) {
+    if load_uint8(job, SARLIN_JOB_JOINED) != 0 {
+        return
+    }
+    if target_is("windows") {
+        local const thread address = load_address(job, SARLIN_JOB_THREAD)
+        WaitForSingleObject(thread, 4294967295)
+        CloseHandle(thread)
+    } else {
+        if not target_is("wasi") {
+            pthread_join(load_address(job, SARLIN_JOB_THREAD), null)
+        }
+    }
+    store_uint8(job, SARLIN_JOB_JOINED, 1)
+}
+
+## Waits for a job and gives its frame, whose result the caller takes over.
+func sarlin_job_wait(job address) address {
+    if load_uint8(job, SARLIN_JOB_WAITED) != 0 {
+        sarlin_fail(text_address("runtime error: this job was already waited for"))
+    }
+    sarlin_job_join(job)
+    store_uint8(job, SARLIN_JOB_WAITED, 1)
+    return load_address(job, SARLIN_JOB_FRAME)
+}
+
+func sarlin_job_retain(job address) {
+    if job == null {
+        return
+    }
+    store_uint64(job, SARLIN_JOB_REFERENCES, load_uint64(job, SARLIN_JOB_REFERENCES) + 1)
+}
+
+func sarlin_job_destroy(job address) {
+    sarlin_job_join(job)
+    local const frame address = load_address(job, SARLIN_JOB_FRAME)
+    if load_uint8(job, SARLIN_JOB_WAITED) == 0 {
+        sarlin_managed_release(load_uint8(job, SARLIN_JOB_RESULT_KIND), frame)
+    }
+    free(frame)
+    free(job)
+}
+
+func sarlin_job_release(job address) {
+    if job == null {
+        return
+    }
+    local const references uint64 = load_uint64(job, SARLIN_JOB_REFERENCES) - 1
+    store_uint64(job, SARLIN_JOB_REFERENCES, references)
+    if references == 0 {
+        sarlin_job_destroy(job)
+    }
+}

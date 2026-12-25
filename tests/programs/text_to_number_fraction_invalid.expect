@@ -1,0 +1,5 @@
+test: text_that_is_not_a_number_stops_the_program
+build: ok
+exit: 1
+error: runtime error: cannot convert '1.5' to int32: not a whole number
+stdout:

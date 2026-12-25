@@ -1,0 +1,1 @@
+func main() { local var d dictionary[int32, int32] = [1: 2 3: 4 }

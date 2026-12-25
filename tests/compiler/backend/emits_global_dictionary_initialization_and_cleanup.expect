@@ -1,0 +1,7 @@
+test: emits_global_dictionary_initialization_and_cleanup
+check: ok
+ir: @scores = global ptr null
+ir: call ptr @sarlin_dictionary_new
+ir: store ptr
+ir: ptr @scores
+ir: call void @sarlin_dictionary_release

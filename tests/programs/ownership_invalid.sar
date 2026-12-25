@@ -1,0 +1,70 @@
+class Node {
+    var next Node = null
+    var values int32[] = []
+
+    func leak() Node {
+        return self
+    }
+
+    func list() int32[] {
+        return values
+    }
+}
+
+var global_values int32[] = [1]
+
+func steal(values int32[]) int32[] {
+    return values
+}
+
+func store(take values int32[], other int32[]) {
+}
+
+func gather(other int32[], take values int32[]) {
+}
+
+func count(take value int32) int32 {
+    return value
+}
+
+callable taker = store
+
+func main() {
+    local var first int32[] = [1]
+    local var second int32[] = first
+    print(first)
+
+    local var node Node = Node.new()
+    local var values int32[] = node.values
+    local var grid int32[][] = [[1]]
+    local var row int32[] = grid[0]
+    local var copied int32[] = global_values
+
+    local var looped int32[] = [2]
+    local var index int32 = 0
+    while index < 2 {
+        store(looped, [3])
+        index = index + 1
+    }
+
+    local var maybe int32[] = [4]
+    if index > 1 {
+        store(maybe, [5])
+    }
+    print(maybe)
+
+    local var both int32[] = [6]
+    store(both, both)
+    local var pair int32[] = [8]
+    gather(pair, pair)
+
+    node.next = node
+
+    local var table dictionary[string, int32[]] = ["a": [1]]
+    local var entry int32[] = table.get("a", [])
+
+    local var nested int32[][] = [[7]]
+    for item in nested {
+        local var kept int32[] = item
+    }
+}

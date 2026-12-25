@@ -1,0 +1,2 @@
+test: accepts_matching_types_and_contextual_literals
+check: ok

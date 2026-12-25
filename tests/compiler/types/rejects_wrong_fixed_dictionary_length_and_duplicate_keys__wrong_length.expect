@@ -1,0 +1,3 @@
+test: rejects_wrong_fixed_dictionary_length_and_duplicate_keys
+check: fails
+first: fixed dictionary requires exactly 2 entries, but 1 were provided

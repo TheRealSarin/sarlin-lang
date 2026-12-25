@@ -1,0 +1,3 @@
+test: write_rejects_values_that_are_not_text_or_bytes
+build: fails
+error: 4:11: error: write accepts a string or uint8[], found 'int32'

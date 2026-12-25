@@ -1,0 +1,154 @@
+#### tests/compiler: what the compiler reports for a source file or project, and the LLVM IR
+#### it writes, next to each file as .expect.
+####
+#### test: the test's name; several files can belong to one test
+#### check: ok or fails
+#### first: the first problem is exactly this; first-contains: it holds this
+#### message: one problem is exactly this; message-contains: one holds this
+#### no-warnings: nothing is reported as a warning
+#### section: what follows looks at the IR from this text up to where it appears again
+#### after: what follows looks at the rest of the section from this text on
+#### ir, no-ir: the IR holds this, or does not
+#### count, at-least: a number, then a text the IR holds that many times
+#### order: each text is found first further on than the one before it
+#### balance: a number and two texts; the second is found that many times more
+#### released: a function called and the function its result is released with
+#### no-line: no line of the IR holds both texts, which ' & ' separates
+
+func run_compiler_test(setting Setting, name string, results Results) {
+    local var workspace Workspace = new_workspace(setting, "compiler")
+    local const base string = join_path(join_path(setting.tests, "compiler"), name)
+    local const expected string[] = lines_of(file.read(base + ".expect"))
+    results.begin(after_prefix(expected[0], "test: "))
+    local var target string = workspace.folder("main.sar")
+    local var main string = target
+    if directory.exists(base) {
+        target = workspace.folder("program")
+        copy_folder(base, target)
+        main = join_path(target, "source/main.sar")
+    } else {
+        file.write_bytes(target, file.read_bytes(base + ".sar"))
+    }
+    local const checked Output = workspace.capture(Command.new(program: setting.compiler arguments: ["check", target] folder: workspace.root))
+    local const problems string[] = messages_of(checked.err, "error")
+    local const accepted bool = expected[1] == "check: ok"
+    if accepted != (checked.code == 0) {
+        results.fail(name + ": expected " + expected[1] + " but the exit code was " + checked.code + "\n" + checked.err)
+        return
+    }
+    if not accepted and problems.is_empty() {
+        results.fail(name + " failed without a problem:\n" + checked.err)
+        return
+    }
+    local var ir string = ""
+    local var scope string = ""
+    local var last int64 = -1
+    if accepted and expected.length > 2 and not expected[2].starts_with("no-warnings:") {
+        local const emitted Output = workspace.capture(Command.new(program: setting.compiler folder: workspace.root variables: ["SARLIN_EMIT_INPUT", main]))
+        ir = emitted.out
+        scope = ir
+        if emitted.code != 0 or ir.starts_with("backend error: ") or ir == "check failed\n" {
+            results.fail(name + " gave no IR: " + ir + emitted.err)
+            return
+        }
+    }
+    for line in expected {
+        local const colon int64 = find_text(line, ": ", 0)
+        local var key string = line
+        local var value string = ""
+        if colon >= 0 {
+            key = slice(line, 0, colon)
+            value = slice(line, colon + 2, line.length)
+        }
+        if key == "test" or key == "check" {
+            continue
+        } else if key == "first" {
+            results.equal(problems[0], value)
+        } else if key == "first-contains" {
+            results.holds(problems[0], value)
+        } else if key == "message" {
+            results.expect(problems.contains(value), "no problem is '" + value + "' in:\n" + checked.err)
+        } else if key == "message-contains" {
+            local var found bool = false
+            for problem in problems {
+                found = found or problem.contains(value)
+            }
+            results.expect(found, "no problem holds '" + value + "' in:\n" + checked.err)
+        } else if key == "no-warnings:" {
+            results.expect(messages_of(checked.err, "warning").is_empty(), "unexpected warnings:\n" + checked.err)
+        } else if key == "section" {
+            local const parts string[] = ir.split(value)
+            last = -1
+            if parts.length < 2 {
+                results.fail("the IR has no '" + value + "'")
+                return
+            }
+            scope = parts[1]
+        } else if key == "after" {
+            local const at int64 = find_text(scope, value, 0)
+            if at < 0 {
+                results.fail("the section has no '" + value + "'")
+                return
+            }
+            scope = slice(scope, at, scope.length)
+        } else if key == "ir" {
+            results.holds(scope, value)
+        } else if key == "no-ir" {
+            results.lacks(scope, value)
+        } else if key == "count" or key == "at-least" {
+            local const number string = value.split(" ")[0]
+            local const wanted int64 = number.to_int64()
+            local const found int64 = count_text(scope, after_prefix(value, number + " "))
+            results.expect(found == wanted or (key == "at-least" and found > wanted), "expected " + line + ", found " + found)
+        } else if key == "order" {
+            local const at int64 = find_text(scope, value, 0)
+            results.expect(at > last, "'" + value + "' is missing or too early")
+            last = at
+        } else if key == "balance" {
+            local const words string[] = value.split(" ")
+            results.expect(count_text(scope, words[1]) + words[0].to_int64() == count_text(scope, words[2]), "not balanced: " + value)
+        } else if key == "released" {
+            local const words string[] = value.split(" ")
+            local var operand string = ""
+            for text in scope.split("\n") {
+                if operand.length == 0 and text.contains(words[0]) {
+                    operand = text.trim().split(" = ")[0]
+                }
+            }
+            results.expect(operand.length > 0, "no call to " + words[0])
+            results.holds(scope, words[1] + "(ptr " + operand + ")")
+        } else if key == "no-line" {
+            local const words string[] = value.split(" & ")
+            for text in scope.split("\n") {
+                results.expect(not (text.contains(words[0]) and text.contains(words[1])), "unexpected line: " + text)
+            }
+        } else {
+            results.fail(name + ".expect has an unknown line: " + line)
+        }
+    }
+}
+
+## The messages of the "<file>:<line>:<column>: <kind>: <message>" lines of one kind; a
+## line in another shape continues the message before it.
+func messages_of(errors string, kind string) string[] {
+    local var found string[] = []
+    local var current string = ""
+    for line in lines_of(errors) {
+        local const fields string[] = line.split(":")
+        local var at int64 = 1
+        # A drive such as C: comes before the file's own fields.
+        if fields.length > 4 and not is_digits(fields[1]) {
+            at = 2
+        }
+        if fields.length > at + 3 and is_digits(fields[at]) and is_digits(fields[at + 1]) {
+            current = fields[at + 2].trim()
+            if current == kind {
+                local const marker string = ": " + kind + ": "
+                found.add(slice(line, find_text(line, marker, 0) + marker.length, line.length))
+            }
+        } else if current == kind {
+            found[found.length - 1] = found[found.length - 1] + "\n" + line
+        }
+    }
+    return found
+}

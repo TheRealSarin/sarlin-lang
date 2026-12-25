@@ -1,0 +1,2 @@
+error 1:31:30-1:37:36 type 'string' is not ABI-safe in a foreign function
+error 1:44:43-1:48:47 type 'bool' is not ABI-safe in a foreign function

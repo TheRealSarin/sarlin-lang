@@ -1,0 +1,9 @@
+func add(a int32, b int32) int32 {
+    return a + b
+}
+
+func main() {
+    var result int32 = add(5, 10)
+    const limit int32 = 100
+    print(result)
+}

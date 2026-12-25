@@ -1,0 +1,1 @@
+func first(values int32[]) int32 { return values[0] } func main() { local var values int32[] = [10, 20, 30] local var fixed int32[3] = [1, 2, 3] local var nested int32[][] = [[1, 2], [3]] local var position uint8 = 1 values[position] = fixed[-1] print(first(values)) print(nested[0][1]) }

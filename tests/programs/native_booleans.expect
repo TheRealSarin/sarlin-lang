@@ -1,0 +1,10 @@
+test: program_native_booleans
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|true
+|true
+|true
+|true

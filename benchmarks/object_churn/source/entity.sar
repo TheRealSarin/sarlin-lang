@@ -1,0 +1,18 @@
+#### Composed entity whose update dispatches through both components.
+
+class Entity [
+    Transform
+    Health
+] {
+    var tag string = "unit"
+
+    func update(amount int64) int64 {
+        transform.step()
+
+        if health.damage(amount) {
+            return transform.x + transform.y
+        }
+
+        return transform.x
+    }
+}

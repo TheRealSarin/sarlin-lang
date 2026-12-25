@@ -1,0 +1,1 @@
+func main() { local var value int32 = 1 if value {} }

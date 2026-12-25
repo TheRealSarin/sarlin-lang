@@ -1,0 +1,5 @@
+test: emits_globals_parameters_returns_and_calls
+check: ok
+ir: @multiplier = global i32 2
+ir: define i32 @calculate(i32 %value.value)
+ir: call i32 @calculate(i32 21)

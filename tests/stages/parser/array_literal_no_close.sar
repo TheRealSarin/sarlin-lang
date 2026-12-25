@@ -1,0 +1,1 @@
+func main() { local var a int32[] = [1, 2 }

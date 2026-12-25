@@ -1,0 +1,6 @@
+test: program_dictionary_loop_resize_invalid
+build: ok
+exit: nonzero
+error: runtime error: cannot change a dictionary's size while looping through it
+stdout:
+|Bob: 100

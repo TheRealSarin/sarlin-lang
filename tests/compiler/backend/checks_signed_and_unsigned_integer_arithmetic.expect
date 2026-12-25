@@ -1,0 +1,12 @@
+test: checks_signed_and_unsigned_integer_arithmetic
+check: ok
+section: define i32 @signed
+ir: @llvm.smul.with.overflow.i32
+ir: @llvm.sadd.with.overflow.i32
+ir: @llvm.ssub.with.overflow.i32
+ir: @sarlin_integer_overflow_error()
+section: define i64 @unsigned
+ir: @llvm.umul.with.overflow.i64
+ir: @llvm.uadd.with.overflow.i64
+ir: @llvm.usub.with.overflow.i64
+ir: @sarlin_integer_overflow_error()

@@ -1,0 +1,15 @@
+test: bytes_round_trip_through_text_and_files
+build: ok
+exit: 0
+stdout:
+|[104, 101, 108, 108, 111]
+|6
+|0
+|0
+|22
+|true
+|[0, 255, 0, 10, 13, 0]
+|6
+|3
+|[104, 0, 105]
+|0

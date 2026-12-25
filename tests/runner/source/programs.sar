@@ -1,0 +1,89 @@
+#### tests/programs: each program with a .expect file beside it is built and run.
+####
+#### test: the test's name; several files can belong to one test
+#### build: ok or fails
+#### exit: 0, 1 or nonzero, for a program that builds
+#### error: text the build or the run writes to standard error
+#### error-count: how many times standard error holds a text
+#### stdout-bytes: the exact bytes the program writes; 'newline' is the system's line end
+#### stdout: the lines the program prints follow, each after '|'; '?windows|' and
+#### '?other|' start a line for one system only
+
+func run_program_test(setting Setting, name string, results Results) {
+    local var workspace Workspace = new_workspace(setting, "program")
+    ensure_folder(workspace.folder("build"))
+    local const executable string = join_path(workspace.folder("build"), program_name(name))
+    local const source string = join_path(join_path(setting.work, "programs"), name + ".sar")
+    local const expected string[] = lines_of(file.read(join_path(setting.tests, "programs/" + name + ".expect")))
+    results.begin(after_prefix(expected[0], "test: "))
+    local const built Output = workspace.capture(Command.new(program: setting.compiler arguments: ["build", source, "-o", executable] folder: workspace.root))
+    local var output Output = built.duplicate()
+    local const builds bool = expected[1] == "build: ok"
+    if builds {
+        if built.code != 0 {
+            results.fail(name + " did not build:\n" + built.err)
+            return
+        }
+        local var run_command Command = Command.new(program: executable folder: workspace.root)
+        if setting.sanitized and not expected.contains("exit: 0") {
+            # A program that stops with an error frees nothing, which is not a leak.
+            run_command.variables = ["ASAN_OPTIONS", "allocator_may_return_null=1:detect_leaks=0"]
+        }
+        output = workspace.capture(run_command)
+    } else if built.code == 0 {
+        results.fail(name + " built, but must be rejected")
+        return
+    }
+    local var printed string[] = []
+    local var checks_output bool = false
+    for line in expected {
+        if checks_output {
+            if line.starts_with("|") {
+                printed.add(after_prefix(line, "|"))
+            } else if line.starts_with("?windows|") {
+                if on_windows() {
+                    printed.add(after_prefix(line, "?windows|"))
+                }
+            } else if line.starts_with("?other|") {
+                if not on_windows() {
+                    printed.add(after_prefix(line, "?other|"))
+                }
+            } else {
+                results.fail(name + ".expect has an unknown line: " + line)
+            }
+        } else if line == "stdout:" {
+            checks_output = true
+        } else if line.starts_with("exit: ") {
+            local const code string = after_prefix(line, "exit: ")
+            if code == "nonzero" {
+                results.expect(output.code != 0, name + " must not succeed")
+            } else {
+                results.expect("" + output.code == code, name + " exited with " + output.code + " instead of " + code + "\n" + output.err)
+            }
+        } else if line.starts_with("error: ") {
+            results.holds(output.err, after_prefix(line, "error: "))
+        } else if line.starts_with("error-count: ") {
+            local const rest string = after_prefix(line, "error-count: ")
+            local const count string = rest.split(" ")[0]
+            results.expect("" + count_text(output.err, after_prefix(rest, count + " ")) == count, name + " must report " + rest + "\n" + output.err)
+        } else if line.starts_with("stdout-bytes: ") {
+            local var bytes uint8[] = []
+            for word in after_prefix(line, "stdout-bytes: ").split(" ") {
+                if word == "newline" {
+                    if on_windows() {
+                        bytes.add(13)
+                    }
+                    bytes.add(10)
+                } else {
+                    bytes.add(word.to_uint8())
+                }
+            }
+            results.expect(output.bytes == bytes, name + " wrote other bytes")
+        } else if not line.starts_with("test: ") and not line.starts_with("build: ") {
+            results.fail(name + ".expect has an unknown line: " + line)
+        }
+    }
+    if checks_output {
+        results.equal(output.out, join_lines(printed))
+    }
+}

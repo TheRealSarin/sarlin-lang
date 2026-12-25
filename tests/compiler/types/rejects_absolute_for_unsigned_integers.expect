@@ -1,0 +1,3 @@
+test: rejects_absolute_for_unsigned_integers
+check: fails
+first: absolute requires a signed integer or float

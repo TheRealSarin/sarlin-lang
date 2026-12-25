@@ -1,0 +1,11 @@
+callable Action(value int32) int32
+callable Notify(name string)
+
+func shout(name string) string {
+    return name
+}
+
+func main() {
+    local var action Action = shout
+    local var notify Notify = shout
+}

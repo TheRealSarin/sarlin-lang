@@ -1,0 +1,593 @@
+## Places in memory: fields, elements and dictionary entries, read and written.
+
+## Whether evaluating an expression may call a function.
+func expression_calls(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_CALL or kind == NODE_RUN {
+        return true
+    }
+    if is_binary_kind(kind) or kind == NODE_NOT or kind == NODE_NEGATE or kind == NODE_INDEX or kind == NODE_ARRAY {
+        for part in parser.children(expression) {
+            if expression_calls(parser, part) {
+                return true
+            }
+        }
+        return false
+    }
+    if kind == NODE_MEMBER {
+        return expression_calls(parser, parser.children(expression)[0])
+    }
+    if kind == NODE_DICTIONARY {
+        for entry in parser.children(expression) {
+            for part in parser.children(entry) {
+                if expression_calls(parser, part) {
+                    return true
+                }
+            }
+        }
+    }
+    return false
+}
+
+## Whether an expression mentions a name.
+func expression_mentions(parser Parser, expression int32, name string) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_IDENTIFIER {
+        return parser.token_text(parser.first_tokens[expression]) == name
+    }
+    if kind == NODE_MEMBER {
+        return expression_mentions(parser, parser.children(expression)[0], name)
+    }
+    if kind == NODE_NAMED {
+        return expression_mentions(parser, parser.children(expression)[1], name)
+    }
+    if kind == NODE_RUN {
+        local const parts int32[] = parser.children(parser.children(expression)[0])
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] != NODE_NAMED and expression_mentions(parser, parts[index], name) {
+                return true
+            }
+            index = index + 1
+        }
+        return false
+    }
+    if is_binary_kind(kind) or kind == NODE_NOT or kind == NODE_NEGATE or kind == NODE_INDEX or kind == NODE_ARRAY or kind == NODE_CALL or kind == NODE_DICTIONARY or kind == NODE_ENTRY {
+        for part in parser.children(expression) {
+            if expression_mentions(parser, part, name) {
+                return true
+            }
+        }
+    }
+    return false
+}
+
+## A dictionary key as the 64 bits the runtime takes.
+func dictionary_key_bits(g Generator, key Value) string {
+    if NATIVE.is_managed(key.value_type) {
+        local const bits string = g.temporary()
+        g.put("  " + bits + " = ptrtoint ptr " + key.operand + " to i64\n")
+        return bits
+    }
+    if NATIVE.bits[key.value_type] >= 64 {
+        return key.operand
+    }
+    local const bits string = g.temporary()
+    g.put("  " + bits + " = zext " + NATIVE.llvm(key.value_type) + " " + key.operand + " to i64\n")
+    return bits
+}
+
+func loaded_value(g Generator, address string, value_type int32) Value {
+    local const result string = g.temporary()
+    g.put("  " + result + " = load " + NATIVE.llvm(value_type) + ", ptr " + address + "\n")
+    return Value.new(operand: result value_type: value_type)
+}
+
+func member_value(g Generator, parser Parser, expression int32) Value {
+    local const object_node int32 = parser.children(expression)[0]
+    local const member string = parser.name_of(expression)
+    if parser.kinds[object_node] == NODE_IDENTIFIER {
+        local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[object_node]))
+        if storage.address.length > 0 {
+            local const key string = NATIVE.objects[storage.value_type] + "." + member
+            if BACKEND.field_offsets.contains(key) and not is_imported_class(NATIVE.objects[storage.value_type]) {
+                local const value_type int32 = BACKEND.field_types[key]
+                local const object string = g.temporary()
+                g.put("  " + object + " = load ptr, ptr " + storage.address + "\n")
+                g.require_operand(object, storage.value_type, 0, member)
+                local const address string = g.object_payload_address(object, BACKEND.field_offsets[key])
+                local const result Value = loaded_value(g, address, value_type)
+                g.retain_operand(result.operand, value_type)
+                return result
+            }
+        }
+    }
+    local var array Value = Value.new()
+    local var borrowed bool = not expression_calls(parser, object_node) and borrowed_place(g, parser, object_node, array)
+    if not borrowed {
+        array = emit_expression(g, parser, object_node, NO_NATIVE)
+    }
+    local const value_type int32 = array.value_type
+    local const owner string = NATIVE.objects[value_type]
+    if owner == "Time" and not NATIVE.is_array(value_type) {
+        local const result string = g.temporary()
+        local const counting bool = member == "remaining" or member == "elapsed"
+        g.put("  " + result + " = call " + pick(counting, "i64", "i8") + " @sarlin_time_" + member + "(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        if counting {
+            return Value.new(operand: result value_type: NATIVE.from_name("uint64"))
+        }
+        return truncated_bool(g, result)
+    }
+    if owner == "Server" and member == "port" {
+        g.require_object(array, 0, member)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call i32 @sarlin_server_port(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        return Value.new(operand: result value_type: NATIVE.from_name("int32"))
+    }
+    if NATIVE.is_object(value_type) {
+        g.require_object(array, 0, member)
+        if not BACKEND.has_layout(owner) {
+            BACKEND.fail("native layout for '" + owner + "' was not found")
+            return g.void_value()
+        }
+        local const key string = owner + "." + member
+        if is_imported_class(owner) and BACKEND.field_types.contains(key) {
+            local const field_type int32 = BACKEND.field_types[key]
+            local const result string = g.temporary()
+            g.put("  " + result + " = call " + NATIVE.llvm(field_type) + " @" + getter_symbol(owner, member) + "(ptr " + array.operand + ")\n")
+            g.release_value(array)
+            return Value.new(operand: result value_type: field_type)
+        }
+        local const base_is_payload bool = g.is_component(value_type)
+        if BACKEND.field_offsets.contains(key) {
+            local const field_type int32 = BACKEND.field_types[key]
+            local const address string = g.payload_address(array.operand, BACKEND.field_offsets[key], base_is_payload)
+            local const result Value = loaded_value(g, address, field_type)
+            g.retain_operand(result.operand, field_type)
+            g.release_value(array)
+            return result
+        }
+        if BACKEND.component_offsets.contains(key) {
+            local const result string = g.payload_address(array.operand, BACKEND.component_offsets[key], base_is_payload)
+            g.defer_release(array)
+            return Value.new(operand: result value_type: NATIVE.from_name(BACKEND.component_defines[key]))
+        }
+        g.release_value(array)
+        BACKEND.fail("native member '" + member + "' was not found")
+        return g.void_value()
+    }
+    if member != "length" {
+        g.release_value(array)
+        BACKEND.fail("native member '" + member + "' must be called")
+        return g.void_value()
+    }
+    local const result string = g.temporary()
+    local var function string = ""
+    if NATIVE.string[value_type] {
+        function = "sarlin_string_length"
+    } else if NATIVE.is_array(value_type) {
+        function = "sarlin_array_length"
+    } else if NATIVE.is_dictionary(value_type) {
+        function = "sarlin_dictionary_length"
+    } else {
+        BACKEND.fail("native '.length' belongs to strings and collections")
+        return g.void_value()
+    }
+    g.put("  " + result + " = call i64 @" + function + "(ptr " + array.operand + ")\n")
+    g.release_value(array)
+    return Value.new(operand: result value_type: NATIVE.from_name("int64"))
+}
+
+func index_value(g Generator, parser Parser, expression int32) Value {
+    local const parts int32[] = parser.children(expression)
+    if not expression_calls(parser, parts[0]) and not expression_calls(parser, parts[1]) {
+        local var borrowed Value = Value.new()
+        if borrowed_array(g, parser, parts[0], borrowed) {
+            local const element_type int32 = NATIVE.element(borrowed.value_type)
+            local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
+            local const index string = integer_to_i64(g, position)
+            local const address string = g.element_address(borrowed.operand, index, element_type, true)
+            local const result Value = loaded_value(g, address, element_type)
+            g.retain_operand(result.operand, element_type)
+            return result
+        }
+    }
+    local const array Value = emit_expression(g, parser, parts[0], NO_NATIVE)
+    if NATIVE.is_dictionary(array.value_type) {
+        local const key_type int32 = NATIVE.dictionary_keys[array.value_type]
+        local const value_type int32 = NATIVE.dictionary_values[array.value_type]
+        local const key Value = emit_expression(g, parser, parts[1], key_type)
+        local const key_bits string = dictionary_key_bits(g, key)
+        local const address string = g.temporary()
+        g.put("  " + address + " = call ptr @sarlin_dictionary_get_" + pick(NATIVE.string[key_type], "string", "scalar") + "(ptr " + array.operand + ", i64 " + key_bits + ")\n")
+        g.release_value(key)
+        local const result Value = loaded_value(g, address, value_type)
+        g.retain_operand(result.operand, value_type)
+        g.release_value(array)
+        return result
+    }
+    local const element_type int32 = NATIVE.element(array.value_type)
+    local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
+    local const index string = integer_to_i64(g, position)
+    local const address string = g.element_address(array.operand, index, element_type, true)
+    local const result Value = loaded_value(g, address, element_type)
+    g.retain_operand(result.operand, element_type)
+    g.release_value(array)
+    return result
+}
+
+## Reads a managed value in place, without retaining it, when it is a variable, a field
+## or an element reached through such places; found is set to it. The loads
+## made on the way stay even when the place turns out not to qualify.
+func borrowed_place(g Generator, parser Parser, expression int32, found Value) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_IDENTIFIER {
+        local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[expression]))
+        if storage.address.length == 0 {
+            return false
+        }
+        if not NATIVE.is_managed(storage.value_type) or g.is_component(storage.value_type) {
+            return false
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + storage.address + "\n")
+        found.operand = result
+        found.value_type = storage.value_type
+    } else if kind == NODE_MEMBER {
+        local var object Value = Value.new()
+        if not borrowed_place(g, parser, parser.children(expression)[0], object) {
+            return false
+        }
+        if not NATIVE.is_object(object.value_type) or g.is_component(object.value_type) {
+            return false
+        }
+        if is_imported_class(NATIVE.objects[object.value_type]) {
+            return false
+        }
+        local const member string = parser.name_of(expression)
+        local const key string = NATIVE.objects[object.value_type] + "." + member
+        if not BACKEND.field_offsets.contains(key) {
+            return false
+        }
+        local const value_type int32 = BACKEND.field_types[key]
+        if not NATIVE.is_managed(value_type) or g.is_component(value_type) {
+            return false
+        }
+        g.require_object(object, 0, member)
+        local const address string = g.object_payload_address(object.operand, BACKEND.field_offsets[key])
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + address + "\n")
+        found.operand = result
+        found.value_type = value_type
+    } else if kind == NODE_INDEX {
+        local const parts int32[] = parser.children(expression)
+        if expression_calls(parser, parts[1]) {
+            return false
+        }
+        local var array Value = Value.new()
+        if not borrowed_place(g, parser, parts[0], array) {
+            return false
+        }
+        if not NATIVE.is_array(array.value_type) {
+            return false
+        }
+        local const element_type int32 = NATIVE.element(array.value_type)
+        if not NATIVE.is_managed(element_type) {
+            return false
+        }
+        local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
+        local const index string = integer_to_i64(g, position)
+        local const address string = g.element_address(array.operand, index, element_type, true)
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + address + "\n")
+        found.operand = result
+        found.value_type = element_type
+    } else {
+        return false
+    }
+    g.borrowed_operands[found.operand] = true
+    return true
+}
+
+## Reads an array or a dictionary in place, without retaining it, for an operation that
+## calls no function of the program before it is done with the collection.
+func borrowed_collection(g Generator, parser Parser, expression int32, found Value) bool {
+    if expression_calls(parser, expression) {
+        return false
+    }
+    local const collection int32 = known_type(g, parser, expression)
+    if collection == NO_NATIVE or not (NATIVE.is_array(collection) or NATIVE.is_dictionary(collection)) {
+        return false
+    }
+    return borrowed_place(g, parser, expression, found)
+}
+
+## Reads an array in place, without retaining it, when it is a variable, a field of a
+## variable or an element of such an array; found is set to it.
+func borrowed_array(g Generator, parser Parser, expression int32, found Value) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_IDENTIFIER {
+        local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[expression]))
+        if storage.address.length == 0 or not NATIVE.is_array(storage.value_type) {
+            return false
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + storage.address + "\n")
+        found.operand = result
+        found.value_type = storage.value_type
+        return true
+    }
+    if kind == NODE_MEMBER {
+        local const object_node int32 = parser.children(expression)[0]
+        if parser.kinds[object_node] != NODE_IDENTIFIER {
+            return false
+        }
+        local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[object_node]))
+        if storage.address.length == 0 {
+            return false
+        }
+        local const member string = parser.name_of(expression)
+        local const owner string = NATIVE.objects[storage.value_type]
+        if owner.length == 0 or is_imported_class(owner) {
+            return false
+        }
+        local const key string = owner + "." + member
+        if not BACKEND.field_offsets.contains(key) {
+            return false
+        }
+        local const value_type int32 = BACKEND.field_types[key]
+        if not NATIVE.is_array(value_type) {
+            return false
+        }
+        local const object string = g.temporary()
+        g.put("  " + object + " = load ptr, ptr " + storage.address + "\n")
+        g.require_operand(object, storage.value_type, 0, member)
+        local const address string = g.object_payload_address(object, BACKEND.field_offsets[key])
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + address + "\n")
+        found.operand = result
+        found.value_type = value_type
+        return true
+    }
+    if kind == NODE_INDEX {
+        local const parts int32[] = parser.children(expression)
+        local var array Value = Value.new()
+        if not borrowed_array(g, parser, parts[0], array) {
+            return false
+        }
+        local const element_type int32 = NATIVE.element(array.value_type)
+        if not NATIVE.is_array(element_type) {
+            return false
+        }
+        local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
+        local const index string = integer_to_i64(g, position)
+        local const address string = g.element_address(array.operand, index, element_type, true)
+        local const result string = g.temporary()
+        g.put("  " + result + " = load ptr, ptr " + address + "\n")
+        found.operand = result
+        found.value_type = element_type
+        return true
+    }
+    return false
+}
+
+func emit_member_assignment(g Generator, parser Parser, target int32, value_node int32) {
+    if try_dictionary_add_assignment(g, parser, target, value_node) {
+        return
+    }
+    if parser.kinds[target] == NODE_MEMBER {
+        local const object_node int32 = parser.children(target)[0]
+        local const member string = parser.name_of(target)
+        local var object Value = Value.new()
+        local var borrowed bool = not expression_calls(parser, object_node) and not expression_calls(parser, value_node) and borrowed_place(g, parser, object_node, object)
+        if not borrowed {
+            object = emit_expression(g, parser, object_node, NO_NATIVE)
+        }
+        if NATIVE.is_object(object.value_type) {
+            local const key string = NATIVE.objects[object.value_type] + "." + member
+            if not BACKEND.field_offsets.contains(key) {
+                BACKEND.fail("native field '" + member + "' was not found")
+                return
+            }
+            local const value_type int32 = BACKEND.field_types[key]
+            g.require_object(object, 1, member)
+            local const owner string = NATIVE.objects[object.value_type]
+            if is_imported_class(owner) {
+                local const value Value = emit_expression(g, parser, value_node, value_type)
+                g.put("  call void @" + setter_symbol(owner, member) + "(ptr " + object.operand + ", " + NATIVE.llvm(value_type) + " " + value.operand + ")\n")
+                g.release_value(value)
+                g.release_value(object)
+                return
+            }
+            local const value Value = emit_expression(g, parser, value_node, value_type)
+            local const address string = g.payload_address(object.operand, BACKEND.field_offsets[key], g.is_component(object.value_type))
+            if NATIVE.is_managed(value_type) {
+                local const previous string = g.temporary()
+                g.put("  " + previous + " = load ptr, ptr " + address + "\n")
+                g.release_operand(previous, value_type)
+            }
+            g.store(value, address)
+            g.release_value(object)
+            return
+        }
+        g.release_value(object)
+    }
+    if parser.kinds[target] != NODE_INDEX {
+        BACKEND.fail("internal compiler error: an unsupported assignment target reached LLVM code generation")
+        return
+    }
+    if imported_item_assignment(g, parser, target, value_node) {
+        return
+    }
+    local const parts int32[] = parser.children(target)
+    # A stored value that is managed takes the place of one that is released, so only
+    # collections of numbers and bools are written without being retained.
+    local const target_type int32 = known_type(g, parser, target)
+    local const plain bool = target_type != NO_NATIVE and not NATIVE.is_managed(target_type) and not expression_calls(parser, parts[1]) and not expression_calls(parser, value_node)
+    local var array Value = Value.new()
+    if not plain or not borrowed_collection(g, parser, parts[0], array) {
+        array = emit_expression(g, parser, parts[0], NO_NATIVE)
+    }
+    if NATIVE.is_dictionary(array.value_type) {
+        local const key Value = emit_expression(g, parser, parts[1], NATIVE.dictionary_keys[array.value_type])
+        local const value Value = emit_expression(g, parser, value_node, NATIVE.dictionary_values[array.value_type])
+        local const key_bits string = dictionary_key_bits(g, key)
+        local const value_address string = g.temporary()
+        local const llvm string = NATIVE.llvm(value.value_type)
+        g.allocate("  " + value_address + " = alloca " + llvm + "\n")
+        g.put("  store " + llvm + " " + value.operand + ", ptr " + value_address + "\n  call void @sarlin_dictionary_set(ptr " + array.operand + ", i64 " + key_bits + ", ptr " + value_address + ")\n")
+        g.release_value(array)
+        return
+    }
+    local const element_type int32 = NATIVE.element(array.value_type)
+    local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
+    local const index string = integer_to_i64(g, position)
+    local const value Value = emit_expression(g, parser, value_node, element_type)
+    local const address string = g.element_address(array.operand, index, element_type, true)
+    if NATIVE.is_managed(element_type) {
+        local const old string = g.temporary()
+        g.put("  " + old + " = load ptr, ptr " + address + "\n")
+        g.release_operand(old, element_type)
+    }
+    g.store(value, address)
+    g.release_value(array)
+}
+
+## counts[key] = counts[key] + amount, or counts.get(key, fallback) + amount, updated
+## in place with one lookup.
+func try_dictionary_add_assignment(g Generator, parser Parser, target int32, value_node int32) bool {
+    if parser.kinds[target] != NODE_INDEX or parser.kinds[value_node] != NODE_ADD {
+        return false
+    }
+    local const target_parts int32[] = parser.children(target)
+    local const sum int32[] = parser.children(value_node)
+    local const left int32 = sum[0]
+    local const right int32 = sum[1]
+    local var source_dictionary int32 = -1
+    local var source_key int32 = -1
+    local var fallback int32 = -1
+    if parser.kinds[left] == NODE_INDEX {
+        local const source_parts int32[] = parser.children(left)
+        source_dictionary = source_parts[0]
+        source_key = source_parts[1]
+    } else if parser.kinds[left] == NODE_CALL {
+        local const call_parts int32[] = parser.children(left)
+        local const callee int32 = call_parts[0]
+        if parser.kinds[callee] != NODE_MEMBER or parser.name_of(callee) != "get" or call_parts.length != 3 or parser.kinds[call_parts[1]] == NODE_NAMED or parser.kinds[call_parts[2]] == NODE_NAMED {
+            return false
+        }
+        if expression_calls(parser, call_parts[2]) or expression_calls(parser, right) {
+            return false
+        }
+        source_dictionary = parser.children(callee)[0]
+        source_key = call_parts[1]
+        fallback = call_parts[2]
+    } else {
+        return false
+    }
+    if parser.kinds[target_parts[0]] != NODE_IDENTIFIER or parser.kinds[source_dictionary] != NODE_IDENTIFIER or parser.kinds[target_parts[1]] != NODE_IDENTIFIER or parser.kinds[source_key] != NODE_IDENTIFIER {
+        return false
+    }
+    local const key_name string = parser.token_text(parser.first_tokens[target_parts[1]])
+    if parser.token_text(parser.first_tokens[target_parts[0]]) != parser.token_text(parser.first_tokens[source_dictionary]) or key_name != parser.token_text(parser.first_tokens[source_key]) {
+        return false
+    }
+    local const dictionary Value = emit_expression(g, parser, target_parts[0], NO_NATIVE)
+    if not NATIVE.is_dictionary(dictionary.value_type) {
+        g.release_value(dictionary)
+        return false
+    }
+    local const key_type int32 = NATIVE.dictionary_keys[dictionary.value_type]
+    local const value_type int32 = NATIVE.dictionary_values[dictionary.value_type]
+    if NATIVE.is_managed(value_type) or NATIVE.boolean[value_type] {
+        g.release_value(dictionary)
+        return false
+    }
+    local var key Value = Value.new()
+    local var borrowed bool = (g.local_addresses.contains(key_name) or not expression_calls(parser, right)) and borrowed_place(g, parser, target_parts[1], key)
+    if not borrowed {
+        key = emit_expression(g, parser, target_parts[1], key_type)
+    }
+    local const key_address string = dictionary_key_bits(g, key)
+    local const value_address string = g.temporary()
+    local const current string = g.temporary()
+    local const lookup string = "sarlin_dictionary_get_" + pick(NATIVE.string[key_type], "string", "scalar")
+    if fallback >= 0 {
+        local const fallback_value Value = emit_expression(g, parser, fallback, value_type)
+        local const fallback_address string = g.temporary()
+        g.allocate("  " + fallback_address + " = alloca " + NATIVE.llvm(fallback_value.value_type) + "\n")
+        g.store(fallback_value, fallback_address)
+        g.put("  " + value_address + " = call ptr @sarlin_dictionary_slot(ptr " + dictionary.operand + ", i64 " + key_address + ", ptr " + fallback_address + ")\n")
+    } else {
+        g.put("  " + value_address + " = call ptr @" + lookup + "(ptr " + dictionary.operand + ", i64 " + key_address + ")\n")
+    }
+    g.put("  " + current + " = load " + NATIVE.llvm(value_type) + ", ptr " + value_address + "\n")
+    local const amount Value = emit_expression(g, parser, right, value_type)
+    local var updated_address string = value_address
+    if expression_calls(parser, right) {
+        updated_address = g.temporary()
+        g.put("  " + updated_address + " = call ptr @" + lookup + "(ptr " + dictionary.operand + ", i64 " + key_address + ")\n")
+    }
+    local var result string = ""
+    local const intrinsic string = overflow_intrinsic(NODE_ADD, value_type)
+    if intrinsic.length > 0 {
+        result = checked_integer_arithmetic(g, intrinsic, Value.new(operand: current value_type: value_type), amount)
+    } else {
+        result = g.temporary()
+        g.put("  " + result + " = " + pick(NATIVE.floating[value_type], "fadd", "add") + " " + NATIVE.llvm(value_type) + " " + current + ", " + amount.operand + "\n")
+    }
+    g.put("  store " + NATIVE.llvm(value_type) + " " + result + ", ptr " + updated_address + "\n")
+    g.release_value(key)
+    g.release_value(dictionary)
+    return true
+}
+
+## text = text + a + b, appended in place.
+func try_string_append_assignment(g Generator, parser Parser, target string, expression int32, storage Storage) bool {
+    local var suffixes int32[] = []
+    local var root int32 = expression
+    while parser.kinds[root] == NODE_ADD {
+        local const parts int32[] = parser.children(root)
+        if not (expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1])) {
+            break
+        }
+        suffixes.add(parts[1])
+        root = parts[0]
+    }
+    if parser.kinds[root] != NODE_IDENTIFIER or parser.token_text(parser.first_tokens[root]) != target or suffixes.is_empty() {
+        return false
+    }
+    for suffix in suffixes {
+        if expression_mentions(parser, suffix, target) {
+            return false
+        }
+    }
+    local var current string = g.temporary()
+    g.put("  " + current + " = load ptr, ptr " + storage.address + "\n")
+    local const string_type int32 = NATIVE.from_name("string")
+    local var index int64 = suffixes.length - 1
+    while index >= 0 {
+        local const suffix int32 = suffixes[index]
+        local var value Value = Value.new()
+        local var borrowed bool = false
+        if expression_is_string(g, parser, suffix) and not expression_calls(parser, suffix) {
+            local var place Value = Value.new()
+            if borrowed_place(g, parser, suffix, place) and NATIVE.string[place.value_type] and not NATIVE.is_array(place.value_type) {
+                value = place.duplicate()
+                borrowed = true
+            }
+        }
+        if not borrowed {
+            value = emit_expression(g, parser, suffix, string_type)
+        }
+        local const appended string = g.temporary()
+        g.put("  " + appended + " = call ptr @sarlin_string_append_owned(ptr " + current + ", ptr " + value.operand + ")\n")
+        g.release_value(value)
+        current = appended
+        index = index - 1
+    }
+    g.put("  store ptr " + current + ", ptr " + storage.address + "\n")
+    return true
+}

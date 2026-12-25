@@ -1,0 +1,5 @@
+test: program_array_runtime_bounds_invalid
+build: ok
+exit: nonzero
+error: runtime error: array index 3 is outside the valid range for an array containing 3 values
+stdout:

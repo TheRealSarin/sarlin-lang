@@ -1,0 +1,5 @@
+test: emits_named_constructor_overrides
+check: ok
+ir: call ptr @new.Player()
+ir: sext i16
+ir: store i32 10

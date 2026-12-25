@@ -1,0 +1,7 @@
+external C func ffi_add(left int32, right int32) int32
+    return left + right;
+end external
+
+func main() {
+    print(ffi_add(20, 22))
+}

@@ -1,0 +1,3 @@
+test: imported_c_defines_become_constants
+build: fails
+error: name 'NOT_A_VALUE' is not defined

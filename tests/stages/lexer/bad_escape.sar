@@ -1,0 +1,1 @@
+func main() { print("C:\data") print("\u0000") print("\é") }

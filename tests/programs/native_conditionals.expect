@@ -1,0 +1,7 @@
+test: program_native_conditionals
+build: ok
+exit: 0
+stdout:
+|3
+|2
+|1

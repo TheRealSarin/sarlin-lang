@@ -1,0 +1,16 @@
+external C "c_headers/defines.h"
+
+func main() {
+    print(SCREEN_WIDTH)
+    print(SCREEN_HEIGHT)
+    print(FLAG_VIDEO)
+    print(HUGE_MASK)
+    print(OFFSET)
+    print(GRAVITY)
+    print(TAU)
+    print(GAME_TITLE)
+    print(FIRST_LETTER)
+    print(ENABLED == 1)
+    print(RED.r)
+    print(RED.a)
+}

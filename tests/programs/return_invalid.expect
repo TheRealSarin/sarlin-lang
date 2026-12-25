@@ -1,0 +1,4 @@
+test: bare_return_requires_a_function_without_a_return_type
+build: fails
+error: a function with a return type must return a value
+error: function without a return type cannot return a value

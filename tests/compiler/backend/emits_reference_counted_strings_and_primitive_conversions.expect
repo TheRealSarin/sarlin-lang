@@ -1,0 +1,7 @@
+test: emits_reference_counted_strings_and_primitive_conversions
+check: ok
+ir: @sarlin_string_concat
+ir: @sarlin_string_from_i64
+ir: @sarlin_string_from_bool
+ir: @sarlin_string_equal
+ir: @sarlin_string_release

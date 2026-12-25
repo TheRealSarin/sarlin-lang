@@ -1,0 +1,3 @@
+test: callable_shapes_reject_invalid_use
+build: fails
+error: type 'Action' is already declared

@@ -1,0 +1,5 @@
+test: malformed_serialized_data_reports_runtime_errors
+build: ok
+exit: 1
+error: integer is outside the destination type's range
+stdout:

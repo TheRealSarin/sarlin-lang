@@ -1,0 +1,4 @@
+test: rejects_unknown_defines_namespaces_and_configuration_fields
+check: fails
+message: component namespace 'data' is already used in 'Container'
+message: define 'Value' has no field named 'missing'

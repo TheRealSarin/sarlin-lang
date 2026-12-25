@@ -1,0 +1,3 @@
+test: random_rejects_invalid_use
+build: fails
+error: the lower bound of a random range cannot be greater than the upper bound

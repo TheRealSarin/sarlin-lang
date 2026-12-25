@@ -1,0 +1,268 @@
+## Signals: connecting, disconnecting and emitting, and which functions a signal can reach.
+
+## Finds the functions each signal is connected to. A signal connected to anything but a
+## function or callable name has no known list, and its listeners are always called
+## through their pointers.
+func collect_signal_targets(parser Parser, types TypeCheck) {
+    for signal_node in types.signal_nodes {
+        BACKEND.signal_targets[parser.name_of(signal_node)] = []
+    }
+    local var bodies int32[] = []
+    for function in types.function_nodes {
+        bodies.add(parser.child_of_kind(function, NODE_BLOCK))
+    }
+    for class_node in types.class_nodes {
+        for member in parser.children(class_node) {
+            if parser.kinds[member] == NODE_FUNCTION {
+                bodies.add(parser.child_of_kind(member, NODE_BLOCK))
+            }
+        }
+    }
+    for definition in types.define_nodes {
+        for member in parser.children(definition) {
+            if parser.kinds[member] == NODE_FUNCTION {
+                bodies.add(parser.child_of_kind(member, NODE_BLOCK))
+            }
+        }
+    }
+    for body in bodies {
+        local var locals dictionary[string, bool] = []
+        walk_signal_calls(parser, types, body, locals)
+    }
+}
+
+## Walks a block as walk_calls does: the names declared on the way stay known to the end
+## of the function, whatever block they were declared in.
+func walk_signal_calls(parser Parser, types TypeCheck, block int32, locals dictionary[string, bool]) {
+    for statement in parser.children(block) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_VAR or kind == NODE_CONST {
+            walk_signal_expression(parser, types, parts[parts.length - 1], locals)
+            locals[parser.declared_name(statement)] = true
+        } else if kind == NODE_CALLABLE {
+            locals[parser.token_text(parser.first_tokens[parts[0]])] = true
+        } else if kind == NODE_ASSIGN {
+            walk_signal_expression(parser, types, parts[1], locals)
+        } else if kind == NODE_ASSIGN_MEMBER {
+            walk_signal_expression(parser, types, parts[0], locals)
+            walk_signal_expression(parser, types, parts[1], locals)
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                walk_signal_expression(parser, types, parts[0], locals)
+            }
+        } else if kind == NODE_EMIT {
+            local var index int64 = 1
+            while index < parts.length {
+                walk_signal_expression(parser, types, parts[index], locals)
+                index = index + 1
+            }
+        } else if kind == NODE_IF {
+            walk_signal_expression(parser, types, parts[0], locals)
+            walk_signal_calls(parser, types, parts[1], locals)
+            if parts.length > 2 {
+                if parser.kinds[parts[2]] == NODE_IF {
+                    walk_signal_if(parser, types, parts[2], locals)
+                } else {
+                    walk_signal_calls(parser, types, parts[2], locals)
+                }
+            }
+        } else if kind == NODE_WHILE {
+            walk_signal_expression(parser, types, parts[0], locals)
+            walk_signal_calls(parser, types, parts[1], locals)
+        } else if kind == NODE_FOR {
+            local var next int64 = 1
+            if parser.kinds[parts[1]] == NODE_NAME {
+                next = 2
+            }
+            walk_signal_expression(parser, types, parts[next], locals)
+            locals[parser.token_text(parser.first_tokens[parts[0]])] = true
+            walk_signal_calls(parser, types, parts[parts.length - 1], locals)
+        } else if kind == NODE_TOGETHER {
+            for line in parts {
+                walk_call_arguments(parser, types, parser.child_of_kind(line, NODE_CALL), locals)
+            }
+        } else if kind != NODE_BREAK and kind != NODE_CONTINUE {
+            walk_signal_expression(parser, types, statement, locals)
+        }
+    }
+}
+
+## An else-if, walked as the one statement of a block.
+func walk_signal_if(parser Parser, types TypeCheck, statement int32, locals dictionary[string, bool]) {
+    local const parts int32[] = parser.children(statement)
+    walk_signal_expression(parser, types, parts[0], locals)
+    walk_signal_calls(parser, types, parts[1], locals)
+    if parts.length > 2 {
+        if parser.kinds[parts[2]] == NODE_IF {
+            walk_signal_if(parser, types, parts[2], locals)
+        } else {
+            walk_signal_calls(parser, types, parts[2], locals)
+        }
+    }
+}
+
+func walk_call_arguments(parser Parser, types TypeCheck, call int32, locals dictionary[string, bool]) {
+    local const parts int32[] = parser.children(call)
+    local var index int64 = 1
+    while index < parts.length {
+        if parser.kinds[parts[index]] != NODE_NAMED {
+            walk_signal_expression(parser, types, parts[index], locals)
+        }
+        index = index + 1
+    }
+}
+
+func walk_signal_expression(parser Parser, types TypeCheck, expression int32, locals dictionary[string, bool]) {
+    local const kind uint8 = parser.kinds[expression]
+    local const parts int32[] = parser.children(expression)
+    if kind == NODE_CALL {
+        visit_signal_call(parser, types, parts, locals)
+        walk_signal_expression(parser, types, parts[0], locals)
+        walk_call_arguments(parser, types, expression, locals)
+        for part in parts {
+            if parser.kinds[part] == NODE_NAMED {
+                walk_signal_expression(parser, types, parser.children(part)[1], locals)
+            }
+        }
+    } else if kind == NODE_RUN {
+        walk_call_arguments(parser, types, parts[0], locals)
+    } else if kind == NODE_MEMBER {
+        walk_signal_expression(parser, types, parts[0], locals)
+    } else if kind == NODE_DICTIONARY {
+        for entry in parts {
+            for part in parser.children(entry) {
+                walk_signal_expression(parser, types, part, locals)
+            }
+        }
+    } else if is_binary_kind(kind) or kind == NODE_NOT or kind == NODE_NEGATE or kind == NODE_INDEX or kind == NODE_ARRAY {
+        for part in parts {
+            walk_signal_expression(parser, types, part, locals)
+        }
+    }
+}
+
+func visit_signal_call(parser Parser, types TypeCheck, parts int32[], locals dictionary[string, bool]) {
+    local const callee int32 = parts[0]
+    if parser.kinds[callee] != NODE_MEMBER or parser.name_of(callee) != "connect" {
+        return
+    }
+    local const object int32 = parser.children(callee)[0]
+    if parser.kinds[object] != NODE_IDENTIFIER {
+        return
+    }
+    local const signal_name string = parser.token_text(parser.first_tokens[object])
+    if not BACKEND.signal_targets.contains(signal_name) {
+        return
+    }
+    local var target string = ""
+    if parts.length > 1 and parser.kinds[parts[1]] == NODE_IDENTIFIER {
+        local const listener string = parser.token_text(parser.first_tokens[parts[1]])
+        if not locals.contains(listener) {
+            if types.function_named(listener) >= 0 {
+                target = listener
+            } else {
+                target = callable_function(parser, types, listener)
+            }
+        }
+    }
+    if target.length == 0 or BACKEND.unknown_signal_targets.contains(signal_name) {
+        BACKEND.unknown_signal_targets[signal_name] = true
+        return
+    }
+    local var list string[] = BACKEND.signal_targets[signal_name].duplicate()
+    if not list.contains(target) {
+        list.add(target)
+        BACKEND.signal_targets[signal_name] = list
+    }
+}
+
+## The function a top-level callable names, or "".
+func callable_function(parser Parser, types TypeCheck, name string) string {
+    local var found string = ""
+    for shortcut in types.callable_nodes {
+        local const names int32[] = parser.children(shortcut)
+        if parser.token_text(parser.first_tokens[names[0]]) == name {
+            found = parser.token_text(parser.first_tokens[names[1]])
+        }
+    }
+    return found
+}
+
+func signal_connection(g Generator, parser Parser, signal_name string, member string, arguments int32[]) Value {
+    if arguments.is_empty() {
+        BACKEND.fail("signal '" + signal_name + "' requires a function or callable name")
+        return g.void_value()
+    }
+    local const listener int32 = arguments[0]
+    local var target string = ""
+    local const known int32 = known_type(g, parser, listener)
+    if parser.kinds[listener] == NODE_IDENTIFIER and known == NO_NATIVE {
+        local const name string = parser.token_text(parser.first_tokens[listener])
+        target = function_target(g, name)
+        if target.length == 0 {
+            target = name
+        }
+        target = "@" + target
+    } else {
+        if known == NO_NATIVE or not NATIVE.is_callable(known) {
+            BACKEND.fail("signal '" + signal_name + "' requires a function or callable name")
+            return g.void_value()
+        }
+        target = emit_expression(g, parser, listener, known).operand
+    }
+    local const signal_value string = g.temporary()
+    g.put("  " + signal_value + " = load ptr, ptr @signal." + signal_name + "\n  call void @sarlin_signal_" + member + "(ptr " + signal_value + ", ptr " + target + ")\n")
+    return g.void_value()
+}
+
+func emit_signal(g Generator, parser Parser, parts int32[]) {
+    local const signal_name string = parser.token_text(parser.first_tokens[parts[0]])
+    local const key string = "signal:" + signal_name
+    if not BACKEND.has_signature(key) {
+        BACKEND.fail("native signal '" + signal_name + "' was not found")
+        return
+    }
+    local const parameters int32[] = BACKEND.signature_parameters[key].duplicate()
+    local var values Value[] = []
+    local var passed string[] = []
+    local var index int64 = 1
+    while index < parts.length and index - 1 < parameters.length {
+        local const value Value = emit_expression(g, parser, parts[index], parameters[index - 1])
+        passed.add(NATIVE.llvm(value.value_type) + " " + value.operand)
+        values.add(value)
+        index = index + 1
+    }
+    local const arguments string = joined(passed, ", ")
+    local const signal_value string = g.temporary()
+    local const position_address string = g.temporary()
+    g.allocate("  " + position_address + " = alloca i64\n")
+    g.put("  " + signal_value + " = load ptr, ptr @signal." + signal_name + "\n  store i64 0, ptr " + position_address + "\n")
+    local const condition string = g.label("signal.condition")
+    local const body string = g.label("signal.body")
+    local const end string = g.label("signal.end")
+    g.put("  br label %" + condition + "\n" + condition + ":\n")
+    local const position string = g.temporary()
+    local const length string = g.temporary()
+    local const more string = g.temporary()
+    g.put("  " + position + " = load i64, ptr " + position_address + "\n  " + length + " = call i64 @sarlin_signal_length(ptr " + signal_value + ")\n  " + more + " = icmp ult i64 " + position + ", " + length + "\n  br i1 " + more + ", label %" + body + ", label %" + end + "\n" + body + ":\n")
+    local const listener string = g.temporary()
+    g.put("  " + listener + " = call ptr @sarlin_signal_listener(ptr " + signal_value + ", i64 " + position + ")\n")
+    local var known string[] = []
+    if not BACKEND.unknown_signal_targets.contains(signal_name) and BACKEND.signal_targets.contains(signal_name) {
+        known = BACKEND.signal_targets[signal_name].duplicate()
+    }
+    local const after string = g.label("signal.called")
+    for target in known {
+        local const matches string = g.temporary()
+        local const direct string = g.label("signal.direct")
+        local const other string = g.label("signal.other")
+        g.put("  " + matches + " = icmp eq ptr " + listener + ", @" + target + "\n  br i1 " + matches + ", label %" + direct + ", label %" + other + "\n" + direct + ":\n  call void @" + target + "(" + arguments + ")\n  br label %" + after + "\n" + other + ":\n")
+    }
+    g.put("  call void " + listener + "(" + arguments + ")\n  br label %" + after + "\n" + after + ":\n")
+    local const following string = g.temporary()
+    g.put("  " + following + " = add i64 " + position + ", 1\n  store i64 " + following + ", ptr " + position_address + "\n  br label %" + condition + "\n" + end + ":\n")
+    for value in values {
+        g.release_value(value)
+    }
+}

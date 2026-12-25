@@ -1,0 +1,14 @@
+#### write sends text or exact bytes to standard output without adding a newline.
+
+func main() {
+    write("a")
+    write("")
+    write("b\n")
+    print("line")
+    local var data uint8[] = [0, 1, 255, 0, 10]
+    write(data)
+    local var empty uint8[] = []
+    write(empty)
+    write("é✓")
+    print("")
+}

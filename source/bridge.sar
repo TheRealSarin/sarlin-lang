@@ -1,0 +1,333 @@
+## How a C type crosses into Sarlin and back: the
+## Sarlin type it becomes and the C code that converts it.
+##
+## A bridge is a number in the table BRIDGES.
+
+const BRIDGE_NUMBER uint8 = 0
+const BRIDGE_BOOL uint8 = 1
+const BRIDGE_TEXT uint8 = 2
+const BRIDGE_OBJECT uint8 = 3
+const BRIDGE_HANDLE uint8 = 4
+const BRIDGE_NUMBERS uint8 = 5
+const BRIDGE_BYTES uint8 = 6
+const BRIDGE_HANDLES uint8 = 7
+const BRIDGE_TEXTS uint8 = 8
+const BRIDGE_FIXED_ARRAY uint8 = 9
+const BRIDGE_CALLBACK uint8 = 10
+const BRIDGE_FIXED_TEXT uint8 = 11
+
+class BridgeTable {
+    var kinds uint8[] = []
+    ## A number's Sarlin and C type names.
+    var sarlin string[] = []
+    var c string[] = []
+    ## A number's resolved C type.
+    var resolved int32[] = []
+    ## The class of an object or handle, or the shape of a callback.
+    var names string[] = []
+    ## The element of numbers or of a fixed array.
+    var elements int32[] = []
+    var lengths int64[] = []
+    var writable bool[] = []
+
+    func add(kind uint8, sarlin_name string, c_name string, resolved_type int32, name string, element int32, length int64, is_writable bool) int32 {
+        local const id int32 = kinds.length
+        kinds.add(kind)
+        sarlin.add(sarlin_name)
+        c.add(c_name)
+        resolved.add(resolved_type)
+        names.add(name)
+        elements.add(element)
+        lengths.add(length)
+        writable.add(is_writable)
+        return id
+    }
+}
+
+var BRIDGES BridgeTable = BridgeTable.new()
+
+func bridge_simple(kind uint8, name string) int32 {
+    return BRIDGES.add(kind, "", "", -1, name, -1, 0, false)
+}
+
+func bridge_number(sarlin_name string, c_name string, resolved_type int32) int32 {
+    return BRIDGES.add(BRIDGE_NUMBER, sarlin_name, c_name, resolved_type, "", -1, 0, false)
+}
+
+func bridge_with_element(kind uint8, element int32, length int64) int32 {
+    return BRIDGES.add(kind, "", "", -1, "", element, length, false)
+}
+
+func bridge_texts(is_writable bool) int32 {
+    return BRIDGES.add(BRIDGE_TEXTS, "", "", -1, "", -1, 0, is_writable)
+}
+
+## The name of the Sarlin type a bridge becomes, without array dimensions.
+func bridge_type_name(bridge int32) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        return BRIDGES.sarlin[bridge]
+    } else if kind == BRIDGE_BOOL {
+        return "bool"
+    } else if kind == BRIDGE_TEXT or kind == BRIDGE_FIXED_TEXT or kind == BRIDGE_TEXTS {
+        return "string"
+    } else if kind == BRIDGE_BYTES {
+        return "uint8"
+    } else if kind == BRIDGE_NUMBERS or kind == BRIDGE_FIXED_ARRAY {
+        return bridge_type_name(BRIDGES.elements[bridge])
+    }
+    return BRIDGES.names[bridge]
+}
+
+## The array dimensions of the Sarlin type, as written after its name: "[]" or "[n]".
+func bridge_dimensions(bridge int32) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBERS {
+        return bridge_dimensions(BRIDGES.elements[bridge]) + "[]"
+    } else if kind == BRIDGE_FIXED_ARRAY {
+        return bridge_dimensions(BRIDGES.elements[bridge]) + "[" + BRIDGES.lengths[bridge] + "]"
+    } else if kind == BRIDGE_BYTES or kind == BRIDGE_HANDLES or kind == BRIDGE_TEXTS {
+        return "[]"
+    }
+    return ""
+}
+
+## How many array dimensions the Sarlin type has.
+func bridge_dimension_count(bridge int32) int64 {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBERS or kind == BRIDGE_FIXED_ARRAY {
+        return bridge_dimension_count(BRIDGES.elements[bridge]) + 1
+    } else if kind == BRIDGE_BYTES or kind == BRIDGE_HANDLES or kind == BRIDGE_TEXTS {
+        return 1
+    }
+    return 0
+}
+
+## The Sarlin type as written in source.
+func bridge_type_text(bridge int32) string {
+    return bridge_type_name(bridge) + bridge_dimensions(bridge)
+}
+
+## The C type a Sarlin value of this bridge has.
+func bridge_c(bridge int32) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        return BRIDGES.c[bridge]
+    }
+    if kind == BRIDGE_BOOL {
+        return "bool"
+    }
+    return "void *"
+}
+
+func bridge_element_kind(bridge int32) int64 {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        local const name string = BRIDGES.sarlin[bridge]
+        if name == "int8" {
+            return 1
+        } else if name == "int16" {
+            return 2
+        } else if name == "int32" {
+            return 3
+        } else if name == "int64" {
+            return 4
+        } else if name == "uint8" {
+            return 5
+        } else if name == "uint16" {
+            return 6
+        } else if name == "uint32" {
+            return 12
+        } else if name == "uint64" {
+            return 13
+        } else if name == "float32" {
+            return 7
+        }
+        return 8
+    } else if kind == BRIDGE_BOOL {
+        return 9
+    } else if kind == BRIDGE_TEXT or kind == BRIDGE_FIXED_TEXT {
+        return 10
+    } else if kind == BRIDGE_OBJECT or kind == BRIDGE_HANDLE {
+        return 15
+    } else if kind == BRIDGE_CALLBACK {
+        return 16
+    }
+    return 11
+}
+
+func bridge_element_size(bridge int32) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        local const c string = BRIDGES.c[bridge]
+        if c == "int8_t" or c == "uint8_t" {
+            return "1"
+        } else if c == "int16_t" or c == "uint16_t" {
+            return "2"
+        } else if c == "int32_t" or c == "uint32_t" or c == "float" {
+            return "4"
+        }
+        return "8"
+    }
+    if kind == BRIDGE_BOOL {
+        return "1"
+    }
+    return "" + target_pointer_bytes()
+}
+
+## The C type a number is widened to when C's own type is wider than Sarlin's, or "".
+func c_wide_spelling(element int32) string {
+    if BRIDGES.kinds[element] != BRIDGE_NUMBER {
+        return ""
+    }
+    local const resolved int32 = BRIDGES.resolved[element]
+    local const kind uint8 = CTYPES.kinds[resolved]
+    local const bits int64 = CTYPES.bits[resolved]
+    if kind == CTYPE_INTEGER and bits == 128 {
+        if CTYPES.signed[resolved] {
+            return "__int128"
+        }
+        return "unsigned __int128"
+    }
+    if kind == CTYPE_FLOAT {
+        if bits == 16 {
+            return "_Float16"
+        } else if bits == 80 {
+            return "long double"
+        } else if bits == 128 {
+            return "__float128"
+        }
+    }
+    return ""
+}
+
+## A C value of a number's type, narrowed to its Sarlin type with a range check where
+## the C type is wider.
+func narrow_number(bridge int32, value string, label string) string {
+    if BRIDGES.kinds[bridge] != BRIDGE_NUMBER {
+        return value
+    }
+    local const resolved int32 = BRIDGES.resolved[bridge]
+    local const kind uint8 = CTYPES.kinds[resolved]
+    local const bits int64 = CTYPES.bits[resolved]
+    if kind == CTYPE_INTEGER and bits == 128 {
+        if CTYPES.signed[resolved] {
+            return "sarlin_c_narrow_signed(" + value + ", \"" + label + "\")"
+        }
+        return "sarlin_c_narrow_unsigned(" + value + ", \"" + label + "\")"
+    }
+    if kind == CTYPE_FLOAT and (bits == 80 or bits == 128) {
+        return "sarlin_c_narrow_double(" + value + ", \"" + label + "\")"
+    }
+    return value
+}
+
+## The C code that passes Sarlin parameter p<index> to C: what runs before the call,
+## the argument itself, and what runs after it.
+class BridgeArgument {
+    var before string = ""
+    var value string = ""
+    var after string = ""
+}
+
+func bridge_argument(bridge int32, index int64) BridgeArgument {
+    local const name string = "p" + index
+    local const i string = "" + index
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER or kind == BRIDGE_BOOL or kind == BRIDGE_FIXED_ARRAY or kind == BRIDGE_FIXED_TEXT {
+        return BridgeArgument.new(value: name)
+    } else if kind == BRIDGE_TEXT {
+        return BridgeArgument.new(value: "sarlin_c_text(" + name + ")")
+    } else if kind == BRIDGE_OBJECT {
+        return BridgeArgument.new(value: "sarlin_to_" + BRIDGES.names[bridge] + "(" + name + ")")
+    } else if kind == BRIDGE_HANDLE {
+        return BridgeArgument.new(value: "sarlin_c_address(" + name + ")")
+    } else if kind == BRIDGE_CALLBACK {
+        return BridgeArgument.new(value: "sarlin_callback_" + BRIDGES.names[bridge] + "(" + name + ")")
+    } else if kind == BRIDGE_BYTES {
+        return BridgeArgument.new(value: "sarlin_c_array_data(" + name + ")")
+    } else if kind == BRIDGE_NUMBERS {
+        local const element int32 = BRIDGES.elements[bridge]
+        local const wide string = c_wide_spelling(element)
+        if wide.length == 0 {
+            return BridgeArgument.new(value: "sarlin_c_array_data(" + name + ")")
+        }
+        local const narrow string = bridge_c(element)
+        return BridgeArgument.new(before: "    uint64_t n" + i + " = sarlin_c_array_length(" + name + ");\n    " + wide + " *t" + i + " = n" + i + " == 0 ? NULL : calloc(n" + i + ", sizeof(" + wide + "));\n    for (uint64_t k = 0; k < n" + i + "; k += 1) t" + i + "[k] = ((" + narrow + " *)sarlin_c_array_data(" + name + "))[k];\n" value: "t" + i after: "    for (uint64_t k = 0; k < n" + i + "; k += 1) ((" + narrow + " *)sarlin_c_array_data(" + name + "))[k] = " + narrow_number(element, "t" + i + "[k]", "array element") + ";\n    free(t" + i + ");\n")
+    } else if kind == BRIDGE_HANDLES {
+        local const class_name string = BRIDGES.names[bridge]
+        return BridgeArgument.new(before: "    uint64_t n" + i + " = sarlin_c_array_length(" + name + ");\n    void **t" + i + " = n" + i + " == 0 ? NULL : calloc(n" + i + ", sizeof(void *));\n    for (uint64_t k = 0; k < n" + i + "; k += 1) t" + i + "[k] = sarlin_c_address(((void **)sarlin_c_array_data(" + name + "))[k]);\n" value: "(void *)t" + i after: "    for (uint64_t k = 0; k < n" + i + "; k += 1) {\n        void **slot = &((void **)sarlin_c_array_data(" + name + "))[k];\n        if (sarlin_c_address(*slot) != t" + i + "[k]) {\n            sarlin_object_release(*slot);\n            *slot = sarlin_wrap_" + class_name + "(t" + i + "[k]);\n        }\n    }\n    free(t" + i + ");\n")
+    }
+    local var after string = "    free((void *)t" + i + ");\n"
+    if BRIDGES.writable[bridge] {
+        after = "    for (uint64_t k = 0; k < n" + i + "; k += 1) {\n        void **slot = &((void **)sarlin_c_array_data(" + name + "))[k];\n        if (t" + i + "[k] != sarlin_c_text(*slot)) {\n            sarlin_string_release(*slot);\n            *slot = sarlin_c_string(t" + i + "[k]);\n        }\n    }\n    free((void *)t" + i + ");\n"
+    }
+    return BridgeArgument.new(before: "    uint64_t n" + i + " = sarlin_c_array_length(" + name + ");\n    const char **t" + i + " = n" + i + " == 0 ? NULL : calloc(n" + i + ", sizeof(char *));\n    for (uint64_t k = 0; k < n" + i + "; k += 1) t" + i + "[k] = sarlin_c_text(((void **)sarlin_c_array_data(" + name + "))[k]);\n" value: "(void *)t" + i after: after)
+}
+
+## A C value given back to Sarlin.
+func bridge_result(bridge int32, value string, label string) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        return narrow_number(bridge, value, label)
+    } else if kind == BRIDGE_TEXT {
+        return "sarlin_c_string(" + value + ")"
+    } else if kind == BRIDGE_OBJECT {
+        return "sarlin_object_" + BRIDGES.names[bridge] + "(" + value + ")"
+    } else if kind == BRIDGE_HANDLE {
+        return "sarlin_wrap_" + BRIDGES.names[bridge] + "((void *)(" + value + "))"
+    }
+    return value
+}
+
+## Reading a C struct field as a Sarlin value.
+func bridge_read(bridge int32, place string, depth int64) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER {
+        return narrow_number(bridge, place, "C field")
+    } else if kind == BRIDGE_BOOL {
+        return place
+    } else if kind == BRIDGE_TEXT {
+        return "sarlin_c_string(" + place + ")"
+    } else if kind == BRIDGE_OBJECT {
+        return "sarlin_c_view(sarlin_new_" + BRIDGES.names[bridge] + "(), object, (void *)&" + place + ")"
+    } else if kind == BRIDGE_HANDLE {
+        return "sarlin_wrap_" + BRIDGES.names[bridge] + "((void *)(" + place + "))"
+    } else if kind == BRIDGE_CALLBACK {
+        return "sarlin_callable_" + BRIDGES.names[bridge] + "((void *)(" + place + "))"
+    } else if kind == BRIDGE_FIXED_TEXT {
+        return "sarlin_c_fixed_string((const char *)" + place + ", " + BRIDGES.lengths[bridge] + ")"
+    } else if kind == BRIDGE_FIXED_ARRAY {
+        local const element int32 = BRIDGES.elements[bridge]
+        local const length string = "" + BRIDGES.lengths[bridge]
+        local const d string = "" + depth
+        local const item string = bridge_read(element, place + "[k" + d + "]", depth + 1)
+        return "({\n        SarlinCArray *a" + d + " = sarlin_array_new(" + length + ", " + bridge_element_size(element) + ", " + bridge_element_kind(element) + ");\n        for (uint64_t k" + d + " = 0; k" + d + " < " + length + "; k" + d + " += 1) ((" + bridge_c(element) + " *)a" + d + "->data)[k" + d + "] = " + item + ";\n        (void *)a" + d + ";\n    })"
+    }
+    return "NULL"
+}
+
+## Writing a Sarlin value into a C struct field.
+func bridge_write(bridge int32, place string, value string, label string, depth int64) string {
+    local const kind uint8 = BRIDGES.kinds[bridge]
+    if kind == BRIDGE_NUMBER or kind == BRIDGE_BOOL {
+        return "    " + place + " = " + value + ";\n"
+    } else if kind == BRIDGE_TEXT {
+        return "    sarlin_c_keep_text(object, " + value + ");\n    " + place + " = (__typeof__(" + place + "))sarlin_c_text(" + value + ");\n"
+    } else if kind == BRIDGE_OBJECT {
+        return "    " + place + " = sarlin_to_" + BRIDGES.names[bridge] + "(" + value + ");\n    sarlin_c_keep_merge(object, " + value + ");\n"
+    } else if kind == BRIDGE_HANDLE {
+        return "    " + place + " = (__typeof__(" + place + "))sarlin_c_address(" + value + ");\n    sarlin_c_keep_object(object, " + value + ");\n"
+    } else if kind == BRIDGE_CALLBACK {
+        return "    " + place + " = (__typeof__(" + place + "))sarlin_callback_" + BRIDGES.names[bridge] + "(" + value + ");\n"
+    } else if kind == BRIDGE_FIXED_TEXT {
+        return "    sarlin_c_store_fixed_text((char *)" + place + ", " + BRIDGES.lengths[bridge] + ", " + value + ", \"" + label + "\");\n"
+    } else if kind == BRIDGE_FIXED_ARRAY {
+        local const element int32 = BRIDGES.elements[bridge]
+        local const length string = "" + BRIDGES.lengths[bridge]
+        local const d string = "" + depth
+        local const inner string = bridge_write(element, place + "[k" + d + "]", "((" + bridge_c(element) + " *)a" + d + "->data)[k" + d + "]", label, depth + 1)
+        return "    {\n    SarlinCArray *a" + d + " = " + value + ";\n    if (a" + d + "->length != " + length + ") sarlin_c_length_error(\"" + label + "\", " + length + ", a" + d + "->length);\n    for (uint64_t k" + d + " = 0; k" + d + " < " + length + "; k" + d + " += 1) {\n" + inner + "    }\n    }\n"
+    }
+    return ""
+}

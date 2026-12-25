@@ -1,0 +1,7 @@
+func main() {
+    print("abc".to_int32())
+    print("300".to_int8())
+    print("-1".to_uint8())
+    print("1.5".to_int32())
+    print("1e50".to_float32())
+}

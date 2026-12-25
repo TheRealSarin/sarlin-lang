@@ -1,0 +1,5 @@
+external C "c_headers/macros.h"
+
+func main() {
+    print(MAX(1))
+}

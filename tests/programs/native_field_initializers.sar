@@ -1,0 +1,38 @@
+#### Field initializers that need temporaries must emit their allocations in the constructor.
+
+define Data {
+    var map dictionary[string, int32] = ["a": 1]
+    var label string = "data"
+}
+
+class Outer {
+    var map dictionary[string, int32] = ["a": 1]
+    var present bool = false
+    var name string = "old"
+}
+
+class Holder [
+    Data as Info {
+        label = "start"
+    }
+] {
+    var name string = "holder"
+}
+
+func replacement() string {
+    return "new"
+}
+
+func main() {
+    local var outer Outer = Outer.new(name: replacement())
+    print(outer.map["a"])
+    print(outer.map.contains("a"))
+    print(outer.map.get("a", 0))
+    print(outer.name)
+
+    local var holder Holder = Holder.new()
+    print(holder.info.label)
+    print(holder.info.map["a"])
+    holder.info.map["a"] = holder.info.map["a"] + 1
+    print(holder.info.map["a"])
+}

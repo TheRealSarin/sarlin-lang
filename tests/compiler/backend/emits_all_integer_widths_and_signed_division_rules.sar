@@ -1,0 +1,1 @@
+func signed(value int8) int8 { return value / 2 } func unsigned(value uint64) uint64 { return value / 2 } func main() { local var small int8 = -8 local var large uint64 = 20 print(signed(small)) print(unsigned(large)) }

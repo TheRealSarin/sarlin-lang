@@ -1,0 +1,1 @@
+var name_change string = "Bobby" func name_change(name string) string { return name } func main() {}

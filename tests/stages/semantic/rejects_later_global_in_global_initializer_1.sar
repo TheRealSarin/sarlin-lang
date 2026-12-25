@@ -1,0 +1,1 @@
+var result int32 = multiplier * 10 var multiplier int32 = 5 func main() {}

@@ -1,0 +1,47 @@
+#### Tests native immutable reference-counted strings across every ownership path.
+
+const prefix string = "Player: "
+
+func describe(name string, score int32, alive bool, speed float64) string {
+    local var message string = prefix + name + ", score: " + score + ", alive: " + alive + ", speed: " + speed
+    return message
+}
+
+func number_text(value int32) string {
+    return value
+}
+
+func show(message string) {
+    print(message)
+}
+
+func main() {
+    local var result string = describe("Bob", 100, true, 5.5)
+    print(result)
+
+    result = "Changed: " + (40 + 2)
+    print(result)
+    print(result == "Changed: 42")
+    print(result != "Wrong")
+
+    local var converted string = 123
+    print(converted)
+    print(number_text(456))
+    show(false)
+
+    local var count int32 = 0
+    while count < 3 {
+        local var line string = "Loop: " + count
+        count = count + 1
+
+        if count == 2 {
+            continue
+        }
+
+        print(line)
+
+        if count == 3 {
+            break
+        }
+    }
+}

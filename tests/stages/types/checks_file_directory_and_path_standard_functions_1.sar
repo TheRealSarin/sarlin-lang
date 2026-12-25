@@ -1,0 +1,1 @@
+func main() { local var location string = path.join("saves", "player.txt") 

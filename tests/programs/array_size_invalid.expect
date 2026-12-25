@@ -1,0 +1,3 @@
+test: program_array_size_invalid
+build: fails
+error: 2:33: error: fixed array requires exactly 3 values, but 2 were provided

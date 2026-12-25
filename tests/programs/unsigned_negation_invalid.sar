@@ -1,0 +1,6 @@
+#### Negating an unsigned number above zero has no unsigned result.
+
+func main() {
+    local var count uint8 = 1
+    print(-count)
+}

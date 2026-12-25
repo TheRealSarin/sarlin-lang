@@ -1,0 +1,4 @@
+func main() {
+    print(random_int8(1))
+    random_seed()
+}

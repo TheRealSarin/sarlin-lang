@@ -1,0 +1,6 @@
+#### Digit separators are not part of integer literals.
+
+func main() {
+    local var value int32 = 1_000
+    print(value)
+}

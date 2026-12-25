@@ -1,0 +1,1 @@
+func main() { local var signed int32 = 10 % 3 local var unsigned uint16 = 20 % 6 local var decimal float32 = 10.5 % 3.0 print(signed) print(unsigned) print(decimal) }

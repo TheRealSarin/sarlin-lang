@@ -1,0 +1,1 @@
+define Counter { const minimum int32 = 0 func change(minimum int32) { minimum = 1 } } func main() {}

@@ -1,0 +1,15 @@
+test: program_native_classes_and_defines
+build: ok
+exit: 0
+stdout:
+|Bob
+|70
+|100
+|5
+|25
+|Bob: 25
+|false
+|10
+|85
+|75
+|70

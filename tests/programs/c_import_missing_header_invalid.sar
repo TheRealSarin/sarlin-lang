@@ -1,0 +1,5 @@
+external C "c_headers/does_not_exist.h"
+
+func main() {
+    print(1)
+}

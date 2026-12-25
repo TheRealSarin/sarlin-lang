@@ -1,0 +1,4 @@
+test: external_compiler_failures_name_the_language_and_function
+build: fails
+error: external C function 'broken_c'
+error: embedded C or C++

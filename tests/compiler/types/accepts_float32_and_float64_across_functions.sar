@@ -1,0 +1,1 @@
+var scale float64 = 2.0 func calculate(value float64) float64 { return value * scale } func main() { local var small float32 = -5.5 local var precise float64 = calculate(12.5) print(small) print(precise > 20.0) }

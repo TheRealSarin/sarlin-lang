@@ -1,0 +1,4 @@
+test: rejects_foreign_function_types_without_a_stable_c_mapping
+check: fails
+message-contains: type 'string' is not ABI-safe in a foreign function
+message-contains: type 'bool' is not ABI-safe in a foreign function

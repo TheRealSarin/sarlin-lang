@@ -1,0 +1,1 @@
+var scores dictionary[string, int32] = ["Bob": 100] func update() { scores["Bob"] = 120 } func main() { update() print(scores["Bob"]) }

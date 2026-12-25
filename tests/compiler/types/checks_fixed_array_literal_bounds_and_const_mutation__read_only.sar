@@ -1,0 +1,1 @@
+const values int32[] = [1, 2, 3] func main() { values[0] = 9 }

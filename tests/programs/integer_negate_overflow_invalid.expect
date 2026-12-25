@@ -1,0 +1,6 @@
+test: negating_the_lowest_signed_value_stops_the_program
+build: ok
+exit: nonzero
+error: integer arithmetic overflowed its type
+stdout:
+|-2147483648

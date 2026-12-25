@@ -1,0 +1,67 @@
+#### Complex game simulation and save-data processing benchmark.
+
+func main() {
+    local const root string = "sarlin_game_save_pipeline_data"
+    local const saves string = path.join(root, "saves")
+    local const logs string = path.join(root, "logs")
+    local var files string[] = []
+    local var scores dictionary[string, uint64] = [
+        "red": 0
+        "blue": 0
+        "green": 0
+        "gold": 0
+    ]
+
+    directory.ensure(saves)
+    directory.ensure(logs)
+
+    local var zone uint64 = 0
+    while zone < 8 {
+        local var location string = path.join(saves, "zone_" + zone + ".save")
+        files.add(location)
+        file.write(location, "SARLIN_SAVE|zone=" + zone)
+        zone = zone + 1
+    }
+
+    local var agents Agent[] = spawn_agents(4096)
+    local var checksum uint64 = simulate(agents, files, 1600, scores)
+    local var bytes uint64 = 0
+    local var sections uint64 = 0
+    local var validated uint64 = 0
+    local var path_checksum uint64 = 0
+
+    for location in files {
+        local var contents string = file.read(location)
+        local var normalized string = contents.trim().replace("checksum", "state")
+        local var pieces string[] = normalized.split("|")
+        bytes = bytes + file.size(location) + normalized.length
+        sections = sections + pieces.length
+        if contents.starts_with("SARLIN_SAVE") and contents.contains("tick=1560") {
+            validated = validated + 1
+        }
+        path_checksum = path_checksum + path.name(location).length
+        path_checksum = path_checksum + path.extension(location).length
+        path_checksum = path_checksum + path.parent(location).length
+        path_checksum = path_checksum + path.absolute(location).length
+    }
+
+    local var manifest string = path.join(logs, "manifest.txt")
+    file.write(manifest, "files=" + files.length + "|agents=" + agents.length + "|checksum=" + checksum)
+    local var manifest_copy string = file.read(manifest).to_upper()
+
+    print(agents.length)
+    print(directory.list(saves).length)
+    print(bytes)
+    print(sections)
+    print(validated)
+    print(path_checksum)
+    print(manifest_copy.length)
+    print(scores["red"] + scores["blue"] + scores["green"] + scores["gold"])
+    print(checksum)
+
+    for location in files { file.remove(location) }
+    file.remove(manifest)
+    directory.remove(saves)
+    directory.remove(logs)
+    directory.remove(root)
+}

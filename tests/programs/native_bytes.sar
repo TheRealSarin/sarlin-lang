@@ -1,0 +1,32 @@
+#### uint8[] carries raw bytes: conversions, files, embedded zero bytes and UTF-8 text.
+
+func main() {
+    local var data uint8[] = "hello".to_bytes()
+    print(data)
+    data.add(10)
+    print(data.length)
+
+    local var empty uint8[] = "".to_bytes()
+    print(empty.length)
+    print(empty.to_text().length)
+
+    local var unicode string = "héllo wörld ✓ 𝄞"
+    local var encoded uint8[] = unicode.to_bytes()
+    print(encoded.length)
+    print(encoded.to_text() == unicode)
+
+    local var binary uint8[] = [0, 255, 0, 10, 13, 0]
+    file.write_bytes("build/native_bytes.bin", binary)
+    local var back uint8[] = file.read_bytes("build/native_bytes.bin")
+    print(back)
+    print(file.size("build/native_bytes.bin"))
+
+    local var zeros uint8[] = [104, 0, 105]
+    local var text string = zeros.to_text()
+    print(text.length)
+    print(text.to_bytes())
+
+    file.write_bytes("build/native_bytes.bin", empty)
+    print(file.read_bytes("build/native_bytes.bin").length)
+    file.remove("build/native_bytes.bin")
+}

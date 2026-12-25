@@ -1,0 +1,3 @@
+test: wrapping_rejects_arithmetic_that_is_not_on_integers
+build: fails
+error: wrapping works on integer arithmetic

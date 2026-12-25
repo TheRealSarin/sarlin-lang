@@ -1,0 +1,1 @@
+class Outer { var map dictionary[string, int32] = ["a": 1] var name string = "old" } func replacement() string { return "new" } func main() { local var outer Outer = Outer.new(name: replacement()) print(outer.map["a"]) }

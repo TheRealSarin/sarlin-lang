@@ -1,0 +1,1788 @@
+## The compiler for system Sarlin, the language the runtime is written in (see
+## runtime/README.md). It reads the runtime files as tokens and writes LLVM IR in one
+## pass over each function a program needs, so what a program does not use costs nothing.
+
+const RAW_VOID int32 = 0
+const RAW_INT8 int32 = 1
+const RAW_INT16 int32 = 2
+const RAW_INT32 int32 = 3
+const RAW_INT64 int32 = 4
+const RAW_UINT8 int32 = 5
+const RAW_UINT16 int32 = 6
+const RAW_UINT32 int32 = 7
+const RAW_UINT64 int32 = 8
+const RAW_FLOAT32 int32 = 9
+const RAW_FLOAT64 int32 = 10
+const RAW_BOOL int32 = 11
+const RAW_ADDRESS int32 = 12
+## Number literals, which take the type of what they are used with.
+const RAW_INTEGER int32 = 13
+const RAW_DECIMAL int32 = 14
+## C's size_t, in the parameters and result of library functions only.
+const RAW_SIZE int32 = 15
+
+var RAW_LLVM string[] = ["void", "i8", "i16", "i32", "i64", "i8", "i16", "i32", "i64", "float", "double", "i1", "ptr", "i64", "double", "i64"]
+var RAW_BITS int64[] = [0, 8, 16, 32, 64, 8, 16, 32, 64, 32, 64, 1, 64, 64, 64, 64]
+var RAW_NAMES string[] = ["nothing", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "bool", "address", "a whole number", "a number", "size"]
+var RAW_TYPES dictionary[string, int32] = ["int8": 1 "int16": 2 "int32": 3 "int64": 4 "uint8": 5 "uint16": 6 "uint32": 7 "uint64": 8 "float32": 9 "float64": 10 "bool": 11 "address": 12]
+var RAW_FLOAT_CONDITIONS string[] = ["oeq", "une", "ogt", "oge", "olt", "ole"]
+var RAW_CONDITIONS string[] = ["eq", "ne", "gt", "ge", "lt", "le"]
+var RAW_OPERATIONS string[] = ["add", "sub", "mul", "div", "rem"]
+
+class RawValue {
+    var text string = ""
+    var kind int32 = RAW_VOID
+    ## Whether the text is a constant rather than a temporary.
+    var constant bool = false
+}
+
+class RawFunction {
+    var name string = ""
+    var symbol string = ""
+    ## The word before func: "", "inline", "cold", "never" or "external".
+    var modifier string = ""
+    var parameter_names string[] = []
+    var parameter_types int32[] = []
+    var result int32 = RAW_VOID
+    var variadic bool = false
+    ## The token of the body's '{', or -1 for a function of the system's libraries.
+    var body int64 = -1
+}
+
+class RawVariable {
+    var symbol string = ""
+    var kind int32 = RAW_VOID
+    ## "const", "var", "thread" or "external".
+    var storage string = ""
+    var initializer int64 = -1
+}
+
+class RawLocal {
+    var address string = ""
+    var value RawValue = RawValue.new()
+    var is_constant bool = false
+}
+
+class SystemCompiler {
+    var lexer Lexer = Lexer.new()
+    var at int64 = 0
+    var failure string = ""
+    var file_names string[] = []
+    var file_ends int64[] = []
+
+    var functions dictionary[string, RawFunction] = []
+    var variables dictionary[string, RawVariable] = []
+    ## The value of each constant evaluated so far.
+    var constants dictionary[string, RawValue] = []
+    ## The names of the system's libraries the runtime uses, which no function or
+    ## variable of a program may take as its symbol.
+    var library_names dictionary[string, bool] = []
+
+    var needed string[] = []
+    var is_needed dictionary[string, bool] = []
+    ## Everything the module already declares, by symbol.
+    var declared dictionary[string, bool] = []
+    ## The functions C code of the program calls, which keep a visible symbol.
+    var exported dictionary[string, bool] = []
+    var globals TextBuilder = TextBuilder.new()
+    var declarations TextBuilder = TextBuilder.new()
+    var definitions TextBuilder = TextBuilder.new()
+
+    var platform string = ""
+    var machine string = ""
+    var sanitizers string = ""
+
+    ## The function being written.
+    var allocations TextBuilder = TextBuilder.new()
+    var body TextBuilder = TextBuilder.new()
+    var locals dictionary[string, RawLocal] = []
+    var scopes string[][] = []
+    var result int32 = RAW_VOID
+    var next int64 = 0
+    var next_global int64 = 0
+    ## Above zero while reading code that is left out.
+    var muted int64 = 0
+    var terminated bool = false
+    var evaluating bool = false
+    var loop_starts string[] = []
+    var loop_ends string[] = []
+    var loop_broken bool[] = []
+    var current string = "entry"
+
+    func fail(message string) {
+        if failure.length > 0 {
+            return
+        }
+        local var token int64 = at
+        if token >= lexer.count() {
+            token = lexer.count() - 1
+        }
+        local const byte int64 = lexer.starts[token]
+        local var file int64 = 0
+        while file < file_ends.length - 1 and byte > file_ends[file] {
+            file = file + 1
+        }
+        local var line int64 = lexer.position_line(byte)
+        if file > 0 {
+            line = line - lexer.position_line(file_ends[file - 1] + 1) + 1
+        }
+        failure = "runtime " + file_names[file] + ":" + line + ": " + message
+    }
+
+    func kind_at(token int64) int32 {
+        if token >= lexer.count() {
+            return KIND_END_OF_FILE
+        }
+        return lexer.kinds[token]
+    }
+
+    func peek() int32 {
+        return kind_at(at)
+    }
+
+    func word() string {
+        return lexer.token_value(at)
+    }
+
+    func expect(kind int32) {
+        if peek() != kind {
+            fail("expected " + KIND_NAMES[kind] + ", found '" + word() + "'")
+            return
+        }
+        at = at + 1
+    }
+
+    func name_here() string {
+        if peek() != KIND_IDENTIFIER {
+            fail("expected a name, found '" + word() + "'")
+            return ""
+        }
+        local const name string = word()
+        at = at + 1
+        return name
+    }
+
+    func type_here() int32 {
+        local const name string = name_here()
+        if not RAW_TYPES.contains(name) {
+            fail("runtime code has no type '" + name + "'")
+            return RAW_INT64
+        }
+        return RAW_TYPES[name]
+    }
+
+    ## A type in the header of a function, where a library function may also use size.
+    func header_type(modifier string) int32 {
+        if modifier == "external" and peek() == KIND_IDENTIFIER and word() == "size" {
+            at = at + 1
+            return RAW_SIZE
+        }
+        return type_here()
+    }
+
+    ## Reads the runtime files: names[i] holds texts[i].
+    func load(names string[], texts string[]) {
+        platform = target_system()
+        machine = target_machine()
+        sanitizers = system.environment("SARLIN_NATIVE_SANITIZERS")
+        local var joined_text TextBuilder = TextBuilder.new()
+        local var end int64 = 0
+        for text, index in texts {
+            joined_text.add(text)
+            joined_text.add("\n")
+            end = end + text.length
+            file_names.add(names[index])
+            file_ends.add(end)
+            end = end + 1
+        }
+        lexer = Lexer.new(bytes: joined_text.build().to_bytes() plain_externals: true)
+        lexer.lex_files(file_ends.duplicate())
+        if not lexer.diagnostics.is_empty() {
+            failure = "runtime: " + lexer.diagnostics[0].message + " at line " + lexer.position_line(lexer.diagnostics[0].start_byte) + " of the joined files"
+            return
+        }
+        drop_comments()
+        while failure.length == 0 and peek() != KIND_END_OF_FILE {
+            declaration()
+        }
+    }
+
+    func drop_comments() {
+        local var kept int64 = 0
+        local var index int64 = 0
+        local const total int64 = lexer.count()
+        while index < total {
+            local var kind uint8 = lexer.kinds[index]
+            # Words that only mean something in the whole language are names here.
+            if (kind >= KIND_CALLABLE and kind <= KIND_EMIT) or (kind >= KIND_DEFINE and kind <= KIND_AS) or kind == KIND_TO or (kind >= KIND_SELF_VALUE and kind <= KIND_TOGETHER) {
+                kind = KIND_IDENTIFIER
+                lexer.kinds[index] = kind
+            }
+            if kind != KIND_DOC_COMMENT and kind != KIND_FILE_COMMENT {
+                if kept != index {
+                    lexer.kinds[kept] = kind
+                    lexer.starts[kept] = lexer.starts[index]
+                    lexer.ends[kept] = lexer.ends[index]
+                    if lexer.stored_values.contains(kept) {
+                        lexer.stored_values.remove(kept)
+                    }
+                    if lexer.stored_values.contains(index) {
+                        lexer.stored_values[kept] = lexer.stored_values[index]
+                    }
+                }
+                kept = kept + 1
+            }
+            index = index + 1
+        }
+        lexer.token_total = kept
+    }
+
+    ## Records a declaration at the top of a file and moves past it.
+    func declaration() {
+        local const kind int32 = peek()
+        if kind == KIND_EXTERNAL {
+            at = at + 1
+            if name_here() != "symbol" {
+                fail("expected 'symbol' after 'external'")
+                return
+            }
+            if peek() == KIND_VAR {
+                at = at + 1
+                local const name string = name_here()
+                variables[name] = RawVariable.new(symbol: "@" + name kind: type_here() storage: "external")
+                library_names[name] = true
+                return
+            }
+            function_header("external")
+            return
+        }
+        if kind == KIND_FUNC {
+            function_header("")
+            return
+        }
+        if kind == KIND_CONST or kind == KIND_VAR {
+            at = at + 1
+            variable(pick(kind == KIND_CONST, "const", "var"))
+            return
+        }
+        local const modifier string = name_here()
+        if modifier == "thread" and peek() == KIND_VAR {
+            at = at + 1
+            variable("thread")
+            return
+        }
+        if peek() == KIND_FUNC and (modifier == "inline" or modifier == "cold" or modifier == "never") {
+            function_header(modifier)
+            return
+        }
+        fail("expected a function, constant or variable, found '" + modifier + "'")
+    }
+
+    func variable(storage string) {
+        local const name string = name_here()
+        local const kind int32 = type_here()
+        expect(KIND_EQUAL)
+        if variables.contains(name) or functions.contains(name) {
+            fail("'" + name + "' is defined twice in the runtime")
+        }
+        variables[name] = RawVariable.new(symbol: "@" + raw_symbol(name) kind: kind storage: storage initializer: at)
+        # The initializer ends at the next token that starts a declaration.
+        local var depth int64 = 0
+        while true {
+            local const token int32 = peek()
+            if token == KIND_LEFT_PAREN {
+                depth = depth + 1
+            } else if token == KIND_RIGHT_PAREN {
+                depth = depth - 1
+            } else if token == KIND_END_OF_FILE {
+                return
+            } else if depth == 0 and (token == KIND_CONST or token == KIND_VAR or token == KIND_FUNC or token == KIND_EXTERNAL) {
+                return
+            } else if depth == 0 and token == KIND_IDENTIFIER and (kind_at(at + 1) == KIND_FUNC or kind_at(at + 1) == KIND_VAR) {
+                return
+            }
+            at = at + 1
+        }
+    }
+
+    func function_header(modifier string) {
+        expect(KIND_FUNC)
+        local const name string = name_here()
+        local var function RawFunction = RawFunction.new(name: name modifier: modifier)
+        expect(KIND_LEFT_PAREN)
+        while failure.length == 0 and peek() != KIND_RIGHT_PAREN {
+            if peek() == KIND_DOT {
+                at = at + 3
+                function.variadic = true
+            } else {
+                function.parameter_names.add(name_here())
+                function.parameter_types.add(header_type(modifier))
+            }
+            if peek() == KIND_COMMA {
+                at = at + 1
+            } else if peek() != KIND_RIGHT_PAREN {
+                fail("expected ',' or ')' in the parameters of '" + name + "'")
+            }
+        }
+        expect(KIND_RIGHT_PAREN)
+        if peek() == KIND_IDENTIFIER and (RAW_TYPES.contains(word()) or word() == "size") {
+            function.result = header_type(modifier)
+        }
+        if modifier == "external" {
+            function.symbol = library_symbol(name)
+            library_names[name] = true
+            # The runtime's own definition of a name wins over a declaration of it.
+            if not functions.contains(name) {
+                functions[name] = function.duplicate()
+            }
+            return
+        }
+        function.symbol = "@" + raw_symbol(name)
+        function.body = at
+        if variables.contains(name) or (functions.contains(name) and functions[name].body >= 0) {
+            fail("'" + name + "' is defined twice in the runtime")
+        }
+        functions[name] = function.duplicate()
+        expect(KIND_LEFT_BRACE)
+        local var depth int64 = 1
+        while depth > 0 {
+            local const token int32 = peek()
+            if token == KIND_LEFT_BRACE {
+                depth = depth + 1
+            } else if token == KIND_RIGHT_BRACE {
+                depth = depth - 1
+            } else if token == KIND_END_OF_FILE {
+                fail("the body of '" + name + "' is not closed")
+                return
+            }
+            at = at + 1
+        }
+    }
+
+    ## Whether the runtime itself defines a function.
+    func defines(name string) bool {
+        return functions.contains(name) and functions[name].body >= 0
+    }
+
+    ## Asks for a function to be written, or declared when it is not the runtime's.
+    func need(name string) {
+        if muted > 0 or terminated or is_needed.contains(name) {
+            return
+        }
+        is_needed[name] = true
+        needed.add(name)
+    }
+
+    func need_symbol(symbol string, line string) {
+        if muted > 0 or terminated or declared.contains(symbol) {
+            return
+        }
+        declared[symbol] = true
+        declarations.add(line)
+    }
+
+    ## Asks for every function the runtime defines, to check all of it.
+    func need_everything() {
+        for name in functions.keys() {
+            if defines(name) {
+                need(name)
+            }
+        }
+    }
+
+    ## Writes every function asked for, and those they ask for in turn.
+    func finish() {
+        # A function with a mistake is left, so one build shows the first mistake of each.
+        local var failures string[] = []
+        local var index int64 = 0
+        while index < needed.length {
+            local const function RawFunction = functions[needed[index]].duplicate()
+            if function.body < 0 {
+                declare_library(function)
+            } else {
+                write_function(function)
+            }
+            if failure.length > 0 {
+                failures.add(failure)
+                failure = ""
+                evaluating = false
+            }
+            index = index + 1
+        }
+        failure = joined(failures, "\n")
+    }
+
+    func library_type(kind int32) string {
+        if platform == "wasi" and kind == RAW_SIZE {
+            return "i32"
+        }
+        if kind == RAW_BOOL {
+            return "i8"
+        }
+        return RAW_LLVM[kind]
+    }
+
+    func declare_library(function RawFunction) {
+        if declared.contains(function.symbol) {
+            return
+        }
+        declared[function.symbol] = true
+        local var parameters string[] = []
+        for kind in function.parameter_types {
+            parameters.add(library_type(kind) + raw_extension(kind))
+        }
+        if function.variadic {
+            parameters.add("...")
+        }
+        declarations.add("declare" + raw_extension(function.result) + " " + library_type(function.result) + " " + function.symbol + "(" + joined(parameters, ", ") + ")\n")
+    }
+
+    func write_function(function RawFunction) {
+        allocations = TextBuilder.new()
+        body = TextBuilder.new()
+        locals = []
+        scopes = [[]]
+        next = 0
+        muted = 0
+        terminated = false
+        current = "entry"
+        loop_starts = []
+        loop_ends = []
+        loop_broken = []
+        result = function.result
+        local var parameters string[] = []
+        for name, index in function.parameter_names {
+            local const kind int32 = function.parameter_types[index]
+            # The suffix keeps a parameter apart from the label of the first block.
+            parameters.add(RAW_LLVM[kind] + " %" + name + ".value")
+            local const address string = "%" + name + ".address"
+            allocations.add("  " + address + " = alloca " + RAW_LLVM[kind] + "\n")
+            body.add("  store " + RAW_LLVM[kind] + " %" + name + ".value, ptr " + address + "\n")
+            add_local(name, RawLocal.new(address: address value: RawValue.new(kind: kind)))
+        }
+        at = function.body
+        block()
+        if not terminated {
+            if result == RAW_VOID {
+                put("  ret void\n")
+            } else {
+                fail("'" + function.name + "' can end without returning a value")
+            }
+        }
+        local var linkage string = "internal "
+        if exported.contains(function.name) {
+            linkage = "hidden "
+        }
+        local var attributes string = " nounwind"
+        if function.modifier == "inline" {
+            attributes = attributes + " inlinehint"
+        } else if function.modifier == "cold" {
+            attributes = attributes + " noinline cold"
+        } else if function.modifier == "never" {
+            attributes = attributes + " noinline cold noreturn"
+        }
+        attributes = attributes + sanitizer_attribute(sanitizers)
+        definitions.add("define " + linkage + RAW_LLVM[result] + " " + function.symbol + "(" + joined(parameters, ", ") + ")" + attributes + " {\nentry:\n")
+        definitions.add(allocations.build())
+        definitions.add(body.build())
+        definitions.add("}\n\n")
+    }
+
+    func put(text string) {
+        if muted > 0 or terminated {
+            return
+        }
+        if evaluating {
+            fail("this constant's value cannot be worked out while compiling")
+            return
+        }
+        body.add(text)
+    }
+
+    func temporary() string {
+        next = next + 1
+        return "%t" + next
+    }
+
+    func start_block(name string) {
+        if muted > 0 {
+            return
+        }
+        terminated = false
+        current = name
+        body.add(name + ":\n")
+    }
+
+    func label(name string) string {
+        next = next + 1
+        return name + "." + next
+    }
+
+    func jump(target string) {
+        put("  br label %" + target + "\n")
+    }
+
+    func add_local(name string, storage RawLocal) {
+        if locals.contains(name) {
+            fail("'" + name + "' is already defined here")
+            return
+        }
+        locals[name] = storage.duplicate()
+        scopes[scopes.length - 1].add(name)
+    }
+
+    func block() {
+        expect(KIND_LEFT_BRACE)
+        scopes.add([])
+        while failure.length == 0 and peek() != KIND_RIGHT_BRACE {
+            statement()
+        }
+        for name in scopes[scopes.length - 1].duplicate() {
+            locals.remove(name)
+        }
+        scopes.remove_at(scopes.length - 1)
+        expect(KIND_RIGHT_BRACE)
+    }
+
+    func statement() {
+        local const kind int32 = peek()
+        if kind == KIND_LOCAL {
+            local_statement()
+        } else if kind == KIND_IF {
+            if_statement()
+        } else if kind == KIND_WHILE {
+            while_statement()
+        } else if kind == KIND_FOR {
+            for_statement()
+        } else if kind == KIND_RETURN {
+            at = at + 1
+            if result == RAW_VOID {
+                put("  ret void\n")
+            } else {
+                local const value RawValue = expression(result, result)
+                put("  ret " + RAW_LLVM[result] + " " + value.text + "\n")
+            }
+            end_path()
+        } else if kind == KIND_BREAK or kind == KIND_CONTINUE {
+            at = at + 1
+            if loop_ends.is_empty() {
+                fail("'break' and 'continue' belong in a loop")
+                return
+            }
+            local const last int64 = loop_ends.length - 1
+            if kind == KIND_BREAK {
+                if muted == 0 and not terminated {
+                    loop_broken[last] = true
+                }
+                jump(loop_ends[last])
+            } else {
+                jump(loop_starts[last])
+            }
+            end_path()
+        } else if kind == KIND_IDENTIFIER and kind_at(at + 1) == KIND_EQUAL {
+            assignment()
+        } else if kind == KIND_IDENTIFIER and kind_at(at + 1) == KIND_LEFT_PAREN {
+            call(name_here())
+        } else {
+            fail("expected a statement, found '" + word() + "'")
+        }
+    }
+
+    ## Nothing after this point in the block runs.
+    func end_path() {
+        if muted == 0 {
+            terminated = true
+        }
+    }
+
+    func local_statement() {
+        at = at + 1
+        local const is_constant bool = peek() == KIND_CONST
+        if not is_constant and peek() != KIND_VAR {
+            fail("expected 'var' or 'const' after 'local'")
+            return
+        }
+        at = at + 1
+        local const name string = name_here()
+        local const kind int32 = type_here()
+        expect(KIND_EQUAL)
+        local const value RawValue = expression(kind, kind)
+        if is_constant {
+            add_local(name, RawLocal.new(value: value is_constant: true))
+            return
+        }
+        next = next + 1
+        local const address string = "%" + name + "." + next
+        if muted == 0 and not terminated {
+            allocations.add("  " + address + " = alloca " + RAW_LLVM[kind] + "\n")
+        }
+        put("  store " + RAW_LLVM[kind] + " " + value.text + ", ptr " + address + "\n")
+        add_local(name, RawLocal.new(address: address value: RawValue.new(kind: kind)))
+    }
+
+    func assignment() {
+        local const name string = name_here()
+        at = at + 1
+        if locals.contains(name) {
+            local const storage RawLocal = locals[name].duplicate()
+            if storage.is_constant {
+                fail("'" + name + "' is a constant")
+                return
+            }
+            local const local_kind int32 = storage.value.kind
+            local const stored RawValue = expression(local_kind, local_kind)
+            put("  store " + RAW_LLVM[local_kind] + " " + stored.text + ", ptr " + storage.address + "\n")
+            return
+        }
+        if not variables.contains(name) or variables[name].storage == "const" or is_zeroed(name) {
+            fail("there is no variable '" + name + "' to assign")
+            return
+        }
+        local const kind int32 = variables[name].kind
+        local const value RawValue = expression(kind, kind)
+        need_variable(name)
+        put("  store " + RAW_LLVM[kind] + " " + value.text + ", ptr " + variables[name].symbol + "\n")
+    }
+
+    ## An if whose condition is known while compiling leaves the other branch out.
+    func known_if(taken bool) {
+        local const before bool = terminated
+        if not taken {
+            muted = muted + 1
+        }
+        block()
+        if not taken {
+            muted = muted - 1
+            terminated = before
+        }
+        if peek() != KIND_ELSE {
+            return
+        }
+        at = at + 1
+        local const after bool = terminated
+        if taken {
+            muted = muted + 1
+        }
+        if peek() == KIND_IF {
+            if_statement()
+        } else {
+            block()
+        }
+        if taken {
+            muted = muted - 1
+            terminated = after
+        }
+    }
+
+    func if_statement() {
+        at = at + 1
+        local const condition RawValue = expression(RAW_BOOL, RAW_BOOL)
+        if condition.constant {
+            known_if(condition.text == "true")
+            return
+        }
+        local const dead bool = terminated
+        local const then_label string = label("then")
+        local const else_label string = label("else")
+        local const end_label string = label("done")
+        put("  br i1 " + condition.text + ", label %" + then_label + ", label %" + else_label + "\n")
+        if dead {
+            muted = muted + 1
+        }
+        start_block(then_label)
+        block()
+        local const then_ends bool = terminated
+        jump(end_label)
+        start_block(else_label)
+        if peek() == KIND_ELSE {
+            at = at + 1
+            if peek() == KIND_IF {
+                if_statement()
+            } else {
+                block()
+            }
+        }
+        local const else_ends bool = terminated
+        jump(end_label)
+        if dead {
+            muted = muted - 1
+            return
+        }
+        if muted == 0 and then_ends and else_ends {
+            terminated = true
+            return
+        }
+        start_block(end_label)
+    }
+
+    func while_statement() {
+        at = at + 1
+        local const dead bool = terminated
+        local const start_label string = label("while")
+        local const body_label string = label("body")
+        local const end_label string = label("end")
+        jump(start_label)
+        if dead {
+            muted = muted + 1
+        }
+        start_block(start_label)
+        local const condition RawValue = expression(RAW_BOOL, RAW_BOOL)
+        local const forever bool = condition.constant and condition.text == "true"
+        if forever {
+            jump(body_label)
+        } else {
+            put("  br i1 " + condition.text + ", label %" + body_label + ", label %" + end_label + "\n")
+        }
+        start_block(body_label)
+        loop_starts.add(start_label)
+        loop_ends.add(end_label)
+        loop_broken.add(false)
+        block()
+        jump(start_label)
+        local const broken bool = loop_broken[loop_broken.length - 1]
+        leave_loop()
+        if dead {
+            muted = muted - 1
+            return
+        }
+        if muted == 0 and forever and not broken {
+            terminated = true
+            return
+        }
+        start_block(end_label)
+    }
+
+    func leave_loop() {
+        loop_starts.remove_at(loop_starts.length - 1)
+        loop_ends.remove_at(loop_ends.length - 1)
+        loop_broken.remove_at(loop_broken.length - 1)
+    }
+
+    ## for name in first to last counts up from first and stops before last, as in the
+    ## language.
+    func for_statement() {
+        at = at + 1
+        local const name string = name_here()
+        expect(KIND_IN)
+        local var first RawValue = expression(RAW_INT64, RAW_VOID)
+        if word() != "to" {
+            fail("expected 'to' in the range of a loop")
+        }
+        at = at + 1
+        local var last RawValue = expression(first.kind, RAW_VOID)
+        local var kind int32 = first.kind
+        if kind == RAW_INTEGER {
+            kind = last.kind
+        }
+        if kind == RAW_INTEGER {
+            kind = RAW_INT64
+        }
+        first = coerce(first, kind)
+        last = coerce(last, kind)
+        local const dead bool = terminated
+        local const llvm string = RAW_LLVM[kind]
+        next = next + 1
+        local const address string = "%" + name + "." + next
+        if muted == 0 and not terminated {
+            allocations.add("  " + address + " = alloca " + llvm + "\n")
+        }
+        put("  store " + llvm + " " + first.text + ", ptr " + address + "\n")
+        local const start_label string = label("for")
+        local const body_label string = label("body")
+        local const step_label string = label("step")
+        local const end_label string = label("end")
+        jump(start_label)
+        if dead {
+            muted = muted + 1
+        }
+        start_block(start_label)
+        local const position string = temporary()
+        local const more string = temporary()
+        put("  " + position + " = load " + llvm + ", ptr " + address + "\n  " + more + " = icmp " + pick(kind <= RAW_INT64, "slt ", "ult ") + llvm + " " + position + ", " + last.text + "\n  br i1 " + more + ", label %" + body_label + ", label %" + end_label + "\n")
+        start_block(body_label)
+        scopes.add([])
+        add_local(name, RawLocal.new(value: RawValue.new(text: position kind: kind) is_constant: true))
+        loop_starts.add(step_label)
+        loop_ends.add(end_label)
+        loop_broken.add(false)
+        block()
+        locals.remove(name)
+        scopes.remove_at(scopes.length - 1)
+        jump(step_label)
+        leave_loop()
+        start_block(step_label)
+        local const stepped string = temporary()
+        put("  " + stepped + " = add " + llvm + " " + position + ", 1\n  store " + llvm + " " + stepped + ", ptr " + address + "\n")
+        jump(start_label)
+        if dead {
+            muted = muted - 1
+            return
+        }
+        start_block(end_label)
+    }
+
+    ## An expression, turned into the wanted type unless that is RAW_VOID.
+    func expression(expected int32, wanted int32) RawValue {
+        local const value RawValue = or_expression()
+        if wanted == RAW_VOID {
+            return value
+        }
+        return coerce(value, wanted)
+    }
+
+    func or_expression() RawValue {
+        local var left RawValue = and_expression()
+        while failure.length == 0 and peek() == KIND_OR {
+            left = short_circuit(left, true)
+        }
+        return left
+    }
+
+    func and_expression() RawValue {
+        local var left RawValue = equality()
+        while failure.length == 0 and peek() == KIND_AND {
+            left = short_circuit(left, false)
+        }
+        return left
+    }
+
+    func short_circuit(first RawValue, is_or bool) RawValue {
+        at = at + 1
+        local const left RawValue = coerce(first, RAW_BOOL)
+        local const settled string = pick(is_or, "true", "false")
+        if left.constant {
+            if left.text == settled {
+                muted = muted + 1
+                right_side(is_or)
+                muted = muted - 1
+                return left
+            }
+            return coerce(right_side(is_or), RAW_BOOL)
+        }
+        if terminated or muted > 0 {
+            right_side(is_or)
+            return left
+        }
+        local const from string = current
+        local const right_label string = label("right")
+        local const end_label string = label("both")
+        if is_or {
+            put("  br i1 " + left.text + ", label %" + end_label + ", label %" + right_label + "\n")
+        } else {
+            put("  br i1 " + left.text + ", label %" + right_label + ", label %" + end_label + "\n")
+        }
+        start_block(right_label)
+        local const right RawValue = coerce(right_side(is_or), RAW_BOOL)
+        local const right_from string = current
+        jump(end_label)
+        start_block(end_label)
+        return simple(RAW_BOOL, "phi i1 [ " + settled + ", %" + from + " ], [ " + right.text + ", %" + right_from + " ]")
+    }
+
+    func right_side(is_or bool) RawValue {
+        if is_or {
+            return and_expression()
+        }
+        return equality()
+    }
+
+    func equality() RawValue {
+        local var left RawValue = comparison()
+        while failure.length == 0 and (peek() == KIND_EQUAL_EQUAL or peek() == KIND_BANG_EQUAL) {
+            local const operator int32 = peek()
+            at = at + 1
+            left = compare(operator, left, comparison())
+        }
+        return left
+    }
+
+    func comparison() RawValue {
+        local var left RawValue = additive()
+        while failure.length == 0 and peek() >= KIND_GREATER and peek() <= KIND_LESS_EQUAL {
+            local const operator int32 = peek()
+            at = at + 1
+            left = compare(operator, left, additive())
+        }
+        return left
+    }
+
+    func compare(operator int32, first RawValue, second RawValue) RawValue {
+        local var kind int32 = common_kind(first, second)
+        if kind == RAW_INTEGER {
+            kind = RAW_INT64
+        }
+        local const left RawValue = coerce(first, kind)
+        local const right RawValue = coerce(second, kind)
+        local var condition string = ""
+        if kind == RAW_FLOAT32 or kind == RAW_FLOAT64 {
+            condition = "fcmp " + RAW_FLOAT_CONDITIONS[operator - KIND_EQUAL_EQUAL]
+        } else {
+            condition = RAW_CONDITIONS[operator - KIND_EQUAL_EQUAL]
+            if operator >= KIND_GREATER {
+                condition = pick(kind <= RAW_INT64, "s", "u") + condition
+            }
+            condition = "icmp " + condition
+        }
+        return simple(RAW_BOOL, condition + " " + RAW_LLVM[kind] + " " + left.text + ", " + right.text)
+    }
+
+    ## The type two values are worked with, by C's rules: at least 32 bits, the wider of
+    ## the two, and without a sign when the widths are equal and either has none.
+    func common_kind(first RawValue, second RawValue) int32 {
+        local const left int32 = first.kind
+        local const right int32 = second.kind
+        if left == RAW_ADDRESS or right == RAW_ADDRESS {
+            return RAW_ADDRESS
+        }
+        if left == RAW_FLOAT64 or right == RAW_FLOAT64 or left == RAW_DECIMAL or right == RAW_DECIMAL {
+            if (left == RAW_FLOAT32 and right == RAW_DECIMAL) or (left == RAW_DECIMAL and right == RAW_FLOAT32) {
+                return RAW_FLOAT32
+            }
+            return RAW_FLOAT64
+        }
+        if left == RAW_FLOAT32 or right == RAW_FLOAT32 {
+            return RAW_FLOAT32
+        }
+        if left == RAW_BOOL and right == RAW_BOOL {
+            return RAW_BOOL
+        }
+        if left == RAW_INTEGER and right == RAW_INTEGER {
+            return RAW_INTEGER
+        }
+        if left == RAW_INTEGER {
+            return literal_kind(first, promoted(right))
+        }
+        if right == RAW_INTEGER {
+            return literal_kind(second, promoted(left))
+        }
+        local const wide_left int32 = promoted(left)
+        local const wide_right int32 = promoted(right)
+        if RAW_BITS[wide_left] == RAW_BITS[wide_right] {
+            if wide_left > wide_right {
+                return wide_left
+            }
+            return wide_right
+        }
+        if RAW_BITS[wide_left] > RAW_BITS[wide_right] {
+            return wide_left
+        }
+        return wide_right
+    }
+
+    ## The type for a literal used with a value of this type: wider when it needs it.
+    func literal_kind(literal RawValue, kind int32) int32 {
+        if RAW_BITS[kind] != 32 {
+            return kind
+        }
+        if not small_number(literal.text) {
+            return RAW_UINT64
+        }
+        local const number int64 = literal.text.to_int64()
+        if kind == RAW_INT32 and (number > 2147483647 or number < -2147483648) {
+            return RAW_INT64
+        }
+        if number > 4294967295 {
+            return RAW_UINT64
+        }
+        return kind
+    }
+
+    func additive() RawValue {
+        local var left RawValue = multiplicative()
+        while failure.length == 0 and (peek() == KIND_PLUS or peek() == KIND_MINUS) {
+            local const operator int32 = peek()
+            at = at + 1
+            left = arithmetic(operator, left, multiplicative())
+        }
+        return left
+    }
+
+    func multiplicative() RawValue {
+        local var left RawValue = unary()
+        while failure.length == 0 and (peek() == KIND_STAR or peek() == KIND_SLASH or peek() == KIND_PERCENT) {
+            local const operator int32 = peek()
+            at = at + 1
+            left = arithmetic(operator, left, unary())
+        }
+        return left
+    }
+
+    func arithmetic(operator int32, first RawValue, second RawValue) RawValue {
+        local const kind int32 = common_kind(first, second)
+        if first.constant and second.constant and is_raw_integer(kind) and small_number(first.text) and small_number(second.text) {
+            local const a int64 = coerce(first, RAW_INT64).text.to_int64()
+            local const b int64 = coerce(second, RAW_INT64).text.to_int64()
+            local var folded int64 = 0
+            local var works bool = true
+            if operator == KIND_PLUS {
+                folded = a + b
+            } else if operator == KIND_MINUS {
+                folded = a - b
+            } else if operator == KIND_STAR {
+                works = a < 2000000000 and a > -2000000000 and b < 2000000000 and b > -2000000000
+                if works {
+                    folded = a * b
+                }
+            } else if b <= 0 or a < 0 {
+                works = false
+            } else if operator == KIND_SLASH {
+                folded = a / b
+            } else {
+                folded = a % b
+            }
+            if works {
+                return coerce(RawValue.new(text: "" + folded kind: RAW_INTEGER constant: true), kind)
+            }
+        }
+        if kind == RAW_ADDRESS or kind == RAW_BOOL {
+            fail("arithmetic needs numbers; use address_add for addresses")
+            return first.duplicate()
+        }
+        local var operating int32 = kind
+        if kind == RAW_INTEGER {
+            operating = RAW_INT64
+        }
+        local const left RawValue = coerce(first, operating)
+        local const right RawValue = coerce(second, operating)
+        local var operation string = RAW_OPERATIONS[operator - KIND_PLUS]
+        if operating == RAW_FLOAT32 or operating == RAW_FLOAT64 {
+            operation = "f" + operation
+        } else if operator == KIND_SLASH or operator == KIND_PERCENT {
+            operation = pick(operating <= RAW_INT64, "s", "u") + operation
+        }
+        return simple(operating, operation + " " + RAW_LLVM[operating] + " " + left.text + ", " + right.text)
+    }
+
+    ## An instruction that gives a value.
+    func simple(kind int32, instruction string) RawValue {
+        local const value string = temporary()
+        put("  " + value + " = " + instruction + "\n")
+        return RawValue.new(text: value kind: kind)
+    }
+
+    func unary() RawValue {
+        if peek() == KIND_NOT {
+            at = at + 1
+            local const condition RawValue = coerce(unary(), RAW_BOOL)
+            if condition.constant {
+                return RawValue.new(text: pick(condition.text == "true", "false", "true") kind: RAW_BOOL constant: true)
+            }
+            return simple(RAW_BOOL, "xor i1 " + condition.text + ", true")
+        }
+        if peek() == KIND_MINUS {
+            at = at + 1
+            local const value RawValue = unary()
+            if value.constant and (value.kind == RAW_INTEGER or value.kind == RAW_DECIMAL) and not value.text.starts_with("-") {
+                return RawValue.new(text: "-" + value.text kind: value.kind constant: true)
+            }
+            if value.kind == RAW_FLOAT32 or value.kind == RAW_FLOAT64 {
+                return simple(value.kind, "fneg " + RAW_LLVM[value.kind] + " " + value.text)
+            }
+            return arithmetic(KIND_MINUS, raw_zero(), value)
+        }
+        return primary()
+    }
+
+    func primary() RawValue {
+        local const kind int32 = peek()
+        if kind == KIND_LEFT_PAREN {
+            at = at + 1
+            local const inside RawValue = or_expression()
+            expect(KIND_RIGHT_PAREN)
+            return inside
+        }
+        if kind == KIND_INTEGER or kind == KIND_FLOAT {
+            local const text string = word()
+            at = at + 1
+            if kind == KIND_FLOAT {
+                return RawValue.new(text: text kind: RAW_DECIMAL constant: true)
+            }
+            return RawValue.new(text: text kind: RAW_INTEGER constant: true)
+        }
+        if kind == KIND_TRUE or kind == KIND_FALSE {
+            at = at + 1
+            return RawValue.new(text: pick(kind == KIND_TRUE, "true", "false") kind: RAW_BOOL constant: true)
+        }
+        if kind == KIND_NULL {
+            at = at + 1
+            return raw_null()
+        }
+        if kind != KIND_IDENTIFIER {
+            fail("expected a value, found '" + word() + "'")
+            return raw_zero()
+        }
+        local const name string = name_here()
+        if peek() == KIND_LEFT_PAREN {
+            return call(name)
+        }
+        if locals.contains(name) {
+            local const storage RawLocal = locals[name].duplicate()
+            if storage.is_constant {
+                return storage.value.duplicate()
+            }
+            return simple(storage.value.kind, "load " + RAW_LLVM[storage.value.kind] + ", ptr " + storage.address)
+        }
+        if not variables.contains(name) {
+            fail("there is no value named '" + name + "'")
+            return raw_zero()
+        }
+        if variables[name].storage == "const" {
+            return constant_value(name)
+        }
+        need_variable(name)
+        if is_zeroed(name) {
+            return RawValue.new(text: variables[name].symbol kind: RAW_ADDRESS constant: true)
+        }
+        return simple(variables[name].kind, "load " + RAW_LLVM[variables[name].kind] + ", ptr " + variables[name].symbol)
+    }
+
+    ## Whether a variable is the address of memory in the program itself.
+    func is_zeroed(name string) bool {
+        local const token int64 = variables[name].initializer
+        return token >= 0 and kind_at(token) == KIND_IDENTIFIER and lexer.token_value(token) == "zeroed_bytes"
+    }
+
+    ## Reads a constant's value away from the function being written.
+    func evaluate(token int64, kind int32) RawValue {
+        local const back int64 = at
+        local const was_muted int64 = muted
+        local const was_terminated bool = terminated
+        local const was_evaluating bool = evaluating
+        at = token
+        muted = 0
+        terminated = false
+        evaluating = true
+        local const value RawValue = expression(kind, kind)
+        if failure.length == 0 {
+            at = back
+        }
+        muted = was_muted
+        terminated = was_terminated
+        evaluating = was_evaluating
+        return value
+    }
+
+    func constant_value(name string) RawValue {
+        if constants.contains(name) {
+            return constants[name].duplicate()
+        }
+        local const variable RawVariable = variables[name].duplicate()
+        if kind_at(variable.initializer) == KIND_IDENTIFIER and lexer.token_value(variable.initializer) == "constant_data" {
+            # Known before its parts are read, since they may name it.
+            local const place RawValue = RawValue.new(text: variable.symbol kind: RAW_ADDRESS constant: true)
+            constants[name] = place.duplicate()
+            constant_data(variable)
+            return place
+        }
+        local const value RawValue = evaluate(variable.initializer, variable.kind)
+        constants[name] = value.duplicate()
+        return value
+    }
+
+    ## Read-only memory of 8-byte slots.
+    func constant_data(variable RawVariable) {
+        local const back int64 = at
+        at = variable.initializer + 1
+        expect(KIND_LEFT_PAREN)
+        local var types string[] = []
+        local var values string[] = []
+        while failure.length == 0 and peek() != KIND_RIGHT_PAREN {
+            local const value RawValue = evaluate(at, RAW_VOID)
+            local var depth int64 = 0
+            while depth > 0 or (peek() != KIND_COMMA and peek() != KIND_RIGHT_PAREN) {
+                if peek() == KIND_LEFT_PAREN {
+                    depth = depth + 1
+                } else if peek() == KIND_RIGHT_PAREN {
+                    depth = depth - 1
+                } else if peek() == KIND_END_OF_FILE {
+                    fail("constant_data is not closed")
+                    return
+                }
+                at = at + 1
+            }
+            if value.kind == RAW_ADDRESS {
+                types.add("ptr")
+                values.add("ptr " + value.text)
+                if platform == "wasi" {
+                    types.add("i32")
+                    values.add("i32 0")
+                }
+            } else {
+                types.add("i64")
+                values.add("i64 " + coerce(value, RAW_UINT64).text)
+            }
+            if peek() == KIND_COMMA {
+                at = at + 1
+            }
+        }
+        if failure.length > 0 {
+            return
+        }
+        globals.add(variable.symbol + " = internal constant { " + joined(types, ", ") + " } { " + joined(values, ", ") + " }, align 8\n")
+        at = back
+    }
+
+    func need_variable(name string) {
+        local const variable RawVariable = variables[name].duplicate()
+        if muted > 0 or terminated or declared.contains(variable.symbol) {
+            return
+        }
+        declared[variable.symbol] = true
+        local const thread string = pick(variable.storage == "thread", "thread_local ", "")
+        if variable.storage == "external" {
+            globals.add(variable.symbol + " = external global " + RAW_LLVM[variable.kind] + "\n")
+        } else if is_zeroed(name) {
+            local const size RawValue = evaluate(variable.initializer + 1, RAW_INT64)
+            globals.add(variable.symbol + " = internal " + thread + "global [" + size.text + " x i8] zeroinitializer, align 16\n")
+        } else {
+            local const value RawValue = evaluate(variable.initializer, variable.kind)
+            globals.add(variable.symbol + " = internal " + thread + "global " + RAW_LLVM[variable.kind] + " " + value.text + "\n")
+        }
+    }
+
+    ## The arguments in parentheses, each turned into the type it is given to.
+    func arguments(expected int32[]) RawValue[] {
+        local var values RawValue[] = []
+        expect(KIND_LEFT_PAREN)
+        while failure.length == 0 and peek() != KIND_RIGHT_PAREN {
+            local var wanted int32 = RAW_VOID
+            if values.length < expected.length {
+                wanted = expected[values.length]
+            }
+            if wanted == RAW_SIZE {
+                wanted = RAW_UINT64
+            }
+            values.add(expression(wanted, wanted))
+            if peek() == KIND_COMMA {
+                at = at + 1
+            } else if peek() != KIND_RIGHT_PAREN {
+                fail("expected ',' or ')' after an argument, found '" + word() + "'")
+            }
+        }
+        expect(KIND_RIGHT_PAREN)
+        return values
+    }
+
+    ## The arguments of a raw operation, exactly as many as it takes.
+    func operands(name string, expected int32[]) RawValue[] {
+        local var values RawValue[] = arguments(expected)
+        if values.length != expected.length and failure.length == 0 {
+            at = at - 1
+            fail("'" + name + "' takes " + expected.length + " argument(s), not " + values.length)
+        }
+        while values.length < expected.length {
+            values.add(raw_zero())
+        }
+        return values
+    }
+
+    func one(name string, expected int32) RawValue {
+        return operands(name, [expected])[0].duplicate()
+    }
+
+    func call(name string) RawValue {
+        if functions.contains(name) {
+            return function_call(name)
+        }
+        if RAW_TYPES.contains(name) {
+            return one(name, RAW_TYPES[name])
+        }
+        if name.starts_with("load_") {
+            local const loaded int32 = access_kind(name.replace("load_", ""))
+            if loaded >= 0 {
+                local const from RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64])
+                local const source string = offset_address(from[0], from[1])
+                return simple(loaded, "load " + RAW_LLVM[loaded] + ", ptr " + source + access_alignment(name, loaded))
+            }
+        }
+        if name.starts_with("store_") {
+            local const stored int32 = access_kind(name.replace("store_", ""))
+            if stored >= 0 {
+                local const into RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64, stored])
+                local const target string = offset_address(into[0], into[1])
+                put("  store " + RAW_LLVM[stored] + " " + into[2].text + ", ptr " + target + access_alignment(name, stored) + "\n")
+                return RawValue.new()
+            }
+        }
+        if name == "address_add" {
+            local const sum RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64])
+            return RawValue.new(text: offset_address(sum[0], sum[1]) kind: RAW_ADDRESS)
+        }
+        if name == "address_difference" {
+            local const ends RawValue[] = operands(name, [RAW_ADDRESS, RAW_ADDRESS])
+            local const first RawValue = simple(RAW_INT64, "ptrtoint ptr " + ends[0].text + " to i64")
+            local const second RawValue = simple(RAW_INT64, "ptrtoint ptr " + ends[1].text + " to i64")
+            return simple(RAW_INT64, "sub i64 " + first.text + ", " + second.text)
+        }
+        if name == "address_to_integer" {
+            return simple(RAW_UINT64, "ptrtoint ptr " + one(name, RAW_ADDRESS).text + " to i64")
+        }
+        if name == "integer_to_address" {
+            return simple(RAW_ADDRESS, "inttoptr i64 " + one(name, RAW_UINT64).text + " to ptr")
+        }
+        if name == "memory_copy" or name == "memory_move" {
+            local const moved RawValue[] = operands(name, [RAW_ADDRESS, RAW_ADDRESS, RAW_UINT64])
+            local const mover string = pick(name == "memory_copy", "@llvm.memcpy.p0.p0.i64", "@llvm.memmove.p0.p0.i64")
+            need_symbol(mover, "declare void " + mover + "(ptr, ptr, i64, i1 immarg)\n")
+            put("  call void " + mover + "(ptr " + moved[0].text + ", ptr " + moved[1].text + ", i64 " + moved[2].text + ", i1 false)\n")
+            return RawValue.new()
+        }
+        if name == "memory_fill" {
+            local const filled RawValue[] = operands(name, [RAW_ADDRESS, RAW_UINT8, RAW_UINT64])
+            fill(filled[0].text, filled[1].text, filled[2].text)
+            return RawValue.new()
+        }
+        if name == "bit_and" or name == "bit_or" or name == "bit_xor" or name == "shift_left" or name == "shift_right" {
+            local const bits RawValue[] = operands(name, [RAW_VOID, RAW_VOID])
+            return bit_pair(name, bits[0].duplicate(), bits[1].duplicate())
+        }
+        if name == "bit_not" {
+            return bit_pair("bit_xor", one(name, RAW_VOID), RawValue.new(text: "-1" kind: RAW_INTEGER constant: true))
+        }
+        if name == "count_leading_zeros" or name == "count_trailing_zeros" {
+            local var counted RawValue = one(name, RAW_VOID)
+            if counted.kind == RAW_INTEGER {
+                counted = coerce(counted, RAW_INT64)
+            }
+            local const llvm string = RAW_LLVM[counted.kind]
+            local const counter string = "@llvm." + pick(name == "count_leading_zeros", "ctlz.", "cttz.") + llvm
+            need_symbol(counter, "declare " + llvm + " " + counter + "(" + llvm + ", i1 immarg)\n")
+            return simple(counted.kind, "call " + llvm + " " + counter + "(" + llvm + " " + counted.text + ", i1 false)")
+        }
+        if name == "add_overflows" or name == "multiply_overflows" {
+            return overflows(name)
+        }
+        if name == "float_bits" {
+            return simple(RAW_UINT64, "bitcast double " + one(name, RAW_FLOAT64).text + " to i64")
+        }
+        if name == "float_from_bits" {
+            return simple(RAW_FLOAT64, "bitcast i64 " + one(name, RAW_UINT64).text + " to double")
+        }
+        if name == "text_address" {
+            expect(KIND_LEFT_PAREN)
+            local const text string = word()
+            expect(KIND_STRING)
+            expect(KIND_RIGHT_PAREN)
+            return text_constant(text)
+        }
+        if name == "function_address" {
+            expect(KIND_LEFT_PAREN)
+            local const target_function string = name_here()
+            expect(KIND_RIGHT_PAREN)
+            if not functions.contains(target_function) {
+                fail("the runtime has no function '" + target_function + "'")
+                return raw_null()
+            }
+            need(target_function)
+            return RawValue.new(text: functions[target_function].symbol kind: RAW_ADDRESS constant: true)
+        }
+        if name == "call_address" {
+            local const called RawValue[] = operands(name, [RAW_ADDRESS, RAW_ADDRESS])
+            put("  call void " + called[0].text + "(ptr " + called[1].text + ")\n")
+            return RawValue.new()
+        }
+        if name == "stack_bytes" or name == "stack_space" {
+            local const size RawValue = one(name, RAW_INT64)
+            if not size.constant {
+                fail(name + " takes a constant size")
+            }
+            next = next + 1
+            local const address string = "%stack." + next
+            if muted == 0 and not terminated {
+                allocations.add("  " + address + " = alloca [" + size.text + " x i8], align 16\n")
+            }
+            if name == "stack_bytes" {
+                fill(address, "0", size.text)
+            }
+            return RawValue.new(text: address kind: RAW_ADDRESS)
+        }
+        if name == "atomic_add_uint64" {
+            local const added RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64, RAW_UINT64])
+            local const counter_place string = offset_address(added[0], added[1])
+            return simple(RAW_UINT64, "atomicrmw add ptr " + counter_place + ", i64 " + added[2].text + " acq_rel")
+        }
+        if name == "trap" {
+            operands(name, [])
+            need_symbol("@llvm.trap", "declare void @llvm.trap() cold noreturn nounwind\n")
+            put("  call void @llvm.trap()\n  unreachable\n")
+            end_path()
+            return RawValue.new()
+        }
+        if name == "target_is" {
+            expect(KIND_LEFT_PAREN)
+            local const target_name string = word()
+            expect(KIND_STRING)
+            expect(KIND_RIGHT_PAREN)
+            return RawValue.new(text: pick(target_matches(target_name), "true", "false") kind: RAW_BOOL constant: true)
+        }
+        at = at - 1
+        fail("the runtime has no function '" + name + "'")
+        return raw_zero()
+    }
+
+    func target_matches(name string) bool {
+        if name == "posix" {
+            return platform != "windows"
+        }
+        if name == "sanitized" {
+            return sanitizers.length > 0
+        }
+        if name != "windows" and name != "macos" and name != "linux" and name != "wasi" and name != "x86_64" and name != "aarch64" {
+            fail("there is no target named '" + name + "'")
+        }
+        return name == platform or name == machine
+    }
+
+    ## The type "uint8", "unaligned_uint64" and so on name in load_ and store_, or -1.
+    func access_kind(name string) int32 {
+        local const plain string = name.replace("unaligned_", "")
+        if RAW_TYPES.contains(plain) and plain != "bool" {
+            return RAW_TYPES[plain]
+        }
+        return -1
+    }
+
+    func access_alignment(name string, kind int32) string {
+        if name.contains("_unaligned_") {
+            return ", align 1"
+        }
+        if kind == RAW_ADDRESS {
+            return ""
+        }
+        return ", align " + RAW_BITS[kind] / 8
+    }
+
+    func offset_address(base RawValue, offset RawValue) string {
+        if offset.constant and offset.text == "0" {
+            return base.text
+        }
+        return simple(RAW_ADDRESS, "getelementptr i8, ptr " + base.text + ", i64 " + offset.text).text
+    }
+
+    func fill(address string, byte string, count string) {
+        need_symbol("@llvm.memset.p0.i64", "declare void @llvm.memset.p0.i64(ptr, i8, i64, i1 immarg)\n")
+        put("  call void @llvm.memset.p0.i64(ptr " + address + ", i8 " + byte + ", i64 " + count + ", i1 false)\n")
+    }
+
+    func text_constant(text string) RawValue {
+        if muted > 0 or terminated {
+            return raw_null()
+        }
+        next_global = next_global + 1
+        local const symbol string = "@sarlin.text." + next_global
+        local const bytes uint8[] = text.to_bytes()
+        globals.add(symbol + " = private unnamed_addr constant [" + (bytes.length + 1) + " x i8] c\"" + escape_bytes(bytes) + "\\00\"\n")
+        return RawValue.new(text: symbol kind: RAW_ADDRESS constant: true)
+    }
+
+    func bit_pair(name string, first RawValue, second RawValue) RawValue {
+        local const shift bool = name.starts_with("shift")
+        local var kind int32 = promoted(first.kind)
+        if not shift {
+            kind = common_kind(first, second)
+        }
+        if kind == RAW_BOOL {
+            kind = RAW_INT32
+        }
+        if not is_raw_integer(kind) {
+            fail("'" + name + "' needs whole numbers")
+            return first.duplicate()
+        }
+        if first.constant and second.constant and small_number(first.text) and small_number(second.text) and not first.text.starts_with("-") and not second.text.starts_with("-") {
+            local const amount int64 = second.text.to_int64()
+            if name != "shift_left" or (amount < 32 and first.text.length < 10) {
+                return coerce(RawValue.new(text: "" + fold_bits(name, first.text.to_int64(), amount) kind: RAW_INTEGER constant: true), kind)
+            }
+        }
+        if kind == RAW_INTEGER {
+            kind = RAW_INT64
+        }
+        local const left RawValue = coerce(first, kind)
+        local const right RawValue = coerce(second, kind)
+        local var operation string = "and"
+        if name == "bit_or" {
+            operation = "or"
+        } else if name == "bit_xor" {
+            operation = "xor"
+        } else if name == "shift_left" {
+            operation = "shl"
+        } else if name == "shift_right" {
+            operation = pick(kind <= RAW_INT64, "ashr", "lshr")
+        }
+        return simple(kind, operation + " " + RAW_LLVM[kind] + " " + left.text + ", " + right.text)
+    }
+
+    func overflows(name string) RawValue {
+        local const values RawValue[] = operands(name, [RAW_VOID, RAW_VOID])
+        local var kind int32 = values[0].kind
+        if kind == RAW_INTEGER {
+            kind = values[1].kind
+        }
+        if not is_raw_integer(kind) or kind == RAW_INTEGER {
+            fail("'" + name + "' needs whole numbers of a known type")
+            return RawValue.new(text: "false" kind: RAW_BOOL constant: true)
+        }
+        local const left RawValue = coerce(values[0].duplicate(), kind)
+        local const right RawValue = coerce(values[1].duplicate(), kind)
+        local const llvm string = RAW_LLVM[kind]
+        local const intrinsic string = "@llvm." + pick(kind <= RAW_INT64, "s", "u") + pick(name == "add_overflows", "add", "mul") + ".with.overflow." + llvm
+        need_symbol(intrinsic, "declare {" + llvm + ", i1} " + intrinsic + "(" + llvm + ", " + llvm + ")\n")
+        local const pair RawValue = simple(kind, "call {" + llvm + ", i1} " + intrinsic + "(" + llvm + " " + left.text + ", " + llvm + " " + right.text + ")")
+        return simple(RAW_BOOL, "extractvalue {" + llvm + ", i1} " + pair.text + ", 1")
+    }
+
+    func function_call(name string) RawValue {
+        local const function RawFunction = functions[name].duplicate()
+        local const values RawValue[] = arguments(function.parameter_types.duplicate())
+        if values.length < function.parameter_types.length or (values.length > function.parameter_types.length and not function.variadic) {
+            at = at - 1
+            fail("'" + name + "' takes " + function.parameter_types.length + " argument(s), not " + values.length)
+            return raw_zero()
+        }
+        need(name)
+        local const library bool = function.body < 0
+        local var passed string[] = []
+        for value, index in values {
+            if index >= function.parameter_types.length {
+                passed.add(variadic_operand(value.duplicate()))
+            } else if library {
+                passed.add(library_operand(value.duplicate(), function.parameter_types[index]))
+            } else {
+                passed.add(RAW_LLVM[value.kind] + " " + value.text)
+            }
+        }
+        local var result_type string = RAW_LLVM[function.result]
+        if library {
+            result_type = library_type(function.result)
+        }
+        local var callee string = result_type + " " + function.symbol
+        if function.variadic {
+            local var types string[] = []
+            for kind in function.parameter_types {
+                types.add(library_type(kind))
+            }
+            types.add("...")
+            callee = result_type + " (" + joined(types, ", ") + ") " + function.symbol
+        }
+        if library {
+            callee = trim_end_spaces(raw_extension(function.result).trim() + " ").trim() + " " + callee
+        }
+        local const text string = "call " + callee.trim() + "(" + joined(passed, ", ") + ")"
+        if function.modifier == "never" {
+            put("  " + text + "\n  unreachable\n")
+            end_path()
+            return RawValue.new()
+        }
+        if function.result == RAW_VOID {
+            put("  " + text + "\n")
+            return RawValue.new()
+        }
+        if function.result == RAW_SIZE {
+            local const size RawValue = simple(RAW_UINT64, text)
+            if result_type == "i32" {
+                return simple(RAW_UINT64, "zext i32 " + size.text + " to i64")
+            }
+            return size
+        }
+        local const value RawValue = simple(function.result, text)
+        if library and function.result == RAW_BOOL {
+            return simple(RAW_BOOL, "icmp ne i8 " + value.text + ", 0")
+        }
+        return value
+    }
+
+    func library_operand(value RawValue, kind int32) string {
+        if kind == RAW_BOOL {
+            return "i8 zeroext " + simple(RAW_UINT8, "zext i1 " + value.text + " to i8").text
+        }
+        if kind == RAW_SIZE and platform == "wasi" {
+            return "i32 " + coerce(value, RAW_UINT32).text
+        }
+        return RAW_LLVM[kind] + raw_extension(kind) + " " + value.text
+    }
+
+    func variadic_operand(value RawValue) string {
+        local var kind int32 = value.kind
+        if kind == RAW_FLOAT32 or kind == RAW_DECIMAL {
+            kind = RAW_FLOAT64
+        } else {
+            kind = promoted(kind)
+        }
+        if kind == RAW_INTEGER {
+            kind = RAW_INT32
+        }
+        return RAW_LLVM[kind] + " " + coerce(value, kind).text
+    }
+
+    ## A value turned into another type.
+    func coerce(value RawValue, kind int32) RawValue {
+        local const from int32 = value.kind
+        if from == kind or kind == RAW_VOID or failure.length > 0 {
+            return value.duplicate()
+        }
+        if from == RAW_VOID or from == RAW_ADDRESS or kind == RAW_ADDRESS {
+            fail("a value of type '" + RAW_NAMES[from] + "' cannot be used as '" + RAW_NAMES[kind] + "'")
+            return raw_zero()
+        }
+        local const to_float bool = kind == RAW_FLOAT32 or kind == RAW_FLOAT64 or kind == RAW_DECIMAL
+        local const from_float bool = from == RAW_FLOAT32 or from == RAW_FLOAT64 or from == RAW_DECIMAL
+        if value.constant {
+            if is_raw_integer(from) and is_raw_integer(kind) {
+                return RawValue.new(text: fitted_number(value.text, kind) kind: kind constant: true)
+            }
+            if is_raw_integer(from) and kind == RAW_FLOAT64 {
+                return RawValue.new(text: value.text + ".0" kind: kind constant: true)
+            }
+            if from == RAW_DECIMAL and kind == RAW_FLOAT64 {
+                return RawValue.new(text: value.text kind: kind constant: true)
+            }
+            if from == RAW_BOOL and is_raw_integer(kind) {
+                return RawValue.new(text: pick(value.text == "true", "1", "0") kind: kind constant: true)
+            }
+        }
+        local const source string = " " + RAW_LLVM[from] + " " + value.text + " to " + RAW_LLVM[kind]
+        if kind == RAW_BOOL {
+            if from_float {
+                fail("a number with a fraction is not a condition")
+                return raw_zero()
+            }
+            return simple(kind, "icmp ne " + RAW_LLVM[from] + " " + value.text + ", 0")
+        }
+        if from == RAW_BOOL {
+            return simple(kind, pick(to_float, "uitofp", "zext") + source)
+        }
+        if from_float and to_float {
+            return simple(kind, pick(kind == RAW_FLOAT32, "fptrunc", "fpext") + source)
+        }
+        if from_float {
+            return simple(kind, pick(kind <= RAW_INT64, "fptosi", "fptoui") + source)
+        }
+        if to_float {
+            return simple(kind, pick(from <= RAW_INT64 or from == RAW_INTEGER, "sitofp", "uitofp") + source)
+        }
+        if RAW_BITS[from] == RAW_BITS[kind] {
+            return RawValue.new(text: value.text kind: kind)
+        }
+        if RAW_BITS[from] > RAW_BITS[kind] {
+            return simple(kind, "trunc" + source)
+        }
+        return simple(kind, pick(from <= RAW_INT64, "sext", "zext") + source)
+    }
+}
+
+## What marks a function for the sanitizers it is built with, after a space, or "".
+func sanitizer_attribute(sanitizers string) string {
+    if sanitizers.contains("address") {
+        return " sanitize_address"
+    }
+    if sanitizers.contains("thread") {
+        return " sanitize_thread"
+    }
+    return ""
+}
+
+func raw_zero() RawValue {
+    return RawValue.new(text: "0" kind: RAW_INTEGER constant: true)
+}
+
+func raw_null() RawValue {
+    return RawValue.new(text: "null" kind: RAW_ADDRESS constant: true)
+}
+
+func raw_symbol(name string) string {
+    if name.starts_with("sarlin_") {
+        return name
+    }
+    return "sarlin." + name
+}
+
+## The symbol of a library function. Intel macOS keeps the old layouts of some structures
+## under the plain names.
+func library_symbol(name string) string {
+    if target_system() == "macos" and target_machine() == "x86_64" {
+        if name == "opendir" or name == "readdir" or name == "stat" or name == "lstat" or name == "fstat" or name == "fdopendir" or name == "readdir_r" {
+            return "@\"\\01_" + name + "$INODE64\""
+        }
+    }
+    return "@" + name
+}
+
+func is_raw_integer(kind int32) bool {
+    return (kind >= RAW_INT8 and kind <= RAW_UINT64) or kind == RAW_INTEGER
+}
+
+func promoted(kind int32) int32 {
+    if kind == RAW_BOOL or kind == RAW_INT8 or kind == RAW_INT16 or kind == RAW_UINT8 or kind == RAW_UINT16 {
+        return RAW_INT32
+    }
+    return kind
+}
+
+func raw_extension(kind int32) string {
+    if kind == RAW_INT8 or kind == RAW_INT16 {
+        return " signext"
+    }
+    if kind == RAW_UINT8 or kind == RAW_UINT16 or kind == RAW_BOOL {
+        return " zeroext"
+    }
+    return ""
+}
+
+## Whether the text of a whole number surely fits an int64.
+func small_number(text string) bool {
+    return text.length < 19
+}
+
+## The text of a whole number as a type holds it.
+func fitted_number(text string, kind int32) string {
+    if RAW_BITS[kind] >= 64 or not small_number(text) {
+        return text
+    }
+    local const size int64 = power_of_two(RAW_BITS[kind])
+    local var value int64 = text.to_int64() % size
+    if value < 0 {
+        value = value + size
+    }
+    if kind <= RAW_INT64 and value >= size / 2 {
+        value = value - size
+    }
+    return "" + value
+}
+
+func power_of_two(exponent int64) int64 {
+    local var value int64 = 1
+    local var step int64 = 0
+    while step < exponent {
+        value = value * 2
+        step = step + 1
+    }
+    return value
+}
+
+## Bit operations on constants that are not negative.
+func fold_bits(name string, first int64, second int64) int64 {
+    if name == "shift_left" {
+        return first * power_of_two(second)
+    }
+    if name == "shift_right" {
+        if second > 62 {
+            return 0
+        }
+        return first / power_of_two(second)
+    }
+    local var folded int64 = 0
+    local var place int64 = 1
+    local var left int64 = first
+    local var right int64 = second
+    while left > 0 or right > 0 {
+        local const a bool = left % 2 == 1
+        local const b bool = right % 2 == 1
+        if (name == "bit_and" and a and b) or (name == "bit_or" and (a or b)) or (name == "bit_xor" and a != b) {
+            folded = folded + place
+        }
+        left = left / 2
+        right = right / 2
+        place = place * 2
+    }
+    return folded
+}

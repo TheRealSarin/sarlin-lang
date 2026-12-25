@@ -1,0 +1,37 @@
+func half(value int32) int32 {
+    return value / 2
+}
+
+func main() {
+    local const big int64 = 258
+    local const small uint8 = 200
+    local const a int32 = 2000000000
+    local const b int32 = 3
+    local const f float64 = 1.5
+    # widening context still prevents int32 overflow
+    local const wide int64 = a * b
+    print(wide)
+    # float operand is not truncated by an integer destination
+    local const n int32 = f * 2
+    print(n)
+    # comparisons use the wider operand
+    print(small < big)
+    print(big > small)
+    print(small == big - 58)
+    # literal-only expressions keep their defaults
+    local const lit int64 = 7 / 2
+    print(lit)
+    print(10 * 3 + 1)
+    # nested arithmetic inside a narrow destination
+    local const nested uint8 = (big - 2) / 2 + small - 200
+    print(nested)
+    # function argument of a narrow parameter
+    print(half(big * 2))
+    # a wider unsigned destination holds the whole result
+    local const sum uint16 = small + small
+    print(sum)
+    # mixed signed and unsigned of the same width keeps the old choice
+    local const u uint32 = 5
+    local const s int32 = -3
+    print(u + s)
+}

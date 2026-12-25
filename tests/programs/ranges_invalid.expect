@@ -1,0 +1,6 @@
+test: program_ranges_invalid
+build: fails
+error: 2:27: error: integer literal '500' does not fit in 'int8'. int8 Range is -128 -> 127
+error: 3:30: error: integer literal '40000' does not fit in 'int16'. int16 Range is -32768 -> 32767
+error: 4:29: error: integer literal '3000000000' does not fit in 'int32'. int32 Range is -2147483648 -> 2147483647
+error: 5:32: error: integer literal '-1' does not fit in 'uint8'. uint8 Range is 0 -> 255

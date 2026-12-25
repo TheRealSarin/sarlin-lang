@@ -1,0 +1,22 @@
+#### Builds documents by joining vocabulary words into freshly allocated strings.
+
+class Corpus [Random] {
+    var vocabulary string[] = [
+        "alpha", "beta", "gamma", "delta",
+        "io", "keyboard", "monitor", "mouse",
+        "dock", "concurrency", "throughput", "latency",
+        "cache", "pipeline", "allocator", "vectorisation"
+    ]
+
+    func document(words int64) string {
+        local var text string = vocabulary[random.next(16)]
+        local var written int64 = 1
+
+        while written < words {
+            text = text + " " + vocabulary[random.next(16)]
+            written = written + 1
+        }
+
+        return text
+    }
+}

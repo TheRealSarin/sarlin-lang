@@ -1,0 +1,5 @@
+test: program_native_hello
+build: ok
+exit: 0
+stdout:
+|100

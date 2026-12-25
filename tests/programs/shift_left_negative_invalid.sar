@@ -1,0 +1,8 @@
+#### A shift by a negative amount stops the program.
+
+func main() {
+    print("before")
+    local const value int32 = 1
+    local var count int64 = -1
+    print(shift_left(value, count))
+}

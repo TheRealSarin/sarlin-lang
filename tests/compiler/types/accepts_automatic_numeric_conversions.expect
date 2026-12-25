@@ -1,0 +1,2 @@
+test: accepts_automatic_numeric_conversions
+check: ok

@@ -1,0 +1,6 @@
+test: dictionary_value_additions_stop_on_overflow
+build: ok
+exit: nonzero
+error: integer arithmetic overflowed its type
+stdout:
+|2147483647

@@ -1,0 +1,2 @@
+error 1:134:133-1:141:140 'Value' has no member named 'missing'
+error 1:144:143-1:155:154 define 'Value' cannot be constructed directly; only classes use '.new()'

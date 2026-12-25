@@ -1,0 +1,9 @@
+test: variables_named_like_namespaces_hide_them
+build: ok
+exit: 0
+stdout:
+|2
+|2
+|2
+|1
+|true

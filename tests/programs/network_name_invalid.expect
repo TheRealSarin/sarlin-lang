@@ -1,0 +1,5 @@
+test: network_values_reject_misuse_and_reserved_names
+build: fails
+error: 'Connection' is a built-in name and cannot be used as a class name
+error: 'Server' is a built-in name and cannot be used as a define name
+error: 'Network' is a built-in name and cannot be used as a class name

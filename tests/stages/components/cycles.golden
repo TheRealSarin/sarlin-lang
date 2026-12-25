@@ -1,0 +1,6 @@
+error 4:11:109-4:12:110 component namespace 'd' is already used in 'D'
+error 1:8:7-1:9:8 define composition cycle: A -> B -> C -> A
+error 2:8:40-2:9:41 define composition cycle: B -> C -> A -> B
+error 3:8:73-3:9:74 define composition cycle: C -> A -> B -> C
+error 4:8:106-4:9:107 define composition cycle: D -> D
+error 1:8:7-1:9:8 define composition cycle: E -> A -> B -> C -> A

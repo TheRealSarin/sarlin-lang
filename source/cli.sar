@@ -1,0 +1,1159 @@
+## The command line: check, build and run a file or a project, create a
+## project, the package commands, and help and the version.
+##
+
+## How long a program's LLVM IR is, in bytes, when optimizing it twice is no longer worth it.
+const LARGE_PROGRAM int64 = 4000000
+
+const SARLIN_VERSION string = "0.1.9"
+const LANGUAGE_VERSION int64 = 1
+const MINIMUM_CLANG_MAJOR int64 = 15
+
+## Writes a line to standard error.
+func error_line(text string) {
+    system.error(text + "\n")
+}
+
+## A file of a program: where it came from, its text and the lines it takes in the
+## program the files are joined into.
+class SourceUnit {
+    var path string = ""
+    ## The label of the package the file is from and its path inside it, or "".
+    var package string = ""
+    var relative string = ""
+    var text string = ""
+    var start_line int64 = 1
+    var line_count int64 = 1
+}
+
+## What load_sources found: the files, the path the output is named after, and the
+## error that stopped it, or "".
+class LoadedSources {
+    var sources SourceUnit[] = []
+    var output_basis string = ""
+    var context NativeContext = NativeContext.new()
+    var failure string = ""
+}
+
+## The settings of a sarlin.project file, or the error that stopped reading it.
+class ProjectManifest {
+    var name string = ""
+    var entry string = ""
+    var requires Require[] = []
+    var require_lines int64[] = []
+    var native NativeSettings = NativeSettings.new()
+    var failure string = ""
+}
+
+func run_cli(executable string, arguments string[]) int32 {
+    if arguments.is_empty() {
+        error_line(usage(executable))
+        return 1
+    }
+    local const first string = arguments[0]
+    if first == "--help" or first == "-h" or first == "help" {
+        if arguments.length > 1 {
+            error_line("error: help does not accept additional arguments")
+            return 1
+        }
+        print(help(executable))
+        return 0
+    }
+    if first == "--version" or first == "-V" {
+        if arguments.length > 1 {
+            error_line("error: version does not accept additional arguments")
+            return 1
+        }
+        print("sarlin " + SARLIN_VERSION)
+        return 0
+    }
+    if first == "new" {
+        local var words string[] = []
+        local var index int64 = 1
+        while index < arguments.length {
+            words.add(arguments[index])
+            index = index + 1
+        }
+        return create_project(joined(words, " "))
+    }
+    local var rest string[] = []
+    local var position int64 = 1
+    while position < arguments.length {
+        rest.add(arguments[position])
+        position = position + 1
+    }
+    if first == "add" or first == "remove" or first == "update" or first == "package-search" or first == "package-info" or first == "package-list" {
+        return run_package_command(first, rest)
+    }
+    if first == "collisions" {
+        return run_collisions(rest)
+    }
+    if first == "upgrade" {
+        return run_upgrade(rest)
+    }
+    local var action string = "check"
+    local var source_path string = first
+    local var next int64 = 1
+    if first == "check" or first == "build" or first == "run" {
+        if arguments.length < 2 {
+            error_line("error: expected a source file or project after '" + first + "'")
+            return 1
+        }
+        action = first
+        source_path = arguments[1]
+        next = 2
+    }
+    local var optimized bool = true
+    local var emits_llvm bool = false
+    local var output_override string = ""
+    local var cpu string = ""
+    while next < arguments.length {
+        local const argument string = arguments[next]
+        next = next + 1
+        if argument == "--emit-llvm" and action != "build" {
+            error_line("error: '--emit-llvm' only works with 'build'; it writes LLVM IR and makes no executable")
+            return 1
+        }
+        if action != "build" and action != "run" {
+            error_line("error: check expects exactly one source file or project")
+            return 1
+        }
+        if argument == "--debug" {
+            optimized = false
+        } else if argument == "--emit-llvm" {
+            emits_llvm = true
+        } else if argument == "-o" or argument == "--output" {
+            if next >= arguments.length {
+                error_line("error: '" + argument + "' requires an executable path")
+                return 1
+            }
+            output_override = arguments[next]
+            next = next + 1
+        } else if argument == "--cpu" {
+            if next >= arguments.length {
+                error_line("error: '--cpu' requires a target such as native, baseline or x86-64-v3")
+                return 1
+            }
+            local const name string = arguments[next]
+            next = next + 1
+            if not is_cpu_target(name) {
+                error_line("error: '" + name + "' is not a processor target; use native, baseline or a name such as x86-64-v3")
+                return 1
+            }
+            cpu = name
+            if name == "baseline" {
+                cpu = ""
+            }
+        } else {
+            error_line("error: unknown " + action + " option '" + argument + "'")
+            return 1
+        }
+    }
+    if emits_llvm and (cpu.length > 0 or not optimized) {
+        error_line("error: '--emit-llvm' cannot be used with '--cpu' or '--debug'; give those choices to the tool that compiles the .ll file")
+        return 1
+    }
+    local const loaded LoadedSources = load_sources(source_path, true)
+    if loaded.failure.length > 0 {
+        error_line(source_path + ": error: " + loaded.failure)
+        return 1
+    }
+    return check_project(executable, action, loaded, optimized, output_override, cpu, emits_llvm)
+}
+
+func usage(executable string) string {
+    local const e string = executable
+    return "usage: " + e + " <source-file-or-project>\n       " + e + " check <source-file-or-project>\n       " + e + " build <source-file-or-project> [--debug] [--output <path>] [--cpu <target>] [--emit-llvm]\n       " + e + " run <source-file-or-project> [--debug] [--output <path>] [--cpu <target>]\n       " + e + " new <project-name>\n       " + e + " add <package>[@<version>] [project]\n       " + e + " add github.com/<owner>/<repo> [project]\n       " + e + " remove <package> [project]\n       " + e + " update [--check] [project]\n       " + e + " package-search [text]\n       " + e + " package-info <name> [project]\n       " + e + " package-list [project]\n       " + e + " collisions [project]\n       " + e + " upgrade\n       " + e + " upgrade --check"
+}
+
+## The sections of the help: a title line, then name and description in turn.
+var HELP_SECTIONS string[][] = [
+    ["Projects", "new <name>", "Create a new Sarlin project", "check <file-or-project>", "Check source without producing an executable (the default command)", "build <file-or-project>", "Compile source to a native executable", "run <file-or-project>", "Compile and run a native executable"],
+    ["Packages", "add <package>[@<version>]", "Add a package from the Nook to the project", "add github.com/<owner>/<repo>", "Add a package straight from a GitHub repository", "remove <package>", "Remove a package from the project", "update [--check]", "Move every required package to its newest version (--check only reports)", "collisions", "Report names defined more than once across the project and its packages", "package-search [text]", "List the packages in the Nook, or search them by name or description", "package-info <name>", "Show a package's description, license, repository and versions", "package-list", "List the packages the project requires and which of them can be updated"],
+    ["Compiler", "upgrade [--check]", "Replace this compiler with the newest release (--check only reports)", "help", "Show this help"],
+    ["Options", "--debug", "Build without native optimization and include debug information (build, run)", "-o, --output <path>", "Set the native executable path (build, run)", "--cpu <target>", "Optimize for a processor: baseline (default), native or a name such as x86-64-v3 (build, run)", "--emit-llvm", "Write the program as LLVM IR to a .ll file instead of building an executable (build)", "--check", "Only report what would change, change nothing (update, upgrade)", "-h, --help", "Show this help", "-V, --version", "Show the compiler version"]
+]
+
+func help(executable string) string {
+    local var width int64 = 0
+    for section in HELP_SECTIONS {
+        local var index int64 = 1
+        while index < section.length {
+            if section[index].length > width {
+                width = section[index].length
+            }
+            index = index + 2
+        }
+    }
+    local var text TextBuilder = TextBuilder.new()
+    text.add("Sarlin compiler " + SARLIN_VERSION + "\n\nusage: " + executable + " <command> [arguments]\n       " + executable + " <source-file-or-project>    shorthand for '" + executable + " check'\n")
+    for section in HELP_SECTIONS {
+        text.add("\n" + section[0] + ":\n")
+        local var index int64 = 1
+        while index < section.length {
+            text.add("  " + section[index] + spaces(width - section[index].length) + "  " + section[index + 1] + "\n")
+            index = index + 2
+        }
+    }
+    text.add("\nCommands that work on a project use the one in the current folder; give a project folder as the last argument to use another one.\nDocumentation: https://sarlin-lang.org")
+    return text.build()
+}
+
+func spaces(count int64) string {
+    local var text TextBuilder = TextBuilder.new()
+    local var index int64 = 0
+    while index < count {
+        text.add(" ")
+        index = index + 1
+    }
+    return text.build()
+}
+
+func is_cpu_target(name string) bool {
+    if name.length == 0 or name.starts_with("-") {
+        return false
+    }
+    for byte in name.to_bytes() {
+        local const letter bool = (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) or (byte >= 48 and byte <= 57)
+        if not letter and byte != 45 and byte != 95 and byte != 46 and byte != 43 {
+            return false
+        }
+    }
+    return true
+}
+
+func create_project(name string) int32 {
+    local const display_name string = name.trim()
+    local const folder_name string = project_folder_name(display_name)
+    if folder_name.length == 0 {
+        error_line("error: project name must contain at least one letter or number")
+        return 1
+    }
+    if file.exists(folder_name) or directory.exists(folder_name) {
+        error_line("error: '" + folder_name + "' already exists")
+        return 1
+    }
+    directory.ensure(path_join(folder_name, "source"))
+    directory.ensure(path_join(folder_name, "output"))
+    file.write(path_join(folder_name, "sarlin.project"), "name: " + display_name + "\nentry: source/main.sar\nlanguage: " + LANGUAGE_VERSION + "\n")
+    file.write(path_join(path_join(folder_name, "source"), "main.sar"), "func main() {\n    print(\"Hello from Sarlin\")\n}\n")
+    file.write(path_join(folder_name, ".gitignore"), "/output/\n")
+    print("created Sarlin project: " + folder_name)
+    return 0
+}
+
+## A project name as a folder name: letters and digits in lower case, with one '_'
+## for each run of anything else between them.
+func project_folder_name(name string) string {
+    local var result uint8[] = []
+    local var separator bool = false
+    for byte in name.to_bytes() {
+        local const lower bool = byte >= 97 and byte <= 122
+        local const upper bool = byte >= 65 and byte <= 90
+        local const digit bool = byte >= 48 and byte <= 57
+        if lower or upper or digit {
+            if separator and not result.is_empty() {
+                result.add(95)
+            }
+            if upper {
+                result.add(byte + 32)
+            } else {
+                result.add(byte)
+            }
+            separator = false
+        } else {
+            separator = true
+        }
+    }
+    return result.to_text()
+}
+
+## Whether a path starts at a root: '/', and on Windows also '\' or a drive such as C:.
+func is_rooted_path(path string) bool {
+    local const bytes uint8[] = path.to_bytes()
+    if bytes.is_empty() {
+        return false
+    }
+    if is_path_separator(bytes[0]) {
+        return true
+    }
+    return is_windows() and bytes.length >= 2 and bytes[1] == 58 and ((bytes[0] >= 65 and bytes[0] <= 90) or (bytes[0] >= 97 and bytes[0] <= 122))
+}
+
+## Whether a path holds a separator anywhere.
+func has_path_separator(path string) bool {
+    for byte in path.to_bytes() {
+        if is_path_separator(byte) {
+            return true
+        }
+    }
+    return false
+}
+
+## Joins two paths: a rooted second path replaces the first,
+## and the platform's separator goes between them.
+func path_join(base string, name string) string {
+    if base.length == 0 {
+        return name
+    }
+    if is_rooted_path(name) {
+        return name
+    }
+    local const bytes uint8[] = base.to_bytes()
+    if is_path_separator(bytes[bytes.length - 1]) {
+        return base + name
+    }
+    return base + path_separator() + name
+}
+
+## A path with every '\' made '/' on Windows, so it can be split the same way.
+func forward_slashes(path string) string {
+    if is_windows() {
+        return path.replace("\\", "/")
+    }
+    return path
+}
+
+## The parts of a path between its separators. A '.' counts only at the start, and
+## the root is a part of its own.
+func path_parts(path string) string[] {
+    local const forward string = forward_slashes(path)
+    local var parts string[] = []
+    local var index int64 = 0
+    for part in forward.split("/") {
+        if part.length > 0 and (part != "." or index == 0) {
+            parts.add(part)
+        } else if part.length == 0 and index == 0 and forward.starts_with("/") {
+            parts.add("/")
+        }
+        index = index + 1
+    }
+    return parts
+}
+
+## Orders paths part by part.
+func compare_paths(first string, second string) int64 {
+    local const left string[] = path_parts(first)
+    local const right string[] = path_parts(second)
+    local var index int64 = 0
+    while index < left.length and index < right.length {
+        local const order int64 = compare_bytes(left[index].to_bytes(), right[index].to_bytes())
+        if order != 0 {
+            return order
+        }
+        index = index + 1
+    }
+    if left.length < right.length {
+        return -1
+    }
+    if left.length > right.length {
+        return 1
+    }
+    return 0
+}
+
+func sorted_paths(paths string[]) string[] {
+    if paths.length < 2 {
+        return paths.duplicate()
+    }
+    local const middle int64 = paths.length / 2
+    local var left string[] = []
+    local var right string[] = []
+    local var index int64 = 0
+    while index < paths.length {
+        if index < middle {
+            left.add(paths[index])
+        } else {
+            right.add(paths[index])
+        }
+        index = index + 1
+    }
+    local const first string[] = sorted_paths(left)
+    local const second string[] = sorted_paths(right)
+    local var merged string[] = []
+    local var at_first int64 = 0
+    local var at_second int64 = 0
+    while at_first < first.length or at_second < second.length {
+        if at_second >= second.length or (at_first < first.length and compare_paths(first[at_first], second[at_second]) <= 0) {
+            merged.add(first[at_first])
+            at_first = at_first + 1
+        } else {
+            merged.add(second[at_second])
+            at_second = at_second + 1
+        }
+    }
+    return merged
+}
+
+## The folder a path is in, or "" for none.
+func path_parent(path string) string {
+    local var bytes uint8[] = path.to_bytes()
+    local var end int64 = bytes.length
+    while end > 1 and is_path_separator(bytes[end - 1]) {
+        end = end - 1
+    }
+    local var slash int64 = end - 1
+    while slash >= 0 and not is_path_separator(bytes[slash]) {
+        slash = slash - 1
+    }
+    if slash < 0 {
+        return ""
+    }
+    if slash == 0 {
+        return slice_bytes(bytes, 0, 1).to_text()
+    }
+    # A drive's root, such as C:\, is a parent in itself.
+    if is_windows() and slash == 2 and bytes[1] == 58 {
+        return slice_bytes(bytes, 0, 3).to_text()
+    }
+    return slice_bytes(bytes, 0, slash).to_text()
+}
+
+func path_file_name(path string) string {
+    local const parts string[] = path_parts(path)
+    if parts.is_empty() {
+        return ""
+    }
+    return parts[parts.length - 1]
+}
+
+## The file name without its extension, or "" for none.
+func path_file_stem(path string) string {
+    local const name string = path_file_name(path)
+    if name.length == 0 or name == "." or name == ".." {
+        return ""
+    }
+    local const bytes uint8[] = name.to_bytes()
+    local var dot int64 = bytes.length - 1
+    while dot > 0 and bytes[dot] != 46 {
+        dot = dot - 1
+    }
+    if dot <= 0 {
+        return name
+    }
+    return slice_bytes(bytes, 0, dot).to_text()
+}
+
+func parse_project_manifest(text string) ProjectManifest {
+    local var manifest ProjectManifest = ProjectManifest.new()
+    local var name_found bool = false
+    local var entry_found bool = false
+    local var language string = ""
+    local var language_line int64 = 0
+    local var line_number int64 = 0
+    for raw in text.split("\n") {
+        line_number = line_number + 1
+        local const line string = raw.trim()
+        if line.length == 0 or line.starts_with("#") {
+            continue
+        }
+        local const bytes uint8[] = line.to_bytes()
+        local const colon int64 = index_of_byte(bytes, 58)
+        if colon < 0 {
+            manifest.failure = "sarlin.project line " + line_number + ": expected 'key: value'"
+            return manifest
+        }
+        local const key string = slice_bytes(bytes, 0, colon).to_text().trim()
+        local const value string = slice_bytes(bytes, colon + 1, bytes.length).to_text().trim()
+        if value.length == 0 {
+            manifest.failure = "sarlin.project line " + line_number + ": '" + key + "' has no value"
+            return manifest
+        }
+        if key == "name" {
+            manifest.name = value
+            name_found = true
+        } else if key == "entry" {
+            manifest.entry = value
+            entry_found = true
+        } else if key == "language" {
+            language = value
+            language_line = line_number
+        } else if key == "require" {
+            PACKAGE_FAILURE = ""
+            local const require Require = parse_require(line_number, value)
+            if PACKAGE_FAILURE.length > 0 {
+                manifest.failure = PACKAGE_FAILURE
+                return manifest
+            }
+            local var index int64 = 0
+            while index < manifest.requires.length {
+                if manifest.requires[index].name == require.name {
+                    manifest.failure = "sarlin.project line " + line_number + ": '" + require.name + "' is already required on line " + manifest.require_lines[index]
+                    return manifest
+                }
+                index = index + 1
+            }
+            manifest.requires.add(require)
+            manifest.require_lines.add(line_number)
+        } else {
+            local const known string = parse_native_setting(manifest.native, line_number, key, value)
+            if known == "unknown" {
+                manifest.failure = "sarlin.project line " + line_number + ": unknown setting '" + key + "'; expected 'name', 'entry', 'language', 'require', 'include', 'link', 'native' or 'macro'"
+                return manifest
+            }
+            if known != "known" {
+                manifest.failure = known
+                return manifest
+            }
+        }
+    }
+    if language_line > 0 {
+        if digits_from(language.to_bytes(), 0) != language.length or language.length > 9 {
+            manifest.failure = "sarlin.project line " + language_line + ": 'language' must be a whole number"
+            return manifest
+        }
+        local const requested int64 = language.to_int64()
+        if requested > LANGUAGE_VERSION {
+            manifest.failure = "this project needs Sarlin language version " + requested + ", but this compiler supports version " + LANGUAGE_VERSION + "; update Sarlin"
+            return manifest
+        }
+    }
+    if not name_found {
+        manifest.failure = "sarlin.project must set 'name'"
+    } else if not entry_found {
+        manifest.failure = "sarlin.project must set 'entry'"
+    }
+    return manifest
+}
+
+## The project a path belongs to, "" for none, or a failure.
+class ProjectRoot {
+    var root string = ""
+    var found bool = false
+    var failure string = ""
+}
+
+func project_root(input string) ProjectRoot {
+    if directory.exists(input) {
+        if not file.exists(path_join(input, "sarlin.project")) {
+            return ProjectRoot.new(failure: "no sarlin.project found in '" + input + "'; run this inside a project folder or pass one, and create a project with 'sarlin new <name>'")
+        }
+        return ProjectRoot.new(root: input found: true)
+    }
+    if path_file_name(input) == "sarlin.project" {
+        return ProjectRoot.new(root: path_parent(input) found: true)
+    }
+    local var candidate string = input
+    while true {
+        if file.exists(path_join(candidate, "sarlin.project")) {
+            return ProjectRoot.new(root: candidate found: true)
+        }
+        if candidate.length == 0 or candidate == "/" {
+            break
+        }
+        candidate = path_parent(candidate)
+    }
+    return ProjectRoot.new()
+}
+
+func load_sources(input string, reject_entry_points bool) LoadedSources {
+    local var loaded LoadedSources = LoadedSources.new()
+    local const found ProjectRoot = project_root(input)
+    if found.failure.length > 0 {
+        loaded.failure = found.failure
+        return loaded
+    }
+    local var paths string[] = []
+    local var package_sources PackageSource[] = []
+    if found.found {
+        local const root string = found.root
+        local const manifest_path string = path_join(root, "sarlin.project")
+        local const manifest ProjectManifest = parse_project_manifest(file.read(manifest_path))
+        if manifest.failure.length > 0 {
+            loaded.failure = manifest.failure
+            return loaded
+        }
+        if not manifest.requires.is_empty() {
+            PACKAGE_FAILURE = ""
+            if not prepare_packages(root, manifest.requires, package_sources) {
+                loaded.failure = PACKAGE_FAILURE
+                return loaded
+            }
+        }
+        loaded.context.include_directories.add(root)
+        local const applied string = apply_native_settings(manifest.native, root, loaded.context)
+        if applied.length > 0 {
+            loaded.failure = applied
+            return loaded
+        }
+        for package_source in package_sources {
+            local const package_manifest_path string = path_join(package_source.root, "sarlin.project")
+            local var package_failure string = ""
+            if not file.exists(package_manifest_path) {
+                package_failure = "could not read '" + package_manifest_path + "': No such file or directory (os error 2)"
+            } else {
+                local const package_manifest ProjectManifest = parse_project_manifest(file.read(package_manifest_path))
+                package_failure = package_manifest.failure
+                if package_failure.length == 0 {
+                    package_failure = apply_native_settings(package_manifest.native, package_source.root, loaded.context)
+                }
+            }
+            if package_failure.length > 0 {
+                loaded.failure = "package " + package_source.label + ": " + package_failure
+                return loaded
+            }
+        }
+        local const source string = path_join(root, "source")
+        if not directory.exists(source) {
+            loaded.failure = "project must contain a '" + source + "' folder"
+            return loaded
+        }
+        collect_sarlin_files(source, paths)
+        local const entry string = path_join(root, manifest.entry)
+        local var entry_found bool = false
+        for path in paths {
+            if compare_paths(path, entry) == 0 {
+                entry_found = true
+            }
+        }
+        if not entry_found {
+            loaded.failure = "sarlin.project names entry '" + manifest.entry + "', but that file is not in '" + source + "'"
+            return loaded
+        }
+        loaded.output_basis = root
+    } else {
+        local var parent string = path_parent(input)
+        if parent.length == 0 {
+            parent = "."
+        }
+        loaded.context.include_directories.add(parent)
+        paths.add(input)
+        loaded.output_basis = input
+    }
+    paths = sorted_paths(paths)
+    if paths.is_empty() {
+        loaded.failure = "project does not contain any .sar files"
+        return loaded
+    }
+    local var start_line int64 = 1
+    for package_source in package_sources {
+        for package_file in package_source.files {
+            local const text string = file.read(package_file.path)
+            if reject_entry_points and defines_main(text) {
+                loaded.failure = main_error(package_source.label, package_file.relative)
+                return loaded
+            }
+            local var line_count int64 = 1
+            for byte in text.to_bytes() {
+                if byte == 10 {
+                    line_count = line_count + 1
+                }
+            }
+            loaded.sources.add(SourceUnit.new(path: package_file.path package: package_source.label relative: package_file.relative text: text start_line: start_line line_count: line_count))
+            start_line = start_line + line_count
+        }
+    }
+    for path in paths {
+        if not file.exists(path) {
+            if directory.exists(path) {
+                loaded.failure = "could not read '" + path + "': Is a directory (os error 21)"
+            } else {
+                loaded.failure = "could not read '" + path + "': No such file or directory (os error 2)"
+            }
+            return loaded
+        }
+        local const text string = file.read(path)
+        local var line_count int64 = 1
+        for byte in text.to_bytes() {
+            if byte == 10 {
+                line_count = line_count + 1
+            }
+        }
+        loaded.sources.add(SourceUnit.new(path: path text: text start_line: start_line line_count: line_count))
+        start_line = start_line + line_count
+    }
+    return loaded
+}
+
+func collect_sarlin_files(folder string, paths string[]) {
+    for name in directory.list(folder) {
+        local const path string = path_join(folder, name)
+        if directory.exists(path) {
+            collect_sarlin_files(path, paths)
+        } else if file.exists(path) and name.ends_with(".sar") and name != ".sar" {
+            paths.add(path)
+        }
+    }
+}
+
+## Writes a diagnostic as "path:line:column: error: message", with the line counted in
+## the file it is in.
+func render_project_diagnostic(sources SourceUnit[], positions Positions, bytes uint8[], diagnostic Diagnostic) string {
+    local const line int64 = positions.line_of(diagnostic.start_byte) + 1
+    local var column int64 = 1
+    local var index int64 = positions.line_starts[line - 1]
+    while index < diagnostic.start_byte and index < bytes.length {
+        local const current int64 = bytes[index]
+        if current < 128 or current >= 192 {
+            column = column + 1
+        }
+        index = index + 1
+    }
+    local var source SourceUnit = sources[0].duplicate()
+    local var position int64 = sources.length - 1
+    while position >= 0 {
+        if line >= sources[position].start_line {
+            source = sources[position].duplicate()
+            break
+        }
+        position = position - 1
+    }
+    local var local_line int64 = line - source.start_line + 1
+    if local_line > source.line_count {
+        local_line = source.line_count
+    }
+    local var location string = source.path
+    if source.package.length > 0 {
+        location = source.package + ": " + source.relative
+    }
+    return location + ":" + local_line + ":" + column + ": error: " + diagnostic.message
+}
+
+## Checks the files as one program, then reports the problems, or builds and runs it.
+func check_project(executable string, action string, loaded LoadedSources, optimized bool, output_override string, cpu string, emits_llvm bool) int32 {
+    # The files are joined with a line end after each, which gives every token the place
+    # check_sources_in gives it, and each is lexed on its own. The C headers they import
+    # are read and what the program uses from them is added.
+    local var texts string[] = []
+    for source in loaded.sources {
+        texts.add(source.text)
+    }
+    local var parser Parser = parse_sources(texts, loaded.context.include_directories, false)
+    local var problems Diagnostic[] = SOURCE_PROBLEMS.duplicate()
+    local var types TypeCheck = TypeCheck.new()
+    local var ownership OwnershipCheck = OwnershipCheck.new()
+    if problems.is_empty() {
+        local var components ComponentCheck = ComponentCheck.new()
+        components.check(parser)
+        problems = components.diagnostics.duplicate()
+        if problems.is_empty() {
+            local var semantic SemanticCheck = SemanticCheck.new()
+            semantic.check(parser)
+            problems = semantic.diagnostics.duplicate()
+        }
+        if problems.is_empty() {
+            types.check(parser)
+            problems = types.diagnostics.duplicate()
+            if problems.is_empty() {
+                local var threads ThreadCheck = ThreadCheck.new()
+                threads.check(parser, types)
+                ownership.check(parser, types)
+                problems = ownership.diagnostics.duplicate()
+                for diagnostic in threads.diagnostics {
+                    problems.add(diagnostic.duplicate())
+                }
+            }
+        }
+    }
+    if not problems.is_empty() {
+        local var positions Positions = Positions.new()
+        positions.index(parser.lexer.bytes)
+        for diagnostic in problems {
+            error_line(render_project_diagnostic(loaded.sources, positions, parser.lexer.bytes, diagnostic))
+        }
+        return 1
+    }
+    if action == "check" {
+        local var defines int64 = 0
+        local var classes int64 = 0
+        local var functions int64 = 0
+        local var externals int64 = 0
+        for node in parser.children(parser.root) {
+            local const kind uint8 = parser.kinds[node]
+            if kind == NODE_DEFINE {
+                defines = defines + 1
+            } else if kind == NODE_CLASS {
+                classes = classes + 1
+            } else if kind == NODE_FUNCTION {
+                functions = functions + 1
+            } else if kind == NODE_EXTERNAL {
+                externals = externals + 1
+            }
+        }
+        print("checked " + defines + " define(s), " + classes + " class(es), " + functions + " top-level function(s), and " + externals + " external function(s)")
+        return 0
+    }
+    local var output_path string = output_override
+    if output_path.length == 0 {
+        output_path = default_output_path(loaded.output_basis)
+        if emits_llvm {
+            if executable_suffix().length > 0 {
+                output_path = output_path.replace(executable_suffix(), "")
+            }
+            output_path = output_path + ".ll"
+        }
+    }
+    local const result int32 = build_executable(executable, loaded, output_path, optimized, cpu, emits_llvm, parser, types, ownership)
+    if result != 0 or action == "build" {
+        return result
+    }
+    if targets_wasi() {
+        error_line("error: a WebAssembly build cannot be run here; run " + output_path + " with a WASI runtime")
+        return 1
+    }
+    return run_executable(output_path)
+}
+
+func default_output_path(source string) string {
+    local var name string = path_file_stem(source)
+    if name.length == 0 {
+        name = "sarlin_program"
+    }
+    if executable_suffix().length > 0 {
+        # As with_extension: the stem's own last extension gives way to "exe".
+        local const stem string = path_file_stem(name)
+        if stem.length > 0 {
+            name = stem
+        }
+        name = name + executable_suffix()
+    }
+    if directory.exists(source) {
+        return path_join(path_join(source, "output"), name)
+    }
+    return path_join("build", name)
+}
+
+## The first line a command writes, or "" when it cannot run.
+func command_output(command string, scratch string) string {
+    if system.run(command + " > " + shell_quoted(scratch) + " 2> " + null_device()) != 0 {
+        if file.exists(scratch) {
+            remove_temporary(scratch)
+        }
+        return ""
+    }
+    local const text string = file.read(scratch)
+    remove_temporary(scratch)
+    return text
+}
+
+## The major version in a "clang --version" report, or -1.
+func clang_major_version(report string) int64 {
+    local const marker string = "clang version "
+    local const bytes uint8[] = report.to_bytes()
+    local const at int64 = find_bytes(bytes, 0, bytes.length, marker.to_bytes())
+    if at < 0 {
+        return -1
+    }
+    local const start int64 = at + marker.length
+    local const end int64 = digits_from(bytes, start)
+    if end == start or end >= bytes.length or end - start > 9 {
+        return -1
+    }
+    return slice_bytes(bytes, start, end).to_text().to_int64()
+}
+
+func build_executable(executable string, loaded LoadedSources, output_path string, optimized bool, cpu string, emits_llvm bool, parser Parser, types TypeCheck, ownership OwnershipCheck) int32 {
+    local const source_path string = loaded.output_basis
+    if build_target().length > 0 and not BUILD_TARGETS.contains(build_target()) {
+        error_line("error: SARLIN_TARGET accepts " + joined(BUILD_TARGETS, ", ") + ", or nothing for this system")
+        return 1
+    }
+    load_runtime()
+    local var llvm string = generate_llvm(parser, types, ownership)
+    if BACKEND.failure.length > 0 {
+        error_line(source_path + ": error: " + BACKEND.failure)
+        return 1
+    }
+    local const output_folder string = path_parent(output_path)
+    if output_folder.length > 0 {
+        directory.ensure(output_folder)
+    }
+    if emits_llvm {
+        local var c_code string[] = []
+        for source in emit_foreign_sources(parser, types) {
+            c_code.add(source.text)
+        }
+        llvm = attach_runtime(llvm, c_code)
+        if BACKEND.failure.length > 0 {
+            error_line(source_path + ": error: " + BACKEND.failure)
+            return 1
+        }
+        if not c_code.is_empty() {
+            error_line("error: --emit-llvm cannot hold the C, C++ or Rust code this program is built with")
+            return 1
+        }
+        file.write(output_path, "target triple = \"" + target_triple() + "\"\n" + with_entry_point(llvm))
+        write("wrote LLVM IR: " + output_path + "\n")
+        return 0
+    }
+    local const identity string = "" + system.process_id()
+    local const scratch string = path_join(directory.temporary(), "sarlin-command-" + identity + ".txt")
+    local const report string = command_output("clang --version", scratch)
+    if report.length == 0 and not command_exists("clang") {
+        error_line("error: could not start LLVM through clang\ninstall clang " + MINIMUM_CLANG_MAJOR + " or newer, then run '" + executable + " build " + source_path + "' again")
+        return 1
+    }
+    local const major int64 = clang_major_version(report)
+    if major >= 0 and major < MINIMUM_CLANG_MAJOR {
+        error_line("error: clang " + major + " is too old to build Sarlin programs\nSarlin emits LLVM IR that needs clang " + MINIMUM_CLANG_MAJOR + " or newer; install a newer clang, then run '" + executable + " build " + source_path + "' again")
+        return 1
+    }
+    local const foreign_sources ForeignSource[] = emit_foreign_sources(parser, types)
+    if BACKEND.failure.length > 0 {
+        error_line(source_path + ": error: " + BACKEND.failure)
+        return 1
+    }
+    local var c_code string[] = []
+    for source in foreign_sources {
+        c_code.add(source.text)
+    }
+    llvm = attach_runtime(llvm, c_code)
+    if BACKEND.failure.length > 0 {
+        error_line(source_path + ": error: " + BACKEND.failure)
+        return 1
+    }
+    local var has_c bool = false
+    local var has_cpp bool = false
+    local var has_rust bool = false
+    for source in foreign_sources {
+        if source.language == "C" {
+            has_c = true
+        } else if source.language == "Cpp" {
+            has_cpp = true
+        } else if source.language == "Rust" {
+            has_rust = true
+        }
+    }
+    if has_cpp and not tool_runs("clang++", "install clang++ to build external C++ functions", scratch) {
+        return 1
+    }
+    if has_rust and not tool_runs("rustc", "install Rust to build external Rust functions", scratch) {
+        return 1
+    }
+    local var temporary string[] = []
+    local var native_arguments TextBuilder = TextBuilder.new()
+    local var rust_library string = ""
+    for source in foreign_sources {
+        local const path string = path_join(directory.temporary(), "sarlin-external-" + source.language.to_lower() + "-" + identity + "." + source.extension)
+        temporary.add(path)
+        file.write(path, source.text)
+        if source.language == "Rust" {
+            local const library string = path_join(directory.temporary(), "sarlin-external-rust-" + identity + ".a")
+            temporary.add(library)
+            local var rustc string = "rustc --edition 2024 --crate-type staticlib"
+            if optimized {
+                rustc = rustc + " -O"
+            } else {
+                rustc = rustc + " -g"
+            }
+            if cpu.length > 0 {
+                rustc = rustc + " -C " + shell_quoted("target-cpu=" + cpu)
+            }
+            local const errors string = path_join(directory.temporary(), "sarlin-rustc-" + identity + ".txt")
+            temporary.add(errors)
+            if system.run(rustc + " " + shell_quoted(path) + " -o " + shell_quoted(library) + " > " + null_device() + " 2> " + shell_quoted(errors)) != 0 {
+                local var names string[] = []
+                for function in types.external_nodes {
+                    if foreign_language(parser, function) == "Rust" {
+                        names.add(parser.name_of(function))
+                    }
+                }
+                error_line("error: external Rust compilation failed in function(s): " + joined(names, ", "))
+                if file.exists(errors) {
+                    system.error(file.read(errors))
+                }
+                remove_files(temporary)
+                return 1
+            }
+            rust_library = library
+        } else if source.language == "C" {
+            native_arguments.add(" -x c " + shell_quoted(path))
+        } else {
+            native_arguments.add(" -x c++ " + shell_quoted(path))
+        }
+    }
+    local const sanitizers string = system.environment("SARLIN_NATIVE_SANITIZERS")
+    # As env::var(...).ok(): set to nothing still counts, and is rejected below.
+    local const sanitizers_set bool = system.has_environment("SARLIN_NATIVE_SANITIZERS")
+    if sanitizers_set and (is_windows() or targets_wasi()) {
+        remove_files(temporary)
+        error_line("error: native sanitizers are currently supported only on Linux and macOS")
+        return 1
+    }
+    if sanitizers_set and not valid_sanitizers(sanitizers) {
+        remove_files(temporary)
+        error_line("error: SARLIN_NATIVE_SANITIZERS accepts 'address', 'undefined' or 'thread' separated by commas; 'address' and 'thread' cannot be combined")
+        return 1
+    }
+    local const llvm_path string = path_join(directory.temporary(), "sarlin-program-" + identity + ".ll")
+    temporary.add(llvm_path)
+    file.write(llvm_path, with_entry_point(llvm))
+    local const links_other_code bool = has_c or has_cpp or not loaded.context.native_sources.is_empty()
+    local var command TextBuilder = TextBuilder.new()
+    if has_cpp {
+        command.add("clang++")
+    } else {
+        command.add("clang")
+    }
+    command.add(target_clang_flags())
+    if sanitizers.length > 0 {
+        command.add(" -O1 -g -fno-omit-frame-pointer -fsanitize=" + sanitizers)
+    } else if optimized {
+        command.add(" -O3")
+        # Optimizing again at the link inlines other code built with the program, and
+        # makes hot loops faster. In a very large program it only takes longer.
+        if links_other_code or llvm.length < LARGE_PROGRAM {
+            command.add(" -flto")
+        }
+        # LTO on Windows needs LLVM's own linker, and /Brepro leaves the link time out
+        # of the executable, so the same program always gives the same bytes.
+        if target_system() == "windows" {
+            command.add(" -fuse-ld=lld -Wl,/Brepro")
+        }
+    } else {
+        command.add(" -O0 -g")
+    }
+    local var cpu_flag string = ""
+    if cpu.length > 0 {
+        if target_machine() == "x86_64" {
+            cpu_flag = "-march=" + cpu
+        } else {
+            cpu_flag = "-mcpu=" + cpu
+        }
+        command.add(" " + shell_quoted(cpu_flag))
+    }
+    command.add(" -Wno-override-module -x ir " + shell_quoted(llvm_path))
+    if has_c or has_cpp {
+        for folder in loaded.context.include_directories {
+            command.add(" -I " + shell_quoted(folder))
+        }
+    }
+    command.add(native_arguments.build())
+    if rust_library.length > 0 {
+        command.add(" -x none " + shell_quoted(rust_library))
+    }
+    local var object_flags string[] = []
+    if sanitizers.length > 0 {
+        object_flags = ["-O1", "-g", "-fno-omit-frame-pointer", "-fsanitize=" + sanitizers]
+    } else if optimized {
+        object_flags = ["-O3", "-flto"]
+        if target_system() == "windows" {
+            object_flags.add("-fuse-ld=lld")
+            object_flags.add("-Wl,/Brepro")
+        }
+    } else {
+        object_flags = ["-O0", "-g"]
+    }
+    if cpu_flag.length > 0 {
+        object_flags.add(cpu_flag)
+    }
+    for argument in target_clang_arguments() {
+        object_flags.add(argument)
+    }
+    local const native_objects string[] = build_native_objects(loaded.context.native_sources, object_flags)
+    if NATIVE_FAILURE.length > 0 {
+        remove_files(temporary)
+        error_line("error: " + NATIVE_FAILURE)
+        return 1
+    }
+    if not native_objects.is_empty() or loaded.context.link_kinds.contains("file") {
+        command.add(" -x none")
+    }
+    for object in native_objects {
+        command.add(" " + shell_quoted(object))
+    }
+    local var link_index int64 = 0
+    while link_index < loaded.context.link_kinds.length {
+        local const kind string = loaded.context.link_kinds[link_index]
+        local const value string = loaded.context.link_values[link_index]
+        if kind == "library" {
+            command.add(" " + shell_quoted("-l" + value))
+        } else if kind == "file" {
+            command.add(" " + shell_quoted(value))
+        } else {
+            command.add(" -framework " + shell_quoted(value))
+        }
+        link_index = link_index + 1
+    }
+    if targets_wasi() {
+        command.add(" -lm")
+    } else if target_system() == "windows" {
+        command.add(" -lws2_32 -llegacy_stdio_definitions")
+    } else {
+        command.add(" -lm -pthread")
+    }
+    command.add(" -o " + shell_quoted(output_path))
+    local const status int32 = system.run(command.build())
+    remove_files(temporary)
+    if status != 0 {
+        if has_c or has_cpp {
+            error_line("error: native build failed while compiling embedded C or C++ code")
+        } else {
+            error_line("error: native build failed")
+        }
+        return 1
+    }
+    # Written straight to the output, so it comes before what 'run' starts.
+    write("built native executable: " + output_path + "\n")
+    return 0
+}
+
+## The module with main named as the target's start code calls it: WASI's calls __main_void
+## for a main that takes no arguments. Only a definition starts a line, as text in string
+## constants writes newlines as \\0A.
+func with_entry_point(llvm string) string {
+    if targets_wasi() {
+        return llvm.replace("\ndefine i32 @main() {", "\ndefine i32 @__main_void() {")
+    }
+    return llvm
+}
+
+## Whether a tool starts and runs "--version"; when it does not, says why and what to do.
+func tool_runs(tool string, reason string, scratch string) bool {
+    if not command_exists(tool) {
+        error_line("error: could not start " + tool + ": No such file or directory (os error 2); " + reason)
+        return false
+    }
+    if system.run(tool + " --version > " + null_device() + " 2>&1") != 0 {
+        error_line("error: " + tool + " could not run successfully; " + reason)
+        return false
+    }
+    return true
+}
+
+func remove_files(paths string[]) {
+    for path in paths {
+        if file.exists(path) {
+            remove_temporary(path)
+        }
+    }
+}
+
+func valid_sanitizers(sanitizers string) bool {
+    for sanitizer in sanitizers.split(",") {
+        if sanitizer != "address" and sanitizer != "undefined" and sanitizer != "thread" {
+            return false
+        }
+    }
+    return not (sanitizers.contains("thread") and sanitizers.contains("address"))
+}
+
+func run_executable(path string) int32 {
+    # As Command::new: a name without a separator is looked for in the folders of PATH.
+    local var command string = path
+    if not has_path_separator(path) {
+        command = ""
+        for folder in system.environment("PATH").split(path_list_separator()) {
+            local const candidate string = path_join(folder, path)
+            if command.length == 0 and folder.length > 0 and file.exists(candidate) {
+                command = candidate
+            }
+        }
+        if command.length == 0 {
+            error_line("error: could not run '" + path + "': No such file or directory (os error 2)")
+            return 1
+        }
+    }
+    local const status int32 = system.run(shell_quoted(command))
+    if status == 0 {
+        return 0
+    }
+    if status > 128 and status < 160 and not is_windows() {
+        error_line("error: '" + path + "' exited with status signal: " + (status - 128))
+    } else if is_windows() {
+        error_line("error: '" + path + "' exited with status exit code: " + status)
+    } else {
+        error_line("error: '" + path + "' exited with status exit status: " + status)
+    }
+    return 1
+}

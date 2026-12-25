@@ -1,0 +1,261 @@
+## Loops: while, counting for, and for over arrays and over
+## dictionaries, with the labels break and continue jump to.
+
+func emit_while(g Generator, parser Parser, parts int32[]) {
+    local const condition_label string = g.label("while.condition")
+    local const body_label string = g.label("while.body")
+    local const end_label string = g.label("while.end")
+    g.put("  br label %" + condition_label + "\n")
+    g.put(condition_label + ":\n")
+    local const condition Value = emit_condition(g, parser, parts[0])
+    g.put("  br i1 " + condition.operand + ", label %" + body_label + ", label %" + end_label + "\n")
+    g.put(body_label + ":\n")
+    local const outer_addresses dictionary[string, string] = g.local_addresses.duplicate()
+    local const outer_types dictionary[string, int32] = g.local_types.duplicate()
+    local const outer_count int64 = g.managed_addresses.length
+    local const outer_managed_addresses string[] = g.managed_addresses.duplicate()
+    local const outer_managed_types int32[] = g.managed_types.duplicate()
+    g.terminated = false
+    push_loop(g, condition_label, end_label, outer_count, "", false)
+    emit_statements(g, parser, parts[1])
+    pop_loop(g)
+    if not g.terminated {
+        g.cleanup_from(outer_count)
+        g.put("  br label %" + condition_label + "\n")
+    }
+    g.put(end_label + ":\n")
+    g.local_addresses = outer_addresses.duplicate()
+    g.local_types = outer_types.duplicate()
+    g.managed_addresses = outer_managed_addresses.duplicate()
+    g.managed_types = outer_managed_types.duplicate()
+    g.terminated = false
+}
+
+func push_loop(g Generator, condition string, end string, cleanup_depth int64, guard string, guard_is_dictionary bool) {
+    g.loop_conditions.add(condition)
+    g.loop_ends.add(end)
+    g.loop_cleanup_depths.add(cleanup_depth)
+    g.loop_guards.add(guard)
+    g.loop_guard_dictionaries.add(guard_is_dictionary)
+}
+
+func pop_loop(g Generator) {
+    local const last int64 = g.loop_ends.length - 1
+    g.loop_conditions.remove_at(last)
+    g.loop_ends.remove_at(last)
+    g.loop_cleanup_depths.remove_at(last)
+    g.loop_guards.remove_at(last)
+    g.loop_guard_dictionaries.remove_at(last)
+}
+
+
+## What a loop body is entered with: the variables and managed locals around it, so they
+## are restored after the loop.
+class OuterScope {
+    var addresses dictionary[string, string] = []
+    var value_types dictionary[string, int32] = []
+    var managed_addresses string[] = []
+    var managed_types int32[] = []
+    var managed_count int64 = 0
+}
+
+func enter_scope(g Generator) OuterScope {
+    return OuterScope.new(addresses: g.local_addresses.duplicate() value_types: g.local_types.duplicate() managed_addresses: g.managed_addresses.duplicate() managed_types: g.managed_types.duplicate() managed_count: g.managed_addresses.length)
+}
+
+func leave_scope(g Generator, outer OuterScope) {
+    g.local_addresses = outer.addresses.duplicate()
+    g.local_types = outer.value_types.duplicate()
+    g.managed_addresses = outer.managed_addresses.duplicate()
+    g.managed_types = outer.managed_types.duplicate()
+    g.terminated = false
+}
+
+## A node's span as one number: the start byte times 2^32, plus the end byte.
+func node_span(parser Parser, node int32) int64 {
+    return parser.start_byte(node) * 4294967296 + parser.end_byte(node)
+}
+
+func emit_for(g Generator, parser Parser, parts int32[]) {
+    local const value_name int32 = parts[0]
+    local var position_name int32 = -1
+    local var next int64 = 1
+    if parser.kinds[parts[1]] == NODE_NAME {
+        position_name = parts[1]
+        next = 2
+    }
+    local const collection int32 = parts[next]
+    local const body int32 = parts[parts.length - 1]
+    if parts.length - next == 3 {
+        emit_range_for(g, parser, value_name, collection, parts[next + 1], body)
+        return
+    }
+    local const array Value = emit_expression(g, parser, collection, NO_NATIVE)
+    if NATIVE.is_dictionary(array.value_type) {
+        emit_dictionary_for(g, parser, value_name, position_name, body, array)
+        return
+    }
+    local const element_type int32 = NATIVE.element(array.value_type)
+    local const fixed bool = parser.kinds[collection] == NODE_IDENTIFIER and g.borrowed_operands.contains(array.operand) and BACKEND.borrows.contains(node_span(parser, collection))
+    local var length string = ""
+    if fixed {
+        length = g.temporary()
+        g.put("  " + length + " = call i64 @sarlin_array_length(ptr " + array.operand + ")\n")
+    } else {
+        g.put("  call void @sarlin_array_begin_iteration(ptr " + array.operand + ")\n")
+    }
+    local const position_address string = g.temporary()
+    g.allocate("  " + position_address + " = alloca i64\n")
+    g.put("  store i64 0, ptr " + position_address + "\n")
+    local const condition_label string = g.label("for.condition")
+    local const body_label string = g.label("for.body")
+    local const increment_label string = g.label("for.increment")
+    local const end_label string = g.label("for.end")
+    g.put("  br label %" + condition_label + "\n" + condition_label + ":\n")
+    local const position string = g.temporary()
+    g.put("  " + position + " = load i64, ptr " + position_address + "\n")
+    if not fixed {
+        length = g.temporary()
+        g.put("  " + length + " = call i64 @sarlin_array_length(ptr " + array.operand + ")\n")
+    }
+    local const condition string = g.temporary()
+    g.put("  " + condition + " = icmp ult i64 " + position + ", " + length + "\n  br i1 " + condition + ", label %" + body_label + ", label %" + end_label + "\n")
+    g.put(body_label + ":\n")
+    local const outer OuterScope = enter_scope(g)
+    local const address string = g.element_address(array.operand, position, element_type, false)
+    local const element_value string = g.temporary()
+    local const llvm string = NATIVE.llvm(element_type)
+    g.put("  " + element_value + " = load " + llvm + ", ptr " + address + "\n")
+    local const kept bool = BACKEND.borrows.contains(node_span(parser, value_name))
+    if not kept {
+        g.retain_operand(element_value, element_type)
+    }
+    local const value_address string = g.temporary()
+    g.allocate("  " + value_address + " = alloca " + llvm + "\n")
+    g.put("  store " + llvm + " " + element_value + ", ptr " + value_address + "\n")
+    g.set_local(parser.token_text(parser.first_tokens[value_name]), value_address, element_type)
+    if NATIVE.is_managed(element_type) and not kept {
+        g.add_managed_local(value_address, element_type)
+    }
+    if position_name >= 0 {
+        g.set_local(parser.token_text(parser.first_tokens[position_name]), position_address, NATIVE.from_name("int64"))
+    }
+    local var guard string = ""
+    if not fixed {
+        guard = array.operand
+    }
+    push_loop(g, increment_label, end_label, outer.managed_count, guard, false)
+    g.terminated = false
+    emit_statements(g, parser, body)
+    pop_loop(g)
+    if not g.terminated {
+        g.cleanup_from(outer.managed_count)
+        g.put("  br label %" + increment_label + "\n")
+    }
+    g.put(increment_label + ":\n")
+    local const following string = g.temporary()
+    g.put("  " + following + " = add i64 " + position + ", 1\n  store i64 " + following + ", ptr " + position_address + "\n  br label %" + condition_label + "\n")
+    g.put(end_label + ":\n")
+    if not fixed {
+        g.put("  call void @sarlin_array_end_iteration(ptr " + array.operand + ")\n")
+    }
+    g.release_value(array)
+    leave_scope(g, outer)
+}
+
+func emit_range_for(g Generator, parser Parser, value_name int32, start_node int32, end_node int32, body int32) {
+    local var start Value = Value.new()
+    local var end Value = Value.new()
+    local const start_is_literal bool = parser.kinds[start_node] == NODE_INTEGER
+    if start_is_literal and parser.kinds[end_node] == NODE_INTEGER {
+        local const default_type int32 = NATIVE.from_name("int32")
+        start = emit_expression(g, parser, start_node, default_type)
+        end = emit_expression(g, parser, end_node, default_type)
+    } else if start_is_literal {
+        end = emit_expression(g, parser, end_node, NO_NATIVE)
+        start = emit_expression(g, parser, start_node, end.value_type)
+    } else {
+        start = emit_expression(g, parser, start_node, NO_NATIVE)
+        end = emit_expression(g, parser, end_node, start.value_type)
+    }
+    local const value_type int32 = start.value_type
+    local const width string = NATIVE.llvm(value_type)
+    local const ascending string = g.temporary()
+    g.put("  " + ascending + " = icmp " + pick(NATIVE.signed[value_type], "sle", "ule") + " " + width + " " + start.operand + ", " + end.operand + "\n")
+    local const value_address string = g.temporary()
+    g.allocate("  " + value_address + " = alloca " + width + "\n")
+    g.put("  store " + width + " " + start.operand + ", ptr " + value_address + "\n")
+    local const body_label string = g.label("range.body")
+    local const increment_label string = g.label("range.increment")
+    local const step_label string = g.label("range.step")
+    local const end_label string = g.label("range.end")
+    g.put("  br label %" + body_label + "\n" + body_label + ":\n")
+    local const outer OuterScope = enter_scope(g)
+    g.set_local(parser.token_text(parser.first_tokens[value_name]), value_address, value_type)
+    push_loop(g, increment_label, end_label, outer.managed_count, "", false)
+    g.terminated = false
+    emit_statements(g, parser, body)
+    pop_loop(g)
+    if not g.terminated {
+        g.cleanup_from(outer.managed_count)
+        g.put("  br label %" + increment_label + "\n")
+    }
+    local const current string = g.temporary()
+    local const finished string = g.temporary()
+    g.put(increment_label + ":\n  " + current + " = load " + width + ", ptr " + value_address + "\n  " + finished + " = icmp eq " + width + " " + current + ", " + end.operand + "\n  br i1 " + finished + ", label %" + end_label + ", label %" + step_label + "\n" + step_label + ":\n")
+    local const delta string = g.temporary()
+    local const following string = g.temporary()
+    g.put("  " + delta + " = select i1 " + ascending + ", " + width + " 1, " + width + " -1\n  " + following + " = add " + width + " " + current + ", " + delta + "\n  store " + width + " " + following + ", ptr " + value_address + "\n  br label %" + body_label + "\n" + end_label + ":\n")
+    leave_scope(g, outer)
+}
+
+func emit_dictionary_for(g Generator, parser Parser, value_name int32, position_name int32, body int32, dictionary Value) {
+    g.put("  call void @sarlin_dictionary_begin_iteration(ptr " + dictionary.operand + ")\n")
+    local const counter_address string = g.temporary()
+    g.allocate("  " + counter_address + " = alloca i64\n")
+    g.put("  store i64 0, ptr " + counter_address + "\n")
+    local const condition_label string = g.label("dictionary.for.condition")
+    local const body_label string = g.label("dictionary.for.body")
+    local const increment_label string = g.label("dictionary.for.increment")
+    local const end_label string = g.label("dictionary.for.end")
+    g.put("  br label %" + condition_label + "\n" + condition_label + ":\n")
+    local const counter string = g.temporary()
+    local const length string = g.temporary()
+    local const condition string = g.temporary()
+    g.put("  " + counter + " = load i64, ptr " + counter_address + "\n  " + length + " = call i64 @sarlin_dictionary_length(ptr " + dictionary.operand + ")\n  " + condition + " = icmp ult i64 " + counter + ", " + length + "\n  br i1 " + condition + ", label %" + body_label + ", label %" + end_label + "\n")
+    g.put(body_label + ":\n")
+    local const outer OuterScope = enter_scope(g)
+    bind_dictionary_entry(g, parser.token_text(parser.first_tokens[value_name]), NATIVE.dictionary_values[dictionary.value_type], "sarlin_dictionary_value_at", dictionary.operand, counter)
+    if position_name >= 0 {
+        bind_dictionary_entry(g, parser.token_text(parser.first_tokens[position_name]), NATIVE.dictionary_keys[dictionary.value_type], "sarlin_dictionary_key_at", dictionary.operand, counter)
+    }
+    push_loop(g, increment_label, end_label, outer.managed_count, dictionary.operand, true)
+    g.terminated = false
+    emit_statements(g, parser, body)
+    pop_loop(g)
+    if not g.terminated {
+        g.cleanup_from(outer.managed_count)
+        g.put("  br label %" + increment_label + "\n")
+    }
+    g.put(increment_label + ":\n")
+    local const following string = g.temporary()
+    g.put("  " + following + " = add i64 " + counter + ", 1\n  store i64 " + following + ", ptr " + counter_address + "\n  br label %" + condition_label + "\n")
+    g.put(end_label + ":\n  call void @sarlin_dictionary_end_iteration(ptr " + dictionary.operand + ")\n")
+    g.release_value(dictionary)
+    leave_scope(g, outer)
+}
+
+func bind_dictionary_entry(g Generator, name string, value_type int32, function string, dictionary string, counter string) {
+    local const source string = g.temporary()
+    local const loaded string = g.temporary()
+    local const address string = g.temporary()
+    local const llvm string = NATIVE.llvm(value_type)
+    g.put("  " + source + " = call ptr @" + function + "(ptr " + dictionary + ", i64 " + counter + ")\n  " + loaded + " = load " + llvm + ", ptr " + source + "\n")
+    g.retain_operand(loaded, value_type)
+    g.allocate("  " + address + " = alloca " + llvm + "\n")
+    g.put("  store " + llvm + " " + loaded + ", ptr " + address + "\n")
+    g.set_local(name, address, value_type)
+    if NATIVE.is_managed(value_type) {
+        g.add_managed_local(address, value_type)
+    }
+}

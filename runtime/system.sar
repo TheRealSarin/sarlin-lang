@@ -1,0 +1,405 @@
+## What the 'system' namespace calls: the command line, the environment, other programs,
+## and which system this is.
+
+external symbol func fflush(stream address) int32
+external symbol func getenv(name address) address
+external symbol func setenv(name address, value address, replace int32) int32
+external symbol func _putenv_s(name address, value address) int32
+external symbol func system(command address) int32
+external symbol func getpid() int32
+external symbol func _getpid() int32
+external symbol func nanosleep(wanted address, left address) int32
+external symbol func Sleep(milliseconds uint32)
+external symbol func _NSGetArgc() address
+external symbol func _NSGetArgv() address
+external symbol func _NSGetExecutablePath(path address, length address) int32
+external symbol func GetCommandLineW() address
+external symbol func GetModuleFileNameA(module address, path address, count uint32) uint32
+external symbol func __wasi_args_sizes_get(count address, total address) int32
+external symbol func __wasi_args_get(arguments address, buffer address) int32
+
+func sarlin_text_from_c(text address) address {
+    return sarlin_string_from_bytes(text, strlen(text))
+}
+
+## Adds a text made of these bytes to a list of texts.
+func sarlin_texts_add(result address, data address, length int64) {
+    local const slot address = stack_bytes(16)
+    store_address(slot, 0, sarlin_string_from_bytes(data, length))
+    sarlin_array_add(result, slot)
+}
+
+## The arguments the program was started with, without the program's own name.
+func sarlin_system_arguments() address {
+    local const result address = sarlin_array_new(0, 8, SARLIN_KIND_STRING)
+    if target_is("windows") {
+        sarlin_arguments_split(result, GetCommandLineW())
+    } else if target_is("macos") {
+        sarlin_arguments_macos(result)
+    } else if target_is("wasi") {
+        sarlin_arguments_wasi(result)
+    } else {
+        sarlin_arguments_linux(result)
+    }
+    return result
+}
+
+## /proc/self/cmdline holds the program's name and each argument, each followed by a zero
+## byte. Its length is only known once it is read.
+func sarlin_arguments_linux(result address) {
+    local const stream address = fopen(text_address("/proc/self/cmdline"), text_address("rb"))
+    if stream == null {
+        return
+    }
+    local var capacity int64 = 4096
+    local var length int64 = 0
+    local var data address = sarlin_allocate(capacity)
+    while true {
+        local const count int64 = fread(address_add(data, length), 1, capacity - length, stream)
+        if count == 0 {
+            break
+        }
+        length = length + count
+        if length == capacity {
+            capacity = capacity * 2
+            data = sarlin_reallocate(data, capacity)
+        }
+    }
+    fclose(stream)
+    local var start int64 = 0
+    local var index int64 = 0
+    local var past_name bool = false
+    while index < length {
+        if load_uint8(data, index) == 0 {
+            if past_name {
+                sarlin_texts_add(result, address_add(data, start), index - start)
+            }
+            past_name = true
+            start = index + 1
+        }
+        index = index + 1
+    }
+    free(data)
+}
+
+func sarlin_arguments_macos(result address) {
+    local const count int64 = load_int32(_NSGetArgc(), 0)
+    local const arguments address = load_address(_NSGetArgv(), 0)
+    local var index int64 = 1
+    while index < count {
+        local const text address = load_address(arguments, index * 8)
+        sarlin_texts_add(result, text, strlen(text))
+        index = index + 1
+    }
+}
+
+## Pointers take 4 bytes in the list WASI fills.
+func sarlin_arguments_wasi(result address) {
+    local const count_slot address = stack_bytes(16)
+    local const total_slot address = stack_bytes(16)
+    if __wasi_args_sizes_get(count_slot, total_slot) != 0 {
+        return
+    }
+    local const count int64 = load_uint32(count_slot, 0)
+    local const total int64 = load_uint32(total_slot, 0)
+    local const arguments address = sarlin_allocate(count * 4 + 4)
+    local const buffer address = sarlin_allocate(total + 1)
+    if __wasi_args_get(arguments, buffer) == 0 {
+        local var index int64 = 1
+        while index < count {
+            local const text address = integer_to_address(load_uint32(arguments, index * 4))
+            sarlin_texts_add(result, text, strlen(text))
+            index = index + 1
+        }
+    }
+    free(buffer)
+    free(arguments)
+}
+
+## The code point at a position of UTF-16 text, or 0 at its end. A half of a pair on its
+## own is U+FFFD.
+func sarlin_utf16_point(text address, position int64) uint32 {
+    local const unit uint32 = load_uint16(text, position * 2)
+    if unit < 55296 or unit > 57343 {
+        return unit
+    }
+    if unit <= 56319 {
+        local const low uint32 = load_uint16(text, position * 2 + 2)
+        if low >= 56320 and low <= 57343 {
+            return 65536 + (unit - 55296) * 1024 + (low - 56320)
+        }
+    }
+    return 65533
+}
+
+inline func sarlin_utf16_units(point uint32) int64 {
+    if point >= 65536 {
+        return 2
+    }
+    return 1
+}
+
+## Writes a code point as UTF-8 and returns where the next one goes.
+func sarlin_utf8_store(data address, at int64, point uint32) int64 {
+    if point < 128 {
+        store_uint8(data, at, point)
+        return at + 1
+    }
+    if point < 2048 {
+        store_uint8(data, at, 192 + point / 64)
+        store_uint8(data, at + 1, 128 + point % 64)
+        return at + 2
+    }
+    if point < 65536 {
+        store_uint8(data, at, 224 + point / 4096)
+        store_uint8(data, at + 1, 128 + point / 64 % 64)
+        store_uint8(data, at + 2, 128 + point % 64)
+        return at + 3
+    }
+    store_uint8(data, at, 240 + point / 262144)
+    store_uint8(data, at + 1, 128 + point / 4096 % 64)
+    store_uint8(data, at + 2, 128 + point / 64 % 64)
+    store_uint8(data, at + 3, 128 + point % 64)
+    return at + 4
+}
+
+func sarlin_backslashes(data address, at int64, count int64) int64 {
+    memory_fill(address_add(data, at), 92, count)
+    return at + count
+}
+
+## Splits a Windows command line by the rules of the Microsoft C runtime, leaving out the
+## program's name: the name ends at the first space or tab outside quotes and has no
+## escapes; after it, backslashes escape quotes only, and "" inside quotes is a quote.
+func sarlin_arguments_split(result address, line address) {
+    local var units int64 = 0
+    while load_uint16(line, units * 2) != 0 {
+        units = units + 1
+    }
+    # A unit becomes three bytes at most.
+    local const data address = sarlin_allocate(units * 3 + 4)
+    local var at int64 = 0
+    local var length int64 = 0
+    local var quoted bool = false
+    while at < units {
+        local const unit uint32 = load_uint16(line, at * 2)
+        if (unit == 32 or unit == 9) and not quoted {
+            break
+        }
+        if unit == 34 {
+            quoted = not quoted
+        }
+        at = at + 1
+    }
+    while true {
+        while load_uint16(line, at * 2) == 32 or load_uint16(line, at * 2) == 9 {
+            at = at + 1
+        }
+        if at >= units {
+            break
+        }
+        length = 0
+        quoted = false
+        while at < units {
+            local const point uint32 = sarlin_utf16_point(line, at)
+            if (point == 32 or point == 9) and not quoted {
+                break
+            }
+            if point == 92 {
+                local var count int64 = 0
+                while load_uint16(line, at * 2) == 92 {
+                    count = count + 1
+                    at = at + 1
+                }
+                if load_uint16(line, at * 2) == 34 {
+                    # Before a quote each pair is one backslash, and an odd one makes the
+                    # quote part of the argument.
+                    length = sarlin_backslashes(data, length, count / 2)
+                    if count % 2 == 1 {
+                        length = sarlin_utf8_store(data, length, 34)
+                        at = at + 1
+                    }
+                } else {
+                    length = sarlin_backslashes(data, length, count)
+                }
+            } else if point == 34 {
+                if quoted and load_uint16(line, at * 2 + 2) == 34 {
+                    length = sarlin_utf8_store(data, length, 34)
+                    at = at + 2
+                } else {
+                    quoted = not quoted
+                    at = at + 1
+                }
+            } else {
+                length = sarlin_utf8_store(data, length, point)
+                at = at + sarlin_utf16_units(point)
+            }
+        }
+        sarlin_texts_add(result, data, length)
+    }
+    free(data)
+}
+
+## Runs a command through the system's shell and gives its exit code: 128 and the signal
+## when a signal ended it, and -1 when nothing could be started. What this program has
+## printed is sent first, so it comes before what the command prints.
+func sarlin_system_run(command address) int32 {
+    fflush(null)
+    if target_is("wasi") {
+        return -1
+    } else {
+        local const text address = load_address(command, SARLIN_STRING_DATA)
+        if target_is("windows") {
+            # cmd /c keeps the quotes inside a command only when the whole line is quoted.
+            local const length int64 = load_int64(command, SARLIN_STRING_LENGTH)
+            local const line address = sarlin_allocate(length + 3)
+            store_uint8(line, 0, 34)
+            memory_copy(address_add(line, 1), text, length)
+            store_uint8(line, length + 1, 34)
+            store_uint8(line, length + 2, 0)
+            local const code int32 = system(line)
+            free(line)
+            return code
+        } else {
+            local const status int32 = system(text)
+            if status == -1 {
+                return -1
+            }
+            local const signal_number int32 = bit_and(status, 127)
+            if signal_number != 0 {
+                return 128 + signal_number
+            }
+            return bit_and(status / 256, 255)
+        }
+    }
+}
+
+func sarlin_system_exit(code int32) {
+    exit(code)
+}
+
+## Writes a text as it is to standard error and sends it at once.
+func sarlin_system_error(text address) {
+    local const stream address = sarlin_standard_error()
+    fwrite(load_address(text, SARLIN_STRING_DATA), 1, load_int64(text, SARLIN_STRING_LENGTH), stream)
+    fflush(stream)
+}
+
+## The value of a variable, or "" when it is not set.
+func sarlin_system_environment(name address) address {
+    local const value address = getenv(load_address(name, SARLIN_STRING_DATA))
+    if value == null {
+        return sarlin_string_allocate(0)
+    }
+    return sarlin_text_from_c(value)
+}
+
+func sarlin_system_has_environment(name address) uint8 {
+    if getenv(load_address(name, SARLIN_STRING_DATA)) == null {
+        return 0
+    }
+    return 1
+}
+
+func sarlin_system_set_environment(name address, value address) {
+    local const key address = load_address(name, SARLIN_STRING_DATA)
+    local const text address = load_address(value, SARLIN_STRING_DATA)
+    local var result int32 = 0
+    if target_is("windows") {
+        result = _putenv_s(key, text)
+    } else {
+        result = setenv(key, text, 1)
+    }
+    if result != 0 {
+        sarlin_io_error(text_address("set the environment variable"), name)
+    }
+}
+
+func sarlin_system_platform() address {
+    if target_is("windows") {
+        return sarlin_text_from_c(text_address("windows"))
+    } else if target_is("macos") {
+        return sarlin_text_from_c(text_address("macos"))
+    } else if target_is("wasi") {
+        return sarlin_text_from_c(text_address("wasi"))
+    } else {
+        return sarlin_text_from_c(text_address("linux"))
+    }
+}
+
+func sarlin_system_architecture() address {
+    if target_is("wasi") {
+        return sarlin_text_from_c(text_address("wasm32"))
+    } else if target_is("aarch64") {
+        return sarlin_text_from_c(text_address("aarch64"))
+    } else {
+        return sarlin_text_from_c(text_address("x86_64"))
+    }
+}
+
+## WASI has no processes, so there it is always 1.
+func sarlin_system_process_id() int64 {
+    if target_is("windows") {
+        return _getpid()
+    } else if target_is("wasi") {
+        return 1
+    } else {
+        return getpid()
+    }
+}
+
+func sarlin_system_sleep(milliseconds int64) {
+    if milliseconds <= 0 {
+        return
+    }
+    if target_is("windows") {
+        # Sleep takes 32 bits, and its highest value means forever.
+        local var left int64 = milliseconds
+        while left > 1000000000 {
+            Sleep(1000000000)
+            left = left - 1000000000
+        }
+        Sleep(left)
+    } else {
+        # struct timespec: seconds, then nanoseconds. A signal leaves the rest in it.
+        local const time address = stack_bytes(16)
+        store_int64(time, 0, milliseconds / 1000)
+        store_int64(time, 8, milliseconds % 1000 * 1000000)
+        while nanosleep(time, time) != 0 {
+            if sarlin_errno() != SARLIN_POSIX_INTERRUPTED {
+                break
+            }
+        }
+    }
+}
+
+## The running program's own file with every link followed, or "" when the system does not
+## say, as on WASI.
+func sarlin_system_executable_path() address {
+    if target_is("wasi") {
+        return sarlin_string_allocate(0)
+    } else {
+        local const full address = stack_bytes(4096)
+        local var result address = null
+        if target_is("windows") {
+            local const found address = stack_bytes(4096)
+            local const length uint32 = GetModuleFileNameA(null, found, 4096)
+            if length != 0 and length < 4096 {
+                result = _fullpath(full, found, 4096)
+            }
+        } else if target_is("macos") {
+            local const found address = stack_bytes(4096)
+            local const length address = stack_bytes(16)
+            store_uint32(length, 0, 4096)
+            if _NSGetExecutablePath(found, length) == 0 {
+                result = realpath(found, full)
+            }
+        } else {
+            result = realpath(text_address("/proc/self/exe"), full)
+        }
+        if result == null {
+            return sarlin_string_allocate(0)
+        }
+        return sarlin_text_from_c(full)
+    }
+}

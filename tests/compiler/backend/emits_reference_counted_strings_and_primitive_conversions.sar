@@ -1,0 +1,1 @@
+func describe(value int32) string { return "Value: " + value } func main() { local var message string = describe(42) print(message) message = "Alive: " + true print(message == "Alive: true") }

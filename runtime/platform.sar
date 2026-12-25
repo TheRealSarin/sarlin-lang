@@ -1,0 +1,254 @@
+## What differs between the systems programs run on: constants, where the parts of C
+## structs are, and how errno and the standard streams are reached.
+##
+## Every number here was compared with the system's own C headers by compiling
+## assertions: glibc and musl on x86-64 and ARM64, macOS on both, Windows on both and WASI.
+
+external symbol func __errno_location() address
+external symbol func __error() address
+external symbol func _errno() address
+external symbol func __acrt_iob_func(index uint32) address
+external symbol var __stdoutp address
+external symbol var __stderrp address
+external symbol var stdout address
+external symbol var stderr address
+
+inline func sarlin_errno_address() address {
+    if target_is("windows") {
+        return _errno()
+    }
+    if target_is("macos") {
+        return __error()
+    }
+    return __errno_location()
+}
+
+func sarlin_errno() int32 {
+    return load_int32(sarlin_errno_address(), 0)
+}
+
+func sarlin_set_errno(code int32) {
+    store_int32(sarlin_errno_address(), 0, code)
+}
+
+func sarlin_standard_output() address {
+    if target_is("windows") {
+        return __acrt_iob_func(1)
+    }
+    if target_is("macos") {
+        return __stdoutp
+    }
+    return stdout
+}
+
+func sarlin_standard_error() address {
+    if target_is("windows") {
+        return __acrt_iob_func(2)
+    }
+    if target_is("macos") {
+        return __stderrp
+    }
+    return stderr
+}
+
+## Error codes. WASI numbers them its own way; the others agree.
+
+inline func sarlin_no_entry() int32 {
+    if target_is("wasi") {
+        return 44
+    }
+    return 2
+}
+
+inline func sarlin_not_directory() int32 {
+    if target_is("wasi") {
+        return 54
+    }
+    return 20
+}
+
+inline func sarlin_already_exists() int32 {
+    if target_is("wasi") {
+        return 20
+    }
+    return 17
+}
+
+inline func sarlin_invalid_argument() int32 {
+    if target_is("wasi") {
+        return 28
+    }
+    return 22
+}
+
+inline func sarlin_is_directory() int32 {
+    if target_is("wasi") {
+        return 31
+    }
+    return 21
+}
+
+const SARLIN_POSIX_INTERRUPTED int32 = 4
+const SARLIN_WINDOWS_INTERRUPTED int32 = 10004
+
+## struct stat, and struct _stat64 on Windows, fit in SARLIN_STAT_SIZE everywhere.
+const SARLIN_STAT_SIZE int64 = 256
+const SARLIN_MODE_TYPE uint32 = 61440
+const SARLIN_MODE_DIRECTORY uint32 = 16384
+const SARLIN_MODE_FILE uint32 = 32768
+const SARLIN_MODE_LINK uint32 = 40960
+
+external symbol func stat(path address, status address) int32
+external symbol func stat64(path address, status address) int32
+external symbol func _stat64(path address, status address) int32
+external symbol func lstat(path address, status address) int32
+external symbol func lstat64(path address, status address) int32
+
+## Fills status for a path, following links: 0, or -1 with errno set.
+func sarlin_stat(path address, status address) int32 {
+    if target_is("windows") {
+        return _stat64(path, status)
+    }
+    # On Intel Macs 'stat' is the old call with 32-bit file numbers.
+    if target_is("macos") {
+        if target_is("x86_64") {
+            return stat64(path, status)
+        }
+    }
+    return stat(path, status)
+}
+
+## The same without following a last link. Not for Windows.
+func sarlin_link_stat(path address, status address) int32 {
+    if target_is("macos") {
+        if target_is("x86_64") {
+            return lstat64(path, status)
+        }
+    }
+    return lstat(path, status)
+}
+
+## What kind of file a filled status describes, one of the SARLIN_MODE values.
+func sarlin_stat_type(status address) uint32 {
+    local var mode uint32 = 0
+    if target_is("windows") {
+        mode = load_uint16(status, 6)
+    } else if target_is("macos") {
+        mode = load_uint16(status, 4)
+    } else if target_is("aarch64") {
+        mode = load_uint32(status, 16)
+    } else {
+        mode = load_uint32(status, 24)
+    }
+    return bit_and(mode, SARLIN_MODE_TYPE)
+}
+
+func sarlin_stat_length(status address) uint64 {
+    if target_is("windows") {
+        return load_uint64(status, 24)
+    }
+    if target_is("macos") {
+        return load_uint64(status, 96)
+    }
+    return load_uint64(status, 48)
+}
+
+## Reading a folder. Windows: the size of WIN32_FIND_DATAA and where its name is.
+const SARLIN_FIND_DATA_SIZE int64 = 320
+const SARLIN_FIND_DATA_NAME int64 = 44
+
+## Where the name is in the 64-bit struct dirent of Linux.
+const SARLIN_DIRENT_NAME int64 = 19
+## And in the one of WASI.
+const SARLIN_WASI_DIRENT_NAME int64 = 9
+
+## macOS: open flags O_DIRECTORY and O_CLOEXEC together, and the attributes asked for,
+## ATTR_CMN_RETURNED_ATTRS and ATTR_CMN_NAME.
+const SARLIN_MACOS_OPEN_DIRECTORY int32 = 17825792
+const SARLIN_MACOS_NAME_ATTRIBUTES uint32 = 2147483649
+
+## Sockets.
+const SARLIN_AF_INET int32 = 2
+const SARLIN_SOCK_STREAM int32 = 1
+const SARLIN_IPPROTO_IPV6 int32 = 41
+const SARLIN_MSG_NOSIGNAL int32 = 16384
+const SARLIN_SO_NOSIGPIPE int32 = 4130
+const SARLIN_SO_EXCLUSIVEADDRUSE int32 = -5
+
+inline func sarlin_af_inet6() int32 {
+    if target_is("windows") {
+        return 23
+    }
+    if target_is("macos") {
+        return 30
+    }
+    return 10
+}
+
+inline func sarlin_sol_socket() int32 {
+    if target_is("linux") {
+        return 1
+    }
+    return 65535
+}
+
+inline func sarlin_so_reuseaddr() int32 {
+    if target_is("linux") {
+        return 2
+    }
+    return 4
+}
+
+inline func sarlin_ipv6_v6only() int32 {
+    if target_is("linux") {
+        return 26
+    }
+    return 27
+}
+
+inline func sarlin_somaxconn() int32 {
+    if target_is("windows") {
+        return 2147483647
+    }
+    if target_is("macos") {
+        return 128
+    }
+    return 4096
+}
+
+## struct addrinfo.
+const SARLIN_ADDRINFO_SIZE int64 = 48
+const SARLIN_ADDRINFO_FAMILY int64 = 4
+const SARLIN_ADDRINFO_TYPE int64 = 8
+const SARLIN_ADDRINFO_PROTOCOL int64 = 12
+const SARLIN_ADDRINFO_LENGTH int64 = 16
+const SARLIN_ADDRINFO_NEXT int64 = 40
+
+inline func sarlin_addrinfo_address(info address) address {
+    if target_is("linux") {
+        return load_address(info, 24)
+    }
+    return load_address(info, 32)
+}
+
+const SARLIN_SOCKADDR_PORT int64 = 2
+const SARLIN_SOCKADDR_IN_SIZE int64 = 16
+const SARLIN_SOCKADDR_IN6_SIZE int64 = 28
+const SARLIN_SOCKADDR_STORAGE_SIZE int64 = 128
+
+## macOS keeps a length byte before a family of one byte; the others a family of two.
+inline func sarlin_store_family(socket_address address, family int32, size int64) {
+    if target_is("macos") {
+        store_uint8(socket_address, 0, size)
+        store_uint8(socket_address, 1, family)
+    } else {
+        store_uint16(socket_address, 0, family)
+    }
+}
+
+inline func sarlin_load_family(socket_address address) int32 {
+    if target_is("macos") {
+        return load_uint8(socket_address, 1)
+    }
+    return load_uint16(socket_address, 0)
+}

@@ -1,0 +1,141 @@
+#### Builds the compiler from a Sarlin compiler that already works:
+####
+####     bootstrap <seed> <output>
+####
+#### The seed builds stage 1, stage 1 builds stage 2 and stage 2 builds stage 3. Stages 2
+#### and 3 must be the same executable; stage 3 is written to the output. Run it from the
+#### repository's folder.
+
+func main() {
+    local const arguments string[] = system.arguments()
+    if arguments.length != 2 {
+        stop("usage: bootstrap <seed> <output>")
+    }
+    if not file.exists("sarlin.project") or not file.exists("source/main.sar") {
+        stop("run bootstrap from the repository's folder")
+    }
+    local const seed string = arguments[0]
+    local const output string = arguments[1]
+    if not file.exists(seed) {
+        stop("no compiler at " + seed)
+    }
+    local const parent string = path.parent(output.replace("\\", "/"))
+    if parent.length > 0 and not directory.exists(parent) {
+        directory.ensure(parent)
+    }
+    local const first string = output + ".stage1" + suffix()
+    local const second string = output + ".stage2" + suffix()
+    local const third string = output + ".stage3" + suffix()
+    build(1, path.absolute(seed), first)
+    build(2, path.absolute(first), second)
+    build(3, path.absolute(second), third)
+    local const difference string = compare(file.read_bytes(second), file.read_bytes(third))
+    if difference.length > 0 {
+        stop("stages 2 and 3 differ: " + difference + "\nthey are kept as " + second + " and " + third)
+    }
+    if not file.rename(third, output) {
+        stop("could not write " + output)
+    }
+    file.remove(first)
+    file.remove(second)
+    print("stages 2 and 3 are the same; the compiler is " + output)
+}
+
+func stop(message string) {
+    system.error(message + "\n")
+    system.exit(1)
+}
+
+func suffix() string {
+    if system.platform() == "windows" {
+        return ".exe"
+    }
+    return ""
+}
+
+func quoted(text string) string {
+    if system.platform() == "windows" {
+        return "\"" + text + "\""
+    }
+    return "'" + text.replace("'", "'\\''") + "'"
+}
+
+func build(stage int32, compiler string, output string) {
+    print("building stage " + stage)
+    local const code int32 = system.run(quoted(compiler) + " build . -o " + quoted(output))
+    if code != 0 or not file.exists(output) {
+        stop("stage " + stage + " did not build (exit code " + code + ")")
+    }
+}
+
+## Where two executables differ, or "" when they are the same. The macOS linker puts the
+## paths of its temporary files into the UUID, and the signature covers the page that
+## holds it, so those two parts of a Mach-O file are left out.
+func compare(left uint8[], right uint8[]) string {
+    if left.length != right.length {
+        return "their sizes are " + left.length + " and " + right.length
+    }
+    local const ignored int64[] = ignored_ranges(left)
+    if ignored != ignored_ranges(right) {
+        return "their load commands are not the same"
+    }
+    local var at int64 = 0
+    while at < left.length {
+        if left[at] != right[at] {
+            local var skipped int64 = -1
+            local var index int64 = 0
+            while index < ignored.length {
+                if at >= ignored[index] and at < ignored[index + 1] {
+                    skipped = ignored[index + 1]
+                }
+                index = index + 2
+            }
+            if skipped < 0 {
+                return "the first byte that differs is at " + at
+            }
+            at = skipped
+        } else {
+            at = at + 1
+        }
+    }
+    return ""
+}
+
+## The parts of a Mach-O file to leave out, each as its start and its end.
+func ignored_ranges(bytes uint8[]) int64[] {
+    local var ranges int64[] = []
+    # 0xFEEDFACF opens a 64-bit Mach-O file.
+    if bytes.length < 32 or word(bytes, 0) != 4277009103 {
+        return ranges
+    }
+    local const commands int64 = word(bytes, 16)
+    local var offset int64 = 32
+    local var index int64 = 0
+    while index < commands and offset + 24 <= bytes.length {
+        local const command int64 = word(bytes, offset)
+        if command == 27 {
+            # LC_UUID
+            ranges.add(offset + 8)
+            ranges.add(offset + 24)
+        } else if command == 29 {
+            # LC_CODE_SIGNATURE
+            local const start int64 = word(bytes, offset + 8)
+            ranges.add(start)
+            ranges.add(start + word(bytes, offset + 12))
+        }
+        offset = offset + word(bytes, offset + 4)
+        index = index + 1
+    }
+    return ranges
+}
+
+## Four bytes as a little-endian number.
+func word(bytes uint8[], at int64) int64 {
+    local var value int64 = 0
+    local var index int64 = 3
+    while index >= 0 {
+        value = value * 256 + bytes[at + index]
+        index = index - 1
+    }
+    return value
+}

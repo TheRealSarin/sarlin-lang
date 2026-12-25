@@ -1,0 +1,6 @@
+test: duplicate_copies_composed_define_fields
+build: ok
+exit: 0
+stdout:
+|["sword"]
+|["sword", "shield"]

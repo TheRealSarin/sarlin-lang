@@ -1,0 +1,5 @@
+external C "c_headers/defines.h"
+
+func main() {
+    print(NOT_A_VALUE)
+}

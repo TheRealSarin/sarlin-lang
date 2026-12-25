@@ -1,0 +1,27 @@
+func main() {
+    local var rows string[][] = CSV.parse("42,-7,3.5,1e3")
+    local var score int32 = rows[0][0].to_int32()
+    local var change int8 = rows[0][1].to_int8()
+    local var ratio float32 = rows[0][2].to_float32()
+    local var scale float64 = rows[0][3].to_float64()
+    print(score + 1)
+    print(change)
+    print(ratio)
+    print(scale)
+
+    print("255".to_uint8())
+    print("-128".to_int8())
+    print("127".to_int8())
+    print("65535".to_uint16())
+    print("-9223372036854775808".to_int64())
+    print("9223372036854775807".to_int64())
+    print("18446744073709551615".to_uint64())
+    print("0".to_uint32())
+    print("-0".to_int32())
+    print("-2.5e-1".to_float64())
+    print("0012".to_int32())
+
+    local var text string = "  15  "
+    print(text.trim().to_int32() * 2)
+    print(("1" + "2").to_int32())
+}

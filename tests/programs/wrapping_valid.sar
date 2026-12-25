@@ -1,0 +1,38 @@
+#### wrapping(...) lets the integer arithmetic inside it wrap instead of stopping the program,
+#### which is what hashes, checksums and random number generators are built on.
+
+func next(state uint64) uint64 {
+    return wrapping(state * 1664525 + 1013904223)
+}
+
+func hash(text string) uint32 {
+    local var value uint32 = 5381
+    for byte in text.to_bytes() {
+        value = wrapping(value * 33 + byte)
+    }
+    return value
+}
+
+func main() {
+    local var state uint64 = 18446744073709551615
+    print(wrapping(state + 1))
+
+    local var small uint8 = 255
+    print(wrapping(small + 1))
+    print(wrapping(-small))
+
+    local var low int8 = -128
+    print(wrapping(low - 1))
+
+    local var seed uint64 = 1
+    local var round int32 = 0
+    while round < 8 {
+        seed = next(seed)
+        round = round + 1
+    }
+    print(seed)
+    print(hash("the quick brown fox jumps over the lazy dog"))
+
+    small = 255
+    small = small + 1
+}

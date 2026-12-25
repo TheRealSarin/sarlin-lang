@@ -1,0 +1,10 @@
+define Value { var amount int32 = 0 const enabled bool = true }
+define Other { var amount int32 = 0 }
+class Container [Value as Data Value as Data { missing = 1 } Missing Other { amount = 1 amount = 2 } Value { enabled = false amount = 3 }] {
+    var other int32 = 0
+}
+class Named [Value as Other] { var value int32 = 0 func value_of() int32 { return 0 } }
+class Clash [Value] { var value int32 = 0 }
+define HealthComponent { var points int32 = 0 }
+class Snake [HealthComponent as _Main__Health_ HealthComponent as main_health] {}
+func main() {}

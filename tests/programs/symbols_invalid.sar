@@ -1,0 +1,4 @@
+func main() {
+    var result int32 = add(5, 10)
+    print(missing)
+}

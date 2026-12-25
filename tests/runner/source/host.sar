@@ -1,0 +1,26 @@
+#### Commands, and the names of this system, for the tests.
+
+func on_windows() bool {
+    return system.platform() == "windows"
+}
+
+func join_path(folder string, name string) string {
+    if on_windows() {
+        return folder + "\\" + name.replace("/", "\\")
+    }
+    return folder + "/" + name
+}
+
+func program_name(name string) string {
+    if on_windows() {
+        return name + ".exe"
+    }
+    return name
+}
+
+func null_file() string {
+    if on_windows() {
+        return "NUL"
+    }
+    return "/dev/null"
+}

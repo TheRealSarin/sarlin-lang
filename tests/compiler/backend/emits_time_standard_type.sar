@@ -1,0 +1,1 @@
+func main() { local var timer Time = Time.countdown(01:30:00:000) timer.start() while timer { timer.stop() } print(timer.finished) print(timer.remaining) print(Time.get_local("HH:MIN:SS")) }

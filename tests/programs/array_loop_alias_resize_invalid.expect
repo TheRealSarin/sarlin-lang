@@ -1,0 +1,6 @@
+test: resizing_an_array_through_a_call_while_looping_stops_the_program
+build: ok
+exit: nonzero
+error: cannot change an array's size while looping through it
+stdout:
+|10

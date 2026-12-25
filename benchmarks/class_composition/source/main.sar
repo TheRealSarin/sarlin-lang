@@ -1,0 +1,68 @@
+#### Sarlin class and define composition benchmark.
+
+define Position {
+    var x int64 = 0
+    var y int64 = 0
+
+    func move(change_x int64, change_y int64) {
+        x = x + change_x
+        y = y + change_y
+    }
+}
+
+define Velocity {
+    var x int64 = 3
+    var y int64 = 7
+}
+
+define Motion [
+    Position
+    Velocity
+] {
+    func step() {
+        position.move(velocity.x, velocity.y)
+    }
+}
+
+class Entity [
+    Motion
+] {
+    var energy int64 = 100
+
+    func update() {
+        motion.step()
+        if energy > 0 {
+            energy = energy - 1
+        } else {
+            energy = 100
+        }
+    }
+
+    func total() int64 {
+        return motion.position.x + motion.position.y + energy
+    }
+}
+
+func main() {
+    local var entities Entity[] = []
+    local var created int64 = 0
+
+    while created < 2000 {
+        entities.add(Entity.new())
+        created = created + 1
+    }
+
+    local var round int64 = 0
+    while round < 2000 {
+        for entity in entities {
+            entity.update()
+        }
+        round = round + 1
+    }
+
+    local var checksum int64 = 0
+    for entity in entities {
+        checksum = checksum + entity.total()
+    }
+    print(checksum)
+}

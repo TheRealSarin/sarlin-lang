@@ -1,0 +1,4 @@
+test: method_block_locals_cannot_shadow_outer_names
+check: fails
+message: name 'step' is already declared in an outer scope
+message: name 'size' is already declared in an outer scope

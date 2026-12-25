@@ -1,0 +1,8 @@
+test: evaluates_managed_assignment_values_before_releasing_destinations
+check: ok
+section: define i32 @main
+after: @sarlin_string_concat(
+ir: getelementptr inbounds i8
+section: define i32 @main
+after: call ptr @grow(
+ir: @sarlin_array_index_error(

@@ -1,0 +1,6 @@
+test: emits_random_standard_functions
+check: ok
+ir: call void @sarlin_random_seed(i64 7)
+ir: call i64 @sarlin_random_signed(
+ir: call i64 @sarlin_random_unsigned(i64 0, i64 65535)
+ir: call double @sarlin_random_float(

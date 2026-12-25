@@ -1,0 +1,3 @@
+name: benchmark
+entry: source/main.sar
+language: 1

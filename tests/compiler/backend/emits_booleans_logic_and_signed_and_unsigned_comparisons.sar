@@ -1,0 +1,1 @@
+func signed(value int32) bool { return value > 0 } func unsigned(value uint32) bool { return value > 0 } func main() { local var ready bool = true print(signed(1) and ready) print(unsigned(1)) print(not false) }

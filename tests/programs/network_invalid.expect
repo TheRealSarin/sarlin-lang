@@ -1,0 +1,15 @@
+test: network_values_reject_misuse_and_reserved_names
+build: fails
+error: Server has no member named 'send'
+error: Connection has no member named 'accept'
+error: Connection has no member named 'port'
+error: cannot assign to constant 'port'
+error: Connection has no member named 'missing'
+error: Connection cannot be printed directly
+error: Server cannot be printed directly
+error: expected 'Connection', found 'Server'
+error: expected 'int32', found 'Server'
+error: 'null' can only be used with class types, found 'string'
+error: JSON does not support values of type 'Connection'
+error: function 'connect' expects 2 argument(s), but 1 were provided
+error: Network has no function named 'shutdown'

@@ -1,0 +1,24 @@
+## Names a program declares that are a letter away from C library names, such as calls
+## and calloc, stay the program's own when it imports the header that has the C ones.
+external C "stdlib.h"
+
+class Tally {
+    var calls int64[] = []
+    var frees int64 = 0
+
+    func mallocs() int64 {
+        return calls.length + frees
+    }
+}
+
+func main() {
+    local var tally Tally = Tally.new()
+    tally.calls.add(4)
+    tally.calls.add(5)
+    tally.frees = 3
+    for call in tally.calls {
+        print(call)
+    }
+    print(tally.mallocs())
+    print(abs(-7))
+}

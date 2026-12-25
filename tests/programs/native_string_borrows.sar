@@ -1,0 +1,46 @@
+#### Local strings read without retaining stay valid when stored, appended to themselves or used as keys.
+
+class Label {
+    var text string = ""
+}
+
+func shout(word string) string {
+    return word + "!"
+}
+
+func main() {
+    local var text string = "ab"
+    text = text + text
+    text = text + "c" + text
+    print(text)
+
+    local var key string = "k" + "ey"
+    local var counts dictionary[string, int64] = [key: 1]
+    counts[key] = counts.get(key, 0) + 1
+    local var other string = "ot" + "her"
+    counts[other] = 5
+    print(counts)
+
+    local var words string[] = []
+    local var word string = "w" + "ord"
+    words.add(word)
+    words.add(word)
+    words.insert(0, word)
+    print(words)
+
+    local var label Label = Label.new(text: word)
+    label.text = word + word
+    print(label.text)
+    print(shout(word))
+
+    local var round int64 = 0
+    local var built string = ""
+    while round < 3 {
+        local var piece string = "p" + round
+        built = built + piece
+        words.add(piece)
+        round = round + 1
+    }
+    print(built)
+    print(words)
+}

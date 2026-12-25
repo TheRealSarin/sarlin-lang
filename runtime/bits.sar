@@ -1,0 +1,12 @@
+## What the bit functions of the language report.
+
+never func sarlin_shift_error(amount int64, bits int64) {
+    sarlin_error_text(text_address("error: a shift by "))
+    sarlin_error_signed(amount)
+    sarlin_error_text(text_address(" is outside the 0 to "))
+    sarlin_error_signed(bits - 1)
+    sarlin_error_text(text_address(" places a "))
+    sarlin_error_signed(bits)
+    sarlin_error_text(text_address("-bit integer can be shifted by"))
+    sarlin_error_end()
+}

@@ -1,0 +1,10 @@
+test: program_arrays_valid
+build: ok
+exit: 0
+stdout:
+|99
+|[99, 3, 30]
+|[1, 2, 3]
+|2
+|[[1, 2], [3]]
+|["Bob", "Alice"]

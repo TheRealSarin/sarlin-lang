@@ -1,0 +1,7 @@
+test: emits_time_standard_type
+check: ok
+ir: call ptr @sarlin_time_countdown(i64 5400000)
+ir: call void @sarlin_time_start
+ir: call i8 @sarlin_time_running
+ir: call i64 @sarlin_time_remaining
+ir: call ptr @sarlin_time_get_local

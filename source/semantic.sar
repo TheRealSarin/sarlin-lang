@@ -1,0 +1,439 @@
+## Checks names and calls across the program: a main
+## function, duplicate functions and globals, names used before they exist, calls with
+## the wrong number of arguments, assignments to constants and parameters, and changes
+## to arrays that are being looped over or are read-only. Class and define functions
+## are checked by the components stage instead.
+
+## What a name stands for.
+const VALUE_VARIABLE uint8 = 0
+const VALUE_CONSTANT uint8 = 1
+const VALUE_PARAMETER uint8 = 2
+const VALUE_CALLABLE uint8 = 3
+const VALUE_SIGNAL uint8 = 4
+## The kind of a name that is not declared anywhere.
+const VALUE_NONE int64 = -1
+
+## Built-in functions that take a fixed number of arguments, and that number.
+var FIXED_BUILT_INS dictionary[string, int64] = ["absolute": 1 "round": 1 "round_up": 1 "round_down": 1 "square_root": 1 "wrapping": 1 "minimum": 2 "maximum": 2 "power": 2 "bit_and": 2 "bit_or": 2 "bit_xor": 2 "bit_not": 1 "shift_left": 2 "shift_right": 2 "count_leading_zeros": 1 "count_trailing_zeros": 1]
+## The types random_ can be followed by, as in random_int32.
+var NUMERIC_TYPE_NAMES string[] = ["int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64"]
+## Array and dictionary functions that change how many values a collection holds.
+var SIZE_CHANGES string[] = ["add", "insert", "remove_at", "remove", "clear"]
+
+class SemanticCheck {
+    var diagnostics Diagnostic[] = []
+
+    ## Top-level items by kind, in source order.
+    var function_nodes int32[] = []
+    var external_nodes int32[] = []
+    var callable_nodes int32[] = []
+    var global_nodes int32[] = []
+    var signal_nodes int32[] = []
+
+    ## Each function, external function and callable, with how many arguments it takes.
+    var functions dictionary[string, int64] = []
+    ## Functions imported from C that take more arguments than they name.
+    var variadic dictionary[string, bool] = []
+    ## Each global, callable and signal, with what it stands for.
+    var globals dictionary[string, uint8] = []
+    var signal_names dictionary[string, bool] = []
+    ## Class and define names, which may be used as values.
+    var type_names dictionary[string, bool] = []
+    ## The arrays the loops around the current statement are going through.
+    var iterated_arrays string[] = []
+
+    func check(parser Parser) {
+        for item in parser.children(parser.root) {
+            local const kind uint8 = parser.kinds[item]
+            if kind == NODE_FUNCTION {
+                function_nodes.add(item)
+            } else if kind == NODE_EXTERNAL {
+                external_nodes.add(item)
+            } else if kind == NODE_CALLABLE {
+                callable_nodes.add(item)
+            } else if kind == NODE_VAR or kind == NODE_CONST {
+                global_nodes.add(item)
+            } else if kind == NODE_SIGNAL {
+                signal_nodes.add(item)
+                signal_names[parser.name_of(item)] = true
+            } else if kind == NODE_CLASS or kind == NODE_DEFINE {
+                type_names[parser.name_of(item)] = true
+            }
+        }
+        collect_functions(parser)
+        collect_globals(parser)
+        if not functions.contains("main") {
+            error(parser, "executable program requires a 'main' function", parser.root)
+        }
+        check_global_initializers(parser)
+        for function in function_nodes {
+            check_function(parser, function)
+        }
+    }
+
+    func error(parser Parser, message string, node int32) {
+        diagnostics.add(Diagnostic.new(message: message start_byte: parser.start_byte(node) end_byte: parser.end_byte(node)))
+    }
+
+    func collect_functions(parser Parser) {
+        for foreign in external_nodes {
+            local const name string = parser.name_of(foreign)
+            if name.starts_with("sarlin_") and not is_imported_function(name) {
+                error(parser, "external function name '" + name + "' is reserved for the Sarlin runtime", parser.child_of_kind(foreign, NODE_NAME))
+            }
+        }
+        local var declared int32[] = function_nodes.duplicate()
+        for foreign in external_nodes {
+            declared.add(foreign)
+        }
+        for function in declared {
+            local const name string = parser.name_of(function)
+            if functions.contains(name) {
+                error(parser, "function '" + name + "' is already declared", parser.child_of_kind(function, NODE_NAME))
+                continue
+            }
+            functions[name] = parameter_count(parser, function)
+            if is_variadic_import(name) {
+                variadic[name] = true
+            }
+        }
+        for shortcut in callable_nodes {
+            local const names int32[] = parser.children(shortcut)
+            local const callable_name string = parser.token_text(parser.first_tokens[names[0]])
+            local const function_name string = parser.token_text(parser.first_tokens[names[1]])
+            if not functions.contains(function_name) {
+                error(parser, "function '" + function_name + "' was not found", names[1])
+                continue
+            }
+            local const count int64 = functions[function_name]
+            local const taken bool = functions.contains(callable_name)
+            functions[callable_name] = count
+            if variadic.contains(function_name) {
+                variadic[callable_name] = true
+            } else if variadic.contains(callable_name) {
+                variadic.remove(callable_name)
+            }
+            if taken {
+                error(parser, "name '" + callable_name + "' is already declared", names[0])
+            }
+        }
+    }
+
+    func collect_globals(parser Parser) {
+        for global in global_nodes {
+            local const name string = parser.declared_name(global)
+            if globals.contains(name) or functions.contains(name) {
+                error(parser, "global name '" + name + "' is already declared", global)
+                continue
+            }
+            globals[name] = declared_kind(parser, global)
+        }
+        for shortcut in callable_nodes {
+            globals[parser.name_of(shortcut)] = VALUE_CALLABLE
+        }
+        for signal_node in signal_nodes {
+            local const name string = parser.name_of(signal_node)
+            if globals.contains(name) or functions.contains(name) {
+                error(parser, "name '" + name + "' is already declared", parser.child_of_kind(signal_node, NODE_NAME))
+            } else {
+                globals[name] = VALUE_SIGNAL
+            }
+        }
+    }
+
+    ## Each global's initializer may only use the globals declared before it.
+    func check_global_initializers(parser Parser) {
+        local var initialized dictionary[string, uint8] = []
+        local const no_locals dictionary[string, uint8] = []
+        for global in global_nodes {
+            local const parts int32[] = parser.children(global)
+            check_expression(parser, parts[parts.length - 1], no_locals, initialized, true)
+            initialized[parser.declared_name(global)] = declared_kind(parser, global)
+        }
+    }
+
+    func check_function(parser Parser, function int32) {
+        local var locals dictionary[string, uint8] = []
+        local const visible dictionary[string, uint8] = globals.duplicate()
+        local var body int32 = -1
+        for part in parser.children(function) {
+            local const kind uint8 = parser.kinds[part]
+            if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
+                declare_local(parser, locals, parser.declared_name(part), part, VALUE_PARAMETER)
+            } else if kind == NODE_BLOCK {
+                body = part
+            }
+        }
+        check_block(parser, body, locals, visible)
+    }
+
+    func check_block(parser Parser, block int32, locals dictionary[string, uint8], visible dictionary[string, uint8]) {
+        for statement in parser.children(block) {
+            check_statement(parser, statement, locals, visible)
+        }
+    }
+
+    func check_statement(parser Parser, statement int32, locals dictionary[string, uint8], visible dictionary[string, uint8]) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_ASSIGN {
+            check_expression(parser, parts[1], locals, visible, false)
+            check_assignment(parser, parser.token_text(parser.first_tokens[parts[0]]), parts[0], locals)
+        } else if kind == NODE_ASSIGN_MEMBER {
+            check_expression(parser, parts[0], locals, visible, false)
+            check_expression(parser, parts[1], locals, visible, false)
+            local const root int32 = indexed_root(parser, parts[0])
+            if root >= 0 {
+                local const name string = parser.token_text(parser.first_tokens[root])
+                if kind_of(locals, name) == VALUE_CONSTANT {
+                    error(parser, "cannot change read-only collection '" + name + "'", root)
+                }
+            }
+        } else if kind == NODE_VAR or kind == NODE_CONST {
+            check_expression(parser, parts[parts.length - 1], locals, visible, false)
+            declare_local(parser, locals, parser.declared_name(statement), statement, declared_kind(parser, statement))
+        } else if kind == NODE_CALLABLE {
+            declare_local(parser, locals, parser.token_text(parser.first_tokens[parts[0]]), parts[0], VALUE_CALLABLE)
+            local const function_name string = parser.token_text(parser.first_tokens[parts[1]])
+            if not functions.contains(function_name) {
+                error(parser, "function '" + function_name + "' was not found", parts[1])
+            }
+        } else if kind == NODE_EMIT {
+            local var index int64 = 1
+            while index < parts.length {
+                check_expression(parser, parts[index], locals, visible, false)
+                index = index + 1
+            }
+            local const signal_name string = parser.token_text(parser.first_tokens[parts[0]])
+            if not signal_names.contains(signal_name) {
+                error(parser, "signal '" + signal_name + "' was not found", parts[0])
+            }
+        } else if kind == NODE_IF {
+            check_expression(parser, parts[0], locals, visible, false)
+            local var then_locals dictionary[string, uint8] = locals.duplicate()
+            check_block(parser, parts[1], then_locals, visible)
+            if parts.length > 2 {
+                local var else_locals dictionary[string, uint8] = locals.duplicate()
+                if parser.kinds[parts[2]] == NODE_IF {
+                    check_statement(parser, parts[2], else_locals, visible)
+                } else {
+                    check_block(parser, parts[2], else_locals, visible)
+                }
+            }
+        } else if kind == NODE_WHILE {
+            check_expression(parser, parts[0], locals, visible, false)
+            local var loop_locals dictionary[string, uint8] = locals.duplicate()
+            check_block(parser, parts[1], loop_locals, visible)
+        } else if kind == NODE_FOR {
+            check_for(parser, parts, locals, visible)
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                check_expression(parser, parts[0], locals, visible, false)
+            }
+        } else if kind == NODE_TOGETHER {
+            for run_line in parts {
+                local const line_parts int32[] = parser.children(run_line)
+                check_expression(parser, line_parts[line_parts.length - 1], locals, visible, false)
+                if parser.kinds[line_parts[0]] == NODE_NAME {
+                    check_assignment(parser, parser.token_text(parser.first_tokens[line_parts[0]]), line_parts[0], locals)
+                }
+            }
+        } else if kind != NODE_BREAK and kind != NODE_CONTINUE {
+            check_expression(parser, statement, locals, visible, false)
+        }
+    }
+
+    ## A for loop: NAME, NAME? (the position), the array, a range's end?, then the body.
+    func check_for(parser Parser, parts int32[], locals dictionary[string, uint8], visible dictionary[string, uint8]) {
+        local var at int64 = 1
+        if parser.kinds[parts[1]] == NODE_NAME {
+            at = 2
+        }
+        check_expression(parser, parts[at], locals, visible, false)
+        if at + 2 < parts.length {
+            check_expression(parser, parts[at + 1], locals, visible, false)
+        }
+        local var loop_locals dictionary[string, uint8] = locals.duplicate()
+        declare_local(parser, loop_locals, parser.token_text(parser.first_tokens[parts[0]]), parts[0], VALUE_CONSTANT)
+        if at == 2 {
+            declare_local(parser, loop_locals, parser.token_text(parser.first_tokens[parts[1]]), parts[1], VALUE_CONSTANT)
+        }
+        local const root int32 = indexed_root(parser, parts[at])
+        if root >= 0 {
+            iterated_arrays.add(parser.token_text(parser.first_tokens[root]))
+        }
+        check_block(parser, parts[parts.length - 1], loop_locals, visible)
+        if root >= 0 {
+            iterated_arrays.remove_at(iterated_arrays.length - 1)
+        }
+    }
+
+    func declare_local(parser Parser, locals dictionary[string, uint8], name string, node int32, kind uint8) {
+        if locals.contains(name) {
+            error(parser, "name '" + name + "' is already declared in this scope", node)
+        } else if globals.contains(name) {
+            error(parser, "name '" + name + "' is already declared in an outer scope", node)
+        } else {
+            locals[name] = kind
+        }
+    }
+
+    func check_assignment(parser Parser, target string, node int32, locals dictionary[string, uint8]) {
+        local const kind int64 = kind_of(locals, target)
+        if kind == VALUE_CONSTANT {
+            error(parser, "cannot assign to constant '" + target + "'", node)
+        } else if kind == VALUE_PARAMETER {
+            error(parser, "assignment to parameter '" + target + "' is not supported until parameter mutability is defined", node)
+        } else if kind == VALUE_NONE {
+            error(parser, "name '" + target + "' is not defined in this scope", node)
+        }
+    }
+
+    ## What a name stands for, looked up in the locals and then in every global.
+    func kind_of(locals dictionary[string, uint8], name string) int64 {
+        if locals.contains(name) {
+            return locals[name]
+        }
+        if globals.contains(name) {
+            return globals[name]
+        }
+        return VALUE_NONE
+    }
+
+    func check_expression(parser Parser, expression int32, locals dictionary[string, uint8], visible dictionary[string, uint8], in_global_initializer bool) {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_IDENTIFIER {
+            check_identifier(parser, expression, locals, visible, in_global_initializer)
+        } else if kind == NODE_CALL {
+            check_call(parser, expression, locals, visible, in_global_initializer)
+        } else if kind == NODE_RUN {
+            check_call(parser, parser.child_of_kind(expression, NODE_CALL), locals, visible, in_global_initializer)
+        } else if kind == NODE_MEMBER {
+            check_expression(parser, parser.children(expression)[0], locals, visible, in_global_initializer)
+        } else if kind == NODE_DICTIONARY {
+            for entry in parser.children(expression) {
+                for part in parser.children(entry) {
+                    check_expression(parser, part, locals, visible, in_global_initializer)
+                }
+            }
+        } else if kind == NODE_ARRAY or kind == NODE_INDEX or kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parser.children(expression) {
+                check_expression(parser, part, locals, visible, in_global_initializer)
+            }
+        }
+    }
+
+    func check_identifier(parser Parser, identifier int32, locals dictionary[string, uint8], visible dictionary[string, uint8], in_global_initializer bool) {
+        local const name string = parser.token_text(parser.first_tokens[identifier])
+        if locals.contains(name) or visible.contains(name) or functions.contains(name) or STANDARD_NAMESPACES.contains(name) or type_names.contains(name) {
+            return
+        }
+        if in_global_initializer and globals.contains(name) {
+            error(parser, "global '" + name + "' cannot be used before it is initialized", identifier)
+        } else {
+            error(parser, "name '" + name + "' is not defined in this scope", identifier)
+        }
+    }
+
+    ## A call's positional arguments, then its callee: built-in and declared functions
+    ## must be given as many arguments as they take.
+    func check_call(parser Parser, call int32, locals dictionary[string, uint8], visible dictionary[string, uint8], in_global_initializer bool) {
+        local const parts int32[] = parser.children(call)
+        local var arguments int64 = 0
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] != NODE_NAMED {
+                check_expression(parser, parts[index], locals, visible, in_global_initializer)
+                arguments = arguments + 1
+            }
+            index = index + 1
+        }
+        local const callee int32 = parts[0]
+        local const callee_kind uint8 = parser.kinds[callee]
+        if callee_kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if name == "print" or (name == "write" and not locals.contains("write") and not functions.contains("write")) or name == "random_seed" {
+                if arguments != 1 {
+                    wrong_count(parser, name, "1", arguments, call)
+                }
+            } else if is_random_function(name) {
+                if arguments != 0 and arguments != 2 {
+                    wrong_count(parser, name, "0 or 2", arguments, call)
+                }
+            } else if FIXED_BUILT_INS.contains(name) {
+                if arguments != FIXED_BUILT_INS[name] {
+                    wrong_count(parser, name, "" + FIXED_BUILT_INS[name], arguments, call)
+                }
+            } else if locals.contains(name) {
+                return
+            } else if visible.contains(name) and (visible[name] == VALUE_VARIABLE or visible[name] == VALUE_CONSTANT) {
+                return
+            } else if not functions.contains(name) {
+                error(parser, "unknown function '" + name + "'", call)
+            } else if functions[name] != arguments and not (variadic.contains(name) and arguments >= functions[name]) {
+                wrong_count(parser, name, "" + functions[name], arguments, call)
+            }
+        } else if callee_kind == NODE_MEMBER {
+            local const member_parts int32[] = parser.children(callee)
+            check_expression(parser, member_parts[0], locals, visible, in_global_initializer)
+            local const member string = parser.token_text(parser.first_tokens[member_parts[1]])
+            local const root int32 = indexed_root(parser, member_parts[0])
+            if SIZE_CHANGES.contains(member) and root >= 0 {
+                local const name string = parser.token_text(parser.first_tokens[root])
+                if iterated_arrays.contains(name) {
+                    error(parser, "cannot change the size of array '" + name + "' while looping through it", root)
+                }
+                if kind_of(locals, name) == VALUE_CONSTANT {
+                    error(parser, "cannot change read-only collection '" + name + "'", root)
+                }
+            }
+        } else if callee_kind == NODE_INDEX or callee_kind == NODE_CALL {
+            check_expression(parser, callee, locals, visible, in_global_initializer)
+        } else {
+            error(parser, "expression cannot be called", call)
+        }
+    }
+
+    func wrong_count(parser Parser, name string, expected string, arguments int64, call int32) {
+        error(parser, "function '" + name + "' expects " + expected + " argument(s), but " + arguments + " were provided", call)
+    }
+}
+
+## How many parameters a function or external function takes.
+func parameter_count(parser Parser, function int32) int64 {
+    local var count int64 = 0
+    for part in parser.children(function) {
+        if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+## Whether a declaration makes a variable or a constant.
+func declared_kind(parser Parser, declaration int32) uint8 {
+    if parser.kinds[declaration] == NODE_VAR {
+        return VALUE_VARIABLE
+    }
+    return VALUE_CONSTANT
+}
+
+## The variable an index expression starts from, such as grid in grid[1][2], or -1 when
+## it does not start from a variable.
+func indexed_root(parser Parser, expression int32) int32 {
+    if parser.kinds[expression] == NODE_INDEX {
+        return indexed_root(parser, parser.children(expression)[0])
+    }
+    if parser.kinds[expression] == NODE_IDENTIFIER {
+        return expression
+    }
+    return -1
+}
+
+## Whether a name is random_ followed by a numeric type, such as random_int32.
+func is_random_function(name string) bool {
+    if not name.starts_with("random_") {
+        return false
+    }
+    return NUMERIC_TYPE_NAMES.contains(slice_bytes(name.to_bytes(), 7, name.length).to_text())
+}

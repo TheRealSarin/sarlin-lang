@@ -1,0 +1,10 @@
+test: emits_json_and_csv_standard_functions_with_type_descriptors
+check: ok
+ir: call ptr @sarlin_json_stringify
+ir: call void @sarlin_json_parse
+ir: call ptr @sarlin_csv_stringify
+ir: call ptr @sarlin_csv_parse
+ir: private constant %SarlinTypeDescriptor
+ir: i8 14, i64 8
+ir: i8 11, i64 8
+ir: i8 3, i64 4

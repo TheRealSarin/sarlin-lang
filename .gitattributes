@@ -1,0 +1,4 @@
+* text=auto eol=lf
+tests/contribution/cases/** -text
+*.png binary
+benchmarks/*/compare/** linguist-vendored

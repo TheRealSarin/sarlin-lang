@@ -1,0 +1,9 @@
+#### An unsigned number cannot go below zero.
+
+func main() {
+    local var remaining uint64 = 3
+    remaining = remaining - 3
+    print(remaining)
+    remaining = remaining - 1
+    print(remaining)
+}

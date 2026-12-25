@@ -1,0 +1,27 @@
+func main() {
+    local var numbers dictionary[int32, string] = [
+        1: "one"
+        2: "two"
+        3: "three"
+        4: "four"
+        5: "five"
+        6: "six"
+        7: "seven"
+        8: "eight"
+        9: "nine"
+    ]
+    print(numbers[7])
+    print(numbers.remove(4))
+    numbers[10] = "ten"
+    print(numbers.contains(4))
+    print(numbers[10])
+
+    local var states dictionary[bool, int32] = [true: 1 false: 0]
+    print(states[true])
+
+    local var large dictionary[uint64, int32] = [18446744073709551615: 64]
+    print(large[18446744073709551615])
+
+    local var copy dictionary[int32, string] = numbers.duplicate()
+    print(copy == numbers)
+}

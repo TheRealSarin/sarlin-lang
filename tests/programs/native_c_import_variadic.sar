@@ -1,0 +1,16 @@
+external C "c_headers/variadic.h"
+
+func main() {
+    print(sum_ints(3, 10, 20, 12))
+    print(sum_ints(0))
+    print(mean(2, 1.0, 2.0))
+    local var half float32 = 0.5
+    print(mean(1, half))
+    print(tag_id(1, Tag.new(id: 9)))
+    printf("%s has %d lives and %.1f%% health, ready=%d\n", "Sarlin", 3, 99.5, true)
+    fflush(null)
+    local var buffer uint8[] = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    local var written int32 = snprintf(buffer, 16, "score %u", 4000000000)
+    print(written)
+    print(buffer[6])
+}

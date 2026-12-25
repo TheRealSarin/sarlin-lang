@@ -1,0 +1,10 @@
+#### Deterministic generator, so every run indexes the same words.
+
+define Random {
+    var seed int64 = 12345
+
+    func next(limit int64) int64 {
+        seed = (seed * 1103515245 + 12345) % 2147483648
+        return seed / 65536 % limit
+    }
+}

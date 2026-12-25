@@ -1,0 +1,161 @@
+## The built-in functions of text and of TextBuilder.
+
+func string_call(g Generator, parser Parser, name string, arguments int32[], text Value) Value {
+    local const string_type int32 = NATIVE.from_name("string")
+    if name == "contains" or name == "starts_with" or name == "ends_with" {
+        local const argument Value = emit_expression(g, parser, arguments[0], string_type)
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_string_" + name + "(ptr " + text.operand + ", ptr " + argument.operand + ")\n")
+        g.release_value(argument)
+        g.release_value(text)
+        return truncated_bool(g, raw)
+    }
+    if name.starts_with("to_") and NUMERIC_TYPE_NAMES.contains(slice_bytes(name.to_bytes(), 3, name.length).to_text()) {
+        local const value_type int32 = NATIVE.from_name(slice_bytes(name.to_bytes(), 3, name.length).to_text())
+        local var function string = "unsigned"
+        local var wide_name string = "uint64"
+        if NATIVE.floating[value_type] {
+            function = "float"
+            wide_name = "float64"
+        } else if NATIVE.signed[value_type] {
+            function = "signed"
+            wide_name = "int64"
+        }
+        local const wide int32 = NATIVE.from_name(wide_name)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call " + NATIVE.llvm(wide) + " @sarlin_string_to_" + function + "(ptr " + text.operand + ", i32 " + NATIVE.bits[value_type] + ")\n")
+        g.release_value(text)
+        # The runtime checks the parsed number against the type's bits.
+        return reinterpret_numeric(g, Value.new(operand: result value_type: wide), value_type)
+    }
+    if name == "to_upper" or name == "to_lower" or name == "trim" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_string_" + name + "(ptr " + text.operand + ")\n")
+        g.release_value(text)
+        return Value.new(operand: result value_type: string_type)
+    }
+    if name == "replace" {
+        local const old Value = emit_expression(g, parser, arguments[0], string_type)
+        local const replacement Value = emit_expression(g, parser, arguments[1], string_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_string_replace(ptr " + text.operand + ", ptr " + old.operand + ", ptr " + replacement.operand + ")\n")
+        g.release_value(old)
+        g.release_value(replacement)
+        g.release_value(text)
+        return Value.new(operand: result value_type: string_type)
+    }
+    if name == "to_bytes" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_string_to_bytes(ptr " + text.operand + ")\n")
+        g.release_value(text)
+        return Value.new(operand: result value_type: NATIVE.bytes_type())
+    }
+    if name == "split" {
+        local const separator Value = emit_expression(g, parser, arguments[0], string_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_string_split(ptr " + text.operand + ", ptr " + separator.operand + ")\n")
+        g.release_value(separator)
+        g.release_value(text)
+        return Value.new(operand: result value_type: NATIVE.with_depth(string_type, 1))
+    }
+    BACKEND.fail("internal compiler error: typed string function '" + name + "' has no LLVM implementation")
+    return g.void_value()
+}
+
+func text_builder_call(g Generator, parser Parser, name string, arguments int32[], builder Value) Value {
+    local var result Value = g.void_value()
+    if name == "add" or name == "add_line" {
+        local var text Value = Value.new()
+        local var borrowed bool = not expression_calls(parser, arguments[0]) and borrowed_place(g, parser, arguments[0], text)
+        if not borrowed {
+            text = emit_expression(g, parser, arguments[0], NATIVE.from_name("string"))
+        }
+        if name == "add" {
+            text_builder_add(g, builder.operand, text.operand)
+        } else {
+            g.put("  call void @sarlin_text_builder_add_line(ptr " + builder.operand + ", ptr " + text.operand + ")\n")
+        }
+        g.release_value(text)
+    } else if name == "reserve" {
+        local const amount Value = emit_expression(g, parser, arguments[0], NATIVE.from_name("int64"))
+        local const wide string = integer_to_i64(g, amount)
+        g.put("  call void @sarlin_text_builder_reserve(ptr " + builder.operand + ", i64 " + wide + ")\n")
+    } else if name == "build" {
+        local const text string = g.temporary()
+        g.put("  " + text + " = call ptr @sarlin_text_builder_build(ptr " + builder.operand + ")\n")
+        result = Value.new(operand: text value_type: NATIVE.from_name("string"))
+    } else {
+        BACKEND.fail("internal compiler error: TextBuilder function '" + name + "' has no LLVM implementation")
+        return g.void_value()
+    }
+    g.release_value(builder)
+    return result
+}
+
+## Adds text to a builder, with a fast path for one byte when the buffer has room.
+func text_builder_add(g Generator, builder string, text string) {
+    local var names string[] = []
+    local var count int64 = 0
+    while count < 20 {
+        names.add(g.temporary())
+        count = count + 1
+    }
+    local const slot string = names[0]
+    local const buffer string = names[1]
+    local const missing string = names[2]
+    local const size_slot string = names[3]
+    local const size string = names[4]
+    local const refs string = names[5]
+    local const length_slot string = names[6]
+    local const length string = names[7]
+    local const capacity_slot string = names[8]
+    local const capacity string = names[9]
+    local const unique string = names[10]
+    local const single string = names[11]
+    local const room string = names[12]
+    local const fits string = names[13]
+    local const ready string = names[14]
+    local const data_slot string = names[15]
+    local const data string = names[16]
+    local const byte string = names[17]
+    local const target string = names[18]
+    local const following string = names[19]
+    local const check string = g.label("builder.check")
+    local const fast string = g.label("builder.fast")
+    local const slow string = g.label("builder.slow")
+    local const done string = g.label("builder.done")
+    local var out TextBuilder = TextBuilder.new()
+    out.add("  " + slot + " = getelementptr inbounds i8, ptr " + builder + ", i64 16\n")
+    out.add("  " + buffer + " = load ptr, ptr " + slot + ", !tbaa !31\n")
+    out.add("  " + size_slot + " = getelementptr inbounds i8, ptr " + text + ", i64 8\n")
+    out.add("  " + size + " = load i64, ptr " + size_slot + ", !tbaa !33\n")
+    out.add("  " + missing + " = icmp eq ptr " + buffer + ", null\n")
+    out.add("  br i1 " + missing + ", label %" + slow + ", label %" + check + ", !prof !0\n")
+    out.add(check + ":\n")
+    out.add("  " + refs + " = load i64, ptr " + buffer + ", !tbaa !32\n")
+    out.add("  " + length_slot + " = getelementptr inbounds i8, ptr " + buffer + ", i64 8\n")
+    out.add("  " + length + " = load i64, ptr " + length_slot + ", !tbaa !33\n")
+    out.add("  " + capacity_slot + " = getelementptr inbounds i8, ptr " + buffer + ", i64 24\n")
+    out.add("  " + capacity + " = load i64, ptr " + capacity_slot + ", !tbaa !34\n")
+    out.add("  " + unique + " = icmp eq i64 " + refs + ", 1\n")
+    out.add("  " + single + " = icmp eq i64 " + size + ", 1\n")
+    out.add("  " + room + " = icmp ult i64 " + length + ", " + capacity + "\n")
+    out.add("  " + fits + " = and i1 " + unique + ", " + single + "\n")
+    out.add("  " + ready + " = and i1 " + fits + ", " + room + "\n")
+    out.add("  br i1 " + ready + ", label %" + fast + ", label %" + slow + ", !prof !2\n")
+    out.add(fast + ":\n")
+    out.add("  " + data_slot + " = getelementptr inbounds i8, ptr " + text + ", i64 32\n")
+    out.add("  " + data + " = load ptr, ptr " + data_slot + ", !tbaa !35\n")
+    out.add("  " + byte + " = load i8, ptr " + data + ", !tbaa !36\n")
+    out.add("  " + target + " = getelementptr inbounds i8, ptr " + buffer + ", i64 40\n")
+    out.add("  " + following + " = getelementptr inbounds i8, ptr " + target + ", i64 " + length + "\n")
+    out.add("  store i8 " + byte + ", ptr " + following + ", !tbaa !36\n")
+    out.add("  " + length_slot + ".next = add i64 " + length + ", 1\n")
+    out.add("  store i64 " + length_slot + ".next, ptr " + length_slot + ", !tbaa !33\n")
+    out.add("  br label %" + done + "\n")
+    out.add(slow + ":\n")
+    out.add("  call void @sarlin_text_builder_add(ptr " + builder + ", ptr " + text + ")\n")
+    out.add("  br label %" + done + "\n")
+    out.add(done + ":\n")
+    g.put(out.build())
+}

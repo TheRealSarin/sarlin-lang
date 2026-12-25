@@ -1,0 +1,18 @@
+#### Escape sequences in string literals produce single characters; plain literals are unchanged.
+
+func main() {
+    print("tab\there")
+    print("quote \"inside\" and back\\slash")
+    print("two\nlines")
+    print("\n".length)
+    print("\\".length)
+    print("\r\n".length)
+    print("plain text stays the same")
+    local var parts string[] = "a\nb\nc".split("\n")
+    print(parts.length)
+    local var table dictionary[string, int32] = ["line\n": 1]
+    local var key string = "line" + "\n"
+    print(table[key])
+    print("C:\\data\\file.txt")
+    print("")
+}

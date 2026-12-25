@@ -1,0 +1,13 @@
+var difficulty int32 = 2
+const multiplier int32 = 100
+
+func calculate_reward(level_difficulty int32) int32 {
+    local var reward int32 = level_difficulty * multiplier
+    return reward
+}
+
+func main() {
+    difficulty = difficulty + 1
+    local var reward int32 = calculate_reward(difficulty)
+    print(reward)
+}

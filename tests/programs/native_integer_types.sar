@@ -1,0 +1,30 @@
+#### Tests every native signed and unsigned integer type.
+
+func halve_signed(value int64) int64 {
+    return value / 2
+}
+
+func halve_unsigned(value uint64) uint64 {
+    return value / 2
+}
+
+func main() {
+    local var signed_8 int8 = -8
+    local var signed_16 int16 = -1600
+    local var signed_32 int32 = -320000
+    local var signed_64 int64 = -6400000000
+
+    local var unsigned_8 uint8 = 8
+    local var unsigned_16 uint16 = 1600
+    local var unsigned_32 uint32 = 320000
+    local var unsigned_64 uint64 = 6400000000
+
+    print(signed_8)
+    print(signed_16)
+    print(signed_32)
+    print(halve_signed(signed_64))
+    print(unsigned_8)
+    print(unsigned_16)
+    print(unsigned_32)
+    print(halve_unsigned(unsigned_64))
+}

@@ -1,0 +1,4 @@
+error 1:107:106-1:113:112 function 'helper' is already declared
+error 1:21:20-1:40:39 global name 'total' is already declared
+error 1:66:65-1:77:76 name 'value' is already declared in this scope
+error 1:163:162-1:180:179 name 'bob' is already declared in this scope

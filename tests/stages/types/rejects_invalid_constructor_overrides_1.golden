@@ -1,0 +1,5 @@
+error 1:191:190-1:204:203 constructor argument 'name' was provided more than once
+error 1:205:204-1:215:214 'Player' has no member named 'missing'
+error 1:216:215-1:225:224 constructor argument 'health' must name a field
+error 1:226:225-1:241:240 constructor argument 'health.reset' refers to a function
+error 1:258:257-1:265:264 expected 'int32', found 'string'

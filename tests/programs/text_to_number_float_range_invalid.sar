@@ -1,0 +1,4 @@
+func main() {
+    local var text string = "1e50"
+    print(text.to_float32())
+}

@@ -1,0 +1,17 @@
+#### Demonstrates global expressions evaluated in declaration order before main.
+
+var starting_score int32 = initial_score()
+const doubled_score int64 = starting_score * 2
+var heading string = "Starting score: " + doubled_score
+var bonus_available bool = doubled_score > 40
+
+func initial_score() int32 {
+    return 21
+}
+
+func main() {
+    print(starting_score)
+    print(doubled_score)
+    print(heading)
+    print(bonus_available)
+}

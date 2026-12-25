@@ -1,0 +1,20 @@
+#### Hexadecimal integer literals use 0x and are range checked like decimal literals.
+
+func main() {
+    local var orange uint32 = 0xFF8800
+    print(orange)
+    local var mixed int32 = 0xaBc
+    print(mixed)
+    local var top uint8 = 0xff
+    print(top)
+    local var wide uint64 = 0xFFFFFFFFFFFFFFFF
+    print(wide)
+    local var padded int32 = 0x000A
+    print(padded)
+    local var sum int32 = 0x10 + 1
+    print(sum)
+    local var low int8 = -0x80
+    print(low)
+    local var negative int32 = -0x10
+    print(negative)
+}

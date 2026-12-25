@@ -1,0 +1,1 @@
+func double(number int32) int32 { return number * 2 }

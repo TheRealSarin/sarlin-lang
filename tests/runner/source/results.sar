@@ -1,0 +1,60 @@
+#### What a test found.
+
+class Results {
+    ## The names of the tests that ran, and every failure as text.
+    var names string[] = []
+    var failures string[] = []
+    var current string = ""
+
+    func begin(name string) {
+        current = name
+        names.add(name)
+    }
+
+    func fail(message string) {
+        failures.add(current + ": " + message)
+    }
+
+    func expect(condition bool, message string) {
+        if not condition {
+            failures.add(current + ": " + message)
+        }
+    }
+
+    func equal(found string, expected string) {
+        if found != expected {
+            failures.add(current + ": expected\n" + expected + "\nbut found\n" + found)
+        }
+    }
+
+    func holds(text string, expected string) {
+        if not text.contains(expected) {
+            failures.add(current + ": expected to find\n" + expected + "\nin\n" + text)
+        }
+    }
+
+    func lacks(text string, unwanted string) {
+        if text.contains(unwanted) {
+            failures.add(current + ": did not expect\n" + unwanted + "\nin\n" + text)
+        }
+    }
+}
+
+## What every test is given: the compiler to test, the tests folder, a temporary folder
+## for its worker, and whether to record what is found as the expected output.
+class Setting {
+    var compiler string = ""
+    var version string = ""
+    var tests string = ""
+    var work string = ""
+    var record bool = false
+    var sanitized bool = false
+}
+
+func new_workspace(setting Setting, name string) Workspace {
+    local const root string = join_path(setting.work, name)
+    remove_folder(root)
+    ensure_folder(root)
+    ensure_folder(join_path(root, "captures"))
+    return Workspace.new(root: root captures: join_path(root, "captures"))
+}

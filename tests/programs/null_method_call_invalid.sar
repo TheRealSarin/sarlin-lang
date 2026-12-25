@@ -1,0 +1,21 @@
+#### Calling a method on a null object must stop the program with a runtime error.
+
+class Item {
+    var value int32 = 5
+
+    func show() {
+        print(value)
+    }
+}
+
+func fetch() Item {
+    return null
+}
+
+func main() {
+    local var item Item = Item.new()
+    item.show()
+    item = null
+    fetch().show()
+    print("unreachable")
+}

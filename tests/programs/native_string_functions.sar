@@ -1,0 +1,16 @@
+func main() {
+    local var message string = "  Hello, Sarlin  "
+
+    print(message.length)
+    print(message.contains("Sarlin"))
+    print(message.contains("Python"))
+    print(message.starts_with("  Hello"))
+    print(message.ends_with("  "))
+    print(message.to_upper())
+    print(message.to_lower())
+    print(message.trim())
+    print(message.replace("Sarlin", "world"))
+
+    local var values string[] = "red,green,blue".split(",")
+    print(values)
+}

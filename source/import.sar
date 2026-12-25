@@ -1,0 +1,1380 @@
+## Imports from C headers.
+##
+## The C names a program uses become Sarlin declarations: functions, constants, classes
+## for structs and callable shapes for callbacks. They are
+## written as Sarlin source, which check_project parses after the program's own
+## files and then moves onto the import's span, so every declaration sits where the
+## import is. What Sarlin source cannot say, such as the C code behind each function, is kept
+## in IMPORTS by name.
+
+var IMPORT_RESERVED string[] = ["main", "file", "directory", "path", "system", "Time", "Network", "TextBuilder", "JSON", "CSV", "Connection", "Server", "int8", "int16", "int32", "int64", "uint8", "uint16", "uint32", "uint64", "float32", "float64", "bool", "string"]
+
+var IMPORT_KEYWORDS string[] = ["callable", "signal", "emit", "func", "return", "var", "const", "local", "define", "class", "as", "if", "else", "while", "for", "in", "to", "break", "continue", "and", "or", "not", "true", "false", "null", "self", "take", "run", "together", "external", "end"]
+
+## What a function imported from C is in C: the symbol Sarlin calls and the C source of
+## its wrapper, or for a variadic function or a function-like macro, the template the
+## wrappers for each call are made from.
+class ImportedFunction {
+    var symbol string = ""
+    var source string = ""
+    var variadic bool = false
+    var c_name string = ""
+    var parameters string[] = []
+    var before string = ""
+    var after string = ""
+    var arguments string[] = []
+    var return_c string = ""
+    var has_result bool = false
+    var result string = ""
+    var is_macro bool = false
+    var macro_parameters int64 = 0
+    var macro_variadic bool = false
+}
+
+## The C declarations and code of a class made from a C struct.
+class ImportedClass {
+    var prototypes string = ""
+    var source string = ""
+}
+
+class ImportTable {
+    var functions dictionary[string, ImportedFunction] = []
+    var classes dictionary[string, ImportedClass] = []
+    var support string[] = []
+    var headers string[] = []
+    var include_directories string[] = []
+    ## What macro_result found for a macro and argument types, by "name(type,...)".
+    var macro_results dictionary[string, string] = []
+}
+
+var IMPORTS ImportTable = ImportTable.new()
+
+func is_imported_function(name string) bool {
+    return IMPORTS.functions.contains(name)
+}
+
+func is_imported_class(name string) bool {
+    return IMPORTS.classes.contains(name)
+}
+
+func is_variadic_import(name string) bool {
+    return IMPORTS.functions.contains(name) and IMPORTS.functions[name].variadic
+}
+
+func is_macro_import(name string) bool {
+    return IMPORTS.functions.contains(name) and IMPORTS.functions[name].is_macro
+}
+
+func getter_symbol(class_name string, field string) string {
+    return "sarlin_get_" + class_name.length + class_name + "_" + field
+}
+
+func setter_symbol(class_name string, field string) string {
+    return "sarlin_set_" + class_name.length + class_name + "_" + field
+}
+
+func constructor_symbol(class_name string) string {
+    return "sarlin_new_" + class_name
+}
+
+## The names a program uses and the names it declares.
+class NameWalk {
+    var used dictionary[string, bool] = []
+    var declared dictionary[string, bool] = []
+
+    func use(parser Parser, node int32) {
+        used[parser.token_text(parser.first_tokens[node])] = true
+    }
+
+    func declare(name string) {
+        declared[name] = true
+    }
+
+    func walk(parser Parser, node int32, in_container bool) {
+        local const kind uint8 = parser.kinds[node]
+        if kind == NODE_FUNCTION {
+            if not in_container {
+                declare(parser.name_of(node))
+            }
+            for child in parser.children(node) {
+                local const child_kind uint8 = parser.kinds[child]
+                if child_kind == NODE_PARAMETER or child_kind == NODE_TAKE_PARAMETER {
+                    declare(parser.declared_name(child))
+                    walk(parser, parser.child_of_kind(child, NODE_TYPE), false)
+                } else if child_kind == NODE_TYPE or child_kind == NODE_BLOCK {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_EXTERNAL or kind == NODE_SHAPE or kind == NODE_SIGNAL {
+            declare(parser.name_of(node))
+            for child in parser.children(node) {
+                local const child_kind uint8 = parser.kinds[child]
+                if child_kind == NODE_PARAMETER or child_kind == NODE_TAKE_PARAMETER {
+                    walk(parser, parser.child_of_kind(child, NODE_TYPE), false)
+                } else if child_kind == NODE_TYPE {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_VAR or kind == NODE_CONST {
+            if not in_container {
+                declare(parser.declared_name(node))
+            }
+            for child in parser.children(node) {
+                if parser.kinds[child] != NODE_DOC {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_CALLABLE {
+            local const names int32[] = parser.children(node)
+            declare(parser.token_text(parser.first_tokens[names[0]]))
+            use(parser, names[1])
+        } else if kind == NODE_DEFINE or kind == NODE_CLASS {
+            declare(parser.name_of(node))
+            for child in parser.children(node) {
+                local const child_kind uint8 = parser.kinds[child]
+                if child_kind == NODE_COMPOSITION {
+                    for part in parser.children(child) {
+                        if parser.kinds[part] == NODE_NAME {
+                            use(parser, part)
+                        } else if parser.kinds[part] == NODE_CONFIGURE {
+                            local const configure int32[] = parser.children(part)
+                            walk(parser, configure[1], false)
+                        }
+                    }
+                } else if child_kind == NODE_VAR or child_kind == NODE_CONST or child_kind == NODE_FUNCTION {
+                    walk(parser, child, true)
+                }
+            }
+        } else if kind == NODE_TYPE {
+            use(parser, node)
+            for child in parser.children(node) {
+                walk(parser, child, false)
+            }
+        } else if kind == NODE_ASSIGN {
+            local const parts int32[] = parser.children(node)
+            use(parser, parts[0])
+            walk(parser, parts[1], false)
+        } else if kind == NODE_FOR {
+            for child in parser.children(node) {
+                if parser.kinds[child] == NODE_NAME {
+                    declare(parser.token_text(parser.first_tokens[child]))
+                } else {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_EMIT {
+            for child in parser.children(node) {
+                if parser.kinds[child] != NODE_NAME {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_RUN_LINE {
+            for child in parser.children(node) {
+                if parser.kinds[child] == NODE_NAME {
+                    use(parser, child)
+                } else {
+                    walk(parser, child, false)
+                }
+            }
+        } else if kind == NODE_NAMED {
+            local const parts int32[] = parser.children(node)
+            walk(parser, parts[1], false)
+        } else if kind == NODE_MEMBER {
+            local const parts int32[] = parser.children(node)
+            walk(parser, parts[0], false)
+        } else if kind == NODE_IDENTIFIER {
+            use(parser, node)
+        } else if kind == NODE_PROGRAM or kind == NODE_BLOCK or kind == NODE_ASSIGN_MEMBER or kind == NODE_IF or kind == NODE_WHILE or kind == NODE_RETURN or kind == NODE_TOGETHER or kind == NODE_CALL or kind == NODE_ARRAY or kind == NODE_DICTIONARY or kind == NODE_ENTRY or kind == NODE_INDEX or kind == NODE_RUN or kind == NODE_NOT or kind == NODE_NEGATE or kind == NODE_DICTIONARY_TYPE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for child in parser.children(node) {
+                walk(parser, child, false)
+            }
+        }
+    }
+}
+
+## A name C uses, written so Sarlin can use it: keywords get a '_' after them.
+func sarlin_name(name string) string {
+    if IMPORT_KEYWORDS.contains(name) {
+        return name + "_"
+    }
+    return name
+}
+
+func parameter_name(names string[], index int64) string {
+    if index < names.length {
+        local const name string = names[index]
+        if name.length > 0 and only_name_bytes(name, "_") {
+            local const first uint8 = name.to_bytes()[0]
+            if not (first >= 48 and first <= 57) {
+                return sarlin_name(name)
+            }
+        }
+    }
+    return "value" + index
+}
+
+## A C type as messages describe it.
+func describe_ctype(value int32) string {
+    local const kind uint8 = CTYPES.kinds[value]
+    if kind == CTYPE_VOID {
+        return "void"
+    } else if kind == CTYPE_BOOL {
+        return "bool"
+    } else if kind == CTYPE_CHAR {
+        return "char"
+    } else if kind == CTYPE_INTEGER {
+        if CTYPES.signed[value] {
+            return "int" + CTYPES.bits[value]
+        }
+        return "uint" + CTYPES.bits[value]
+    } else if kind == CTYPE_FLOAT {
+        return "float" + CTYPES.bits[value]
+    } else if kind == CTYPE_POINTER {
+        local var constant string = ""
+        if CTYPES.flags[value] {
+            constant = "const "
+        }
+        return constant + describe_ctype(CTYPES.targets[value]) + " *"
+    } else if kind == CTYPE_ARRAY {
+        if CTYPES.lengths[value] >= 0 {
+            return describe_ctype(CTYPES.targets[value]) + "[" + CTYPES.lengths[value] + "]"
+        }
+        return describe_ctype(CTYPES.targets[value]) + "[]"
+    } else if kind == CTYPE_FUNCTION {
+        return "function"
+    } else if kind == CTYPE_RECORD {
+        if CTYPES.flags[value] {
+            return "union " + CTYPES.names[value]
+        }
+        return "struct " + CTYPES.names[value]
+    } else if kind == CTYPE_ENUM {
+        return "enum " + CTYPES.names[value]
+    } else if kind == CTYPE_VA_LIST {
+        return "va_list"
+    }
+    return CTYPES.names[value]
+}
+
+## A whole number as decimal text, for values Sarlin's int64 holds and, through the
+## unsigned flag, the uint64 values above it.
+func wrapped_text(sarlin string, value int64) string {
+    if sarlin == "int8" {
+        return "" + (((value % 256) + 384) % 256 - 128)
+    } else if sarlin == "int16" {
+        return "" + (((value % 65536) + 98304) % 65536 - 32768)
+    } else if sarlin == "int32" {
+        return "" + (((value % 4294967296) + 6442450944) % 4294967296 - 2147483648)
+    } else if sarlin == "uint8" {
+        return "" + ((value % 256) + 256) % 256
+    } else if sarlin == "uint16" {
+        return "" + ((value % 65536) + 65536) % 65536
+    } else if sarlin == "uint32" {
+        return "" + ((value % 4294967296) + 4294967296) % 4294967296
+    } else if sarlin == "uint64" and value < 0 {
+        # 2^64 + value, as 2^63 + (value + 2^63).
+        return add_decimal("9223372036854775808", "" + (value + 9223372036854775807 + 1))
+    }
+    return "" + value
+}
+
+## The sum of two whole numbers written in decimal.
+func add_decimal(first string, second string) string {
+    local const left uint8[] = first.to_bytes()
+    local const right uint8[] = second.to_bytes()
+    local var digits uint8[] = []
+    local var carry int64 = 0
+    local var at_left int64 = left.length - 1
+    local var at_right int64 = right.length - 1
+    while at_left >= 0 or at_right >= 0 or carry > 0 {
+        local var sum int64 = carry
+        if at_left >= 0 {
+            sum = sum + left[at_left] - 48
+        }
+        if at_right >= 0 {
+            sum = sum + right[at_right] - 48
+        }
+        digits.add(48 + sum % 10)
+        carry = sum / 10
+        at_left = at_left - 1
+        at_right = at_right - 1
+    }
+    local var result uint8[] = []
+    local var index int64 = digits.length - 1
+    while index >= 0 {
+        result.add(digits[index])
+        index = index - 1
+    }
+    return result.to_text()
+}
+
+## Writes the imported declarations as Sarlin source and keeps what source cannot say.
+class Importer {
+    var declarations Declarations = Declarations.new()
+    var declared dictionary[string, bool] = []
+    var diagnostics string[] = []
+    var classes dictionary[string, string] = []
+    var queue string[] = []
+    var aliases dictionary[string, string] = []
+    var shapes dictionary[string, string] = []
+    var hint string = ""
+    ## The source for each kind of declaration, joined in this order.
+    var functions TextBuilder = TextBuilder.new()
+    var placeholders TextBuilder = TextBuilder.new()
+    var globals TextBuilder = TextBuilder.new()
+    var class_text TextBuilder = TextBuilder.new()
+    var shape_text TextBuilder = TextBuilder.new()
+    ## Why the bridge asked for last cannot be made.
+    var bridge_failure string = ""
+
+    func resolve(value int32) int32 {
+        local var current int32 = value
+        local var step int64 = 0
+        while step < 64 {
+            local const kind uint8 = CTYPES.kinds[current]
+            if kind == CTYPE_NAMED {
+                if not declarations.typedefs.contains(CTYPES.names[current]) {
+                    return current
+                }
+                current = declarations.typedefs[CTYPES.names[current]]
+            } else if kind == CTYPE_ENUM {
+                if declarations.enums.contains(CTYPES.names[current]) {
+                    current = declarations.enums[CTYPES.names[current]]
+                } else {
+                    current = ctype_integer(32, true)
+                }
+            } else {
+                return current
+            }
+            step = step + 1
+        }
+        return current
+    }
+
+    ## The record a name stands for, or "".
+    func record_key(name string) string {
+        if declarations.typedefs.contains(name) {
+            local const target int32 = resolve(declarations.typedefs[name])
+            if CTYPES.kinds[target] == CTYPE_RECORD {
+                return CTYPES.names[target]
+            }
+        }
+        if declarations.records.contains(name) {
+            return name
+        }
+        return ""
+    }
+
+    func claim(key string, name string) {
+        if classes.contains(key) {
+            local const existing string = classes[key]
+            if existing != name {
+                aliases[name] = existing
+            }
+            return
+        }
+        classes[key] = name
+        queue.add(key)
+    }
+
+    func class_for(key string) string {
+        if classes.contains(key) {
+            return classes[key]
+        }
+        local var candidates string[] = []
+        for name in declarations.typedefs.keys() {
+            local const target int32 = declarations.typedefs[name]
+            if CTYPES.kinds[target] == CTYPE_RECORD and CTYPES.names[target] == key {
+                candidates.add(name)
+            }
+        }
+        candidates = sorted_unique_texts(candidates)
+        local var name string = key
+        if not candidates.is_empty() and not candidates.contains(key) {
+            name = candidates[0]
+        }
+        if declared.contains(name) {
+            diagnostics.add("C type '" + name + "' has the same name as a Sarlin declaration; rename the Sarlin one")
+        }
+        classes[key] = name
+        queue.add(key)
+        return name
+    }
+
+    func opaque_class(name string) string {
+        if not classes.contains(name) {
+            classes[name] = name
+            queue.add(name)
+        }
+        return name
+    }
+
+    ## The number bridge for a resolved type, or -1.
+    func number(resolved int32) int32 {
+        local const kind uint8 = CTYPES.kinds[resolved]
+        if kind == CTYPE_INTEGER {
+            local const bits int64 = CTYPES.bits[resolved]
+            local const signed bool = CTYPES.signed[resolved]
+            if bits == 8 {
+                if signed {
+                    return bridge_number("int8", "int8_t", resolved)
+                }
+                return bridge_number("uint8", "uint8_t", resolved)
+            } else if bits == 16 {
+                if signed {
+                    return bridge_number("int16", "int16_t", resolved)
+                }
+                return bridge_number("uint16", "uint16_t", resolved)
+            } else if bits == 32 {
+                if signed {
+                    return bridge_number("int32", "int32_t", resolved)
+                }
+                return bridge_number("uint32", "uint32_t", resolved)
+            } else if bits == 64 or bits == 128 {
+                if signed {
+                    return bridge_number("int64", "int64_t", resolved)
+                }
+                return bridge_number("uint64", "uint64_t", resolved)
+            }
+            return -1
+        } else if kind == CTYPE_CHAR {
+            return bridge_number("int8", "int8_t", resolved)
+        } else if kind == CTYPE_FLOAT {
+            if CTYPES.bits[resolved] == 16 or CTYPES.bits[resolved] == 32 {
+                return bridge_number("float32", "float", resolved)
+            }
+            return bridge_number("float64", "double", resolved)
+        } else if kind == CTYPE_BOOL {
+            return bridge_simple(BRIDGE_BOOL, "")
+        }
+        return -1
+    }
+
+    ## The bridge for a pointer, or -1 with bridge_failure set.
+    func pointer(target_type int32, constant bool, position uint8) int32 {
+        local const target int32 = resolve(target_type)
+        if target == ctype_char() {
+            if position == POSITION_PARAMETER and not constant {
+                return bridge_simple(BRIDGE_BYTES, "")
+            }
+            return bridge_simple(BRIDGE_TEXT, "")
+        }
+        local const element int32 = number(target)
+        if element >= 0 {
+            if position == POSITION_PARAMETER {
+                return bridge_with_element(BRIDGE_NUMBERS, element, 0)
+            }
+            return bridge_simple(BRIDGE_HANDLE, opaque_class("CPointer"))
+        }
+        local const kind uint8 = CTYPES.kinds[target]
+        if kind == CTYPE_RECORD {
+            return bridge_simple(BRIDGE_HANDLE, class_for(CTYPES.names[target]))
+        }
+        if kind == CTYPE_FUNCTION {
+            if position != POSITION_RESULT {
+                return callback(target)
+            }
+            return bridge_simple(BRIDGE_HANDLE, opaque_class("CPointer"))
+        }
+        if kind == CTYPE_POINTER and position == POSITION_PARAMETER {
+            local const inner int32 = resolve(CTYPES.targets[target])
+            local const inner_kind uint8 = CTYPES.kinds[inner]
+            if inner_kind == CTYPE_CHAR {
+                return bridge_texts(not constant and not CTYPES.flags[target])
+            }
+            if inner_kind == CTYPE_RECORD {
+                return bridge_simple(BRIDGE_HANDLES, class_for(CTYPES.names[inner]))
+            }
+            if inner_kind == CTYPE_VOID {
+                return bridge_simple(BRIDGE_HANDLES, opaque_class("CPointer"))
+            }
+            return bridge_simple(BRIDGE_HANDLE, opaque_class("CPointer"))
+        }
+        return bridge_simple(BRIDGE_HANDLE, opaque_class("CPointer"))
+    }
+
+    ## How C spells a type at the call boundary, or "" with bridge_failure set.
+    func abi_spelling(value int32) string {
+        local const resolved int32 = resolve(value)
+        local const kind uint8 = CTYPES.kinds[resolved]
+        local const bits int64 = CTYPES.bits[resolved]
+        if kind == CTYPE_VOID {
+            return "void"
+        } else if kind == CTYPE_BOOL {
+            return "bool"
+        } else if kind == CTYPE_CHAR {
+            return "char"
+        } else if kind == CTYPE_INTEGER {
+            if bits == 128 {
+                if CTYPES.signed[resolved] {
+                    return "__int128"
+                }
+                return "unsigned __int128"
+            }
+            if CTYPES.signed[resolved] {
+                return "int" + bits + "_t"
+            }
+            return "uint" + bits + "_t"
+        } else if kind == CTYPE_FLOAT {
+            if bits == 16 {
+                return "_Float16"
+            } else if bits == 32 {
+                return "float"
+            } else if bits == 64 {
+                return "double"
+            } else if bits == 80 {
+                return "long double"
+            }
+            return "__float128"
+        } else if kind == CTYPE_POINTER or kind == CTYPE_ARRAY {
+            return "void *"
+        } else if kind == CTYPE_RECORD and declarations.records.contains(CTYPES.names[resolved]) {
+            return declarations.records[CTYPES.names[resolved]].spelling
+        }
+        bridge_failure = describe_ctype(value)
+        return ""
+    }
+
+    ## The callback bridge for a C function pointer, making its callable shape the first
+    ## time a signature is met, or -1 with bridge_failure set.
+    func callback(signature int32) int32 {
+        if CTYPES.flags[signature] {
+            bridge_failure = "variadic callback"
+            return -1
+        }
+        local const callback_hint string = hint
+        local var parameter_bridges int32[] = []
+        local var parameter_abis string[] = []
+        for parameter in CTYPES.parameters[signature] {
+            local const parameter_bridge int32 = bridge(parameter, POSITION_RESULT)
+            if parameter_bridge < 0 {
+                return -1
+            }
+            local const parameter_abi string = abi_spelling(parameter)
+            if parameter_abi.length == 0 {
+                return -1
+            }
+            parameter_bridges.add(parameter_bridge)
+            parameter_abis.add(parameter_abi)
+        }
+        local var result_bridge int32 = -1
+        local var result_abi string = ""
+        local const result_type int32 = CTYPES.targets[signature]
+        if resolve(result_type) != ctype_void() {
+            result_bridge = bridge(result_type, POSITION_RESULT)
+            if result_bridge < 0 {
+                return -1
+            }
+            if BRIDGES.kinds[result_bridge] == BRIDGE_CALLBACK {
+                bridge_failure = "callback that returns a callback"
+                return -1
+            }
+            result_abi = abi_spelling(result_type)
+            if result_abi.length == 0 {
+                return -1
+            }
+        }
+        local var key TextBuilder = TextBuilder.new()
+        local var index int64 = 0
+        while index < parameter_bridges.length {
+            key.add(bridge_type_name(parameter_bridges[index]) + "\t" + bridge_dimension_count(parameter_bridges[index]) + "\t" + parameter_abis[index] + "\n")
+            index = index + 1
+        }
+        key.add("->")
+        if result_bridge >= 0 {
+            key.add(bridge_type_name(result_bridge) + "\t" + result_abi)
+        } else {
+            key.add("none")
+        }
+        local const shape_key string = key.build()
+        if shapes.contains(shape_key) {
+            return bridge_simple(BRIDGE_CALLBACK, shapes[shape_key])
+        }
+        local var name string = callback_hint + "_callback"
+        if declarations.typedefs.contains(callback_hint) {
+            name = callback_hint
+        }
+        local var suffix int64 = 2
+        while declared.contains(name) or shape_named(name) {
+            name = callback_hint + "_callback_" + suffix
+            suffix = suffix + 1
+        }
+        shapes[shape_key] = name
+        local var parameters string[] = []
+        index = 0
+        while index < parameter_bridges.length {
+            parameters.add("value" + index + " " + bridge_type_text(parameter_bridges[index]))
+            index = index + 1
+        }
+        local var return_text string = ""
+        if result_bridge >= 0 {
+            return_text = " " + bridge_type_text(result_bridge)
+        }
+        shape_text.add("callable " + name + "(" + joined(parameters, ", ") + ")" + return_text + "\n")
+        IMPORTS.support.add(callback_source(name, parameter_bridges, parameter_abis, result_bridge, result_abi))
+        placeholder(name, parameter_bridges, result_bridge)
+        return bridge_simple(BRIDGE_CALLBACK, name)
+    }
+
+    func shape_named(name string) bool {
+        for key in shapes.keys() {
+            if shapes[key] == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    ## The function a callback field holds until it is set, which stops the program.
+    func placeholder(shape string, parameter_bridges int32[], result_bridge int32) {
+        local const symbol string = "sarlin_c_unset_" + shape
+        local var wrapper_parameters string[] = []
+        local var voids TextBuilder = TextBuilder.new()
+        local var parameters string[] = []
+        local var index int64 = 0
+        while index < parameter_bridges.length {
+            wrapper_parameters.add(bridge_c(parameter_bridges[index]) + " p" + index)
+            voids.add("    (void)p" + index + ";\n")
+            parameters.add("value" + index + " " + bridge_type_text(parameter_bridges[index]))
+            index = index + 1
+        }
+        local var return_c string = "void"
+        local var return_text string = ""
+        if result_bridge >= 0 {
+            return_c = bridge_c(result_bridge)
+            return_text = " " + bridge_type_text(result_bridge)
+        }
+        local var parameter_text string = "void"
+        if not wrapper_parameters.is_empty() {
+            parameter_text = joined(wrapper_parameters, ", ")
+        }
+        local const source string = return_c + " " + symbol + "(" + parameter_text + ") {\n" + voids.build() + "    sarlin_c_null_error(\"" + shape + "\");\n}\n\n"
+        local const name string = "sarlin_unset_" + shape
+        placeholders.add(external_text(name, parameters, return_text))
+        IMPORTS.functions[name] = ImportedFunction.new(symbol: symbol source: source)
+    }
+
+    ## The bridge for a C type in a position, or -1 with bridge_failure set.
+    func bridge(value int32, position uint8) int32 {
+        local const resolved int32 = resolve(value)
+        if CTYPES.kinds[value] == CTYPE_NAMED and CTYPES.kinds[resolved] == CTYPE_POINTER and CTYPES.kinds[resolve(CTYPES.targets[resolved])] == CTYPE_FUNCTION and not declared.contains(CTYPES.names[value]) {
+            hint = CTYPES.names[value]
+        }
+        local const numeric int32 = number(resolved)
+        if numeric >= 0 {
+            return numeric
+        }
+        local const kind uint8 = CTYPES.kinds[resolved]
+        if kind == CTYPE_POINTER {
+            return pointer(CTYPES.targets[resolved], CTYPES.flags[resolved], position)
+        }
+        if kind == CTYPE_RECORD and declarations.records.contains(CTYPES.names[resolved]) {
+            return bridge_simple(BRIDGE_OBJECT, class_for(CTYPES.names[resolved]))
+        }
+        if kind == CTYPE_ARRAY and CTYPES.lengths[resolved] >= 0 and position == POSITION_FIELD {
+            local const element_type int32 = CTYPES.targets[resolved]
+            if resolve(element_type) == ctype_char() {
+                return bridge_with_element(BRIDGE_FIXED_TEXT, -1, CTYPES.lengths[resolved])
+            }
+            local const element int32 = bridge(element_type, POSITION_FIELD)
+            if element < 0 {
+                return -1
+            }
+            return bridge_with_element(BRIDGE_FIXED_ARRAY, element, CTYPES.lengths[resolved])
+        }
+        bridge_failure = describe_ctype(value)
+        return -1
+    }
+
+    func unsupported(name string, reason string) {
+        diagnostics.add("C function '" + name + "' " + reason + ", which Sarlin cannot pass yet")
+    }
+
+    func function(name string, function_declaration CFunction) {
+        local const signature int32 = function_declaration.signature
+        local var parameters string[] = []
+        local var wrapper_parameters string[] = []
+        local var arguments string[] = []
+        local var before TextBuilder = TextBuilder.new()
+        local var after TextBuilder = TextBuilder.new()
+        local var index int64 = 0
+        for parameter in CTYPES.parameters[signature] {
+            local const parameter_text string = parameter_name(function_declaration.parameter_names, index)
+            hint = name + "_" + parameter_text
+            local const parameter_bridge int32 = bridge(parameter, POSITION_PARAMETER)
+            if parameter_bridge < 0 {
+                unsupported(name, "takes a parameter of type '" + bridge_failure + "'")
+                return
+            }
+            wrapper_parameters.add(bridge_c(parameter_bridge) + " p" + index)
+            local const argument BridgeArgument = bridge_argument(parameter_bridge, index)
+            before.add(argument.before)
+            after.add(argument.after)
+            arguments.add(argument.value)
+            parameters.add(parameter_text + " " + bridge_type_text(parameter_bridge))
+            index = index + 1
+        }
+        local const before_text string = before.build()
+        local const after_text string = after.build()
+        local const call string = name + "(" + joined(arguments, ", ") + ")"
+        local var return_c string = "void"
+        local var return_text string = ""
+        local var body string = before_text + "    " + call + ";\n" + after_text
+        local var has_result bool = false
+        local var result_value string = ""
+        if resolve(CTYPES.targets[signature]) != ctype_void() {
+            local const result_bridge int32 = bridge(CTYPES.targets[signature], POSITION_RESULT)
+            if result_bridge < 0 {
+                unsupported(name, "returns type '" + bridge_failure + "'")
+                return
+            }
+            result_value = bridge_result(result_bridge, "result", name)
+            has_result = true
+            return_c = bridge_c(result_bridge)
+            return_text = " " + bridge_type_text(result_bridge)
+            body = before_text + "    __typeof__(" + call + ") result = " + call + ";\n" + after_text + "    return " + result_value + ";\n"
+        }
+        functions.add(external_text(name, parameters, return_text))
+        local const symbol string = "sarlin_c_" + name
+        if CTYPES.flags[signature] {
+            IMPORTS.functions[name] = ImportedFunction.new(symbol: symbol variadic: true c_name: name parameters: wrapper_parameters before: before_text after: after_text arguments: arguments return_c: return_c has_result: has_result result: result_value)
+            return
+        }
+        local var parameters_c string = "void"
+        if not wrapper_parameters.is_empty() {
+            parameters_c = joined(wrapper_parameters, ", ")
+        }
+        IMPORTS.functions[name] = ImportedFunction.new(symbol: symbol source: return_c + " " + symbol + "(" + parameters_c + ") {\n" + body + "}\n\n")
+    }
+
+    ## The fields of a record, with those of its unnamed members, as the Sarlin fields of
+    ## class_name. Gives false when a field cannot be read.
+    func fields(class_name string, record CRecord, names string[], accesses string[], bridges int32[]) bool {
+        local var complete bool = true
+        local var index int64 = 0
+        while index < record.field_types.length {
+            local const field_type int32 = record.field_types[index]
+            if not record.field_named[index] {
+                if CTYPES.kinds[field_type] == CTYPE_RECORD and declarations.records.contains(CTYPES.names[field_type]) {
+                    if not fields(class_name, declarations.records[CTYPES.names[field_type]].duplicate(), names, accesses, bridges) {
+                        complete = false
+                    }
+                } else {
+                    diagnostics.add("C struct '" + class_name + "' has an unnamed member that Sarlin cannot read")
+                    complete = false
+                }
+                index = index + 1
+                continue
+            }
+            local const name string = record.field_names[index]
+            hint = class_name + "_" + name
+            local const field_bridge int32 = bridge(field_type, POSITION_FIELD)
+            if field_bridge >= 0 {
+                names.add(sarlin_name(name))
+                accesses.add(name)
+                bridges.add(field_bridge)
+            } else {
+                diagnostics.add("C struct '" + class_name + "' has field '" + name + "' of type '" + bridge_failure + "', which Sarlin cannot represent yet")
+                complete = false
+            }
+            index = index + 1
+        }
+        return complete
+    }
+
+    func build_class(key string) {
+        local const class_name string = classes[key]
+        if not declarations.records.contains(key) {
+            class_declaration(class_name, [], [], [], class_prototypes(class_name, ""), class_runtime(class_name, ""))
+            return
+        }
+        local const record CRecord = declarations.records[key].duplicate()
+        local var names string[] = []
+        local var accesses string[] = []
+        local var bridges int32[] = []
+        if not fields(class_name, record, names, accesses, bridges) {
+            return
+        }
+        local const spelling string = record.spelling
+        local var prototypes TextBuilder = TextBuilder.new()
+        local var source TextBuilder = TextBuilder.new()
+        prototypes.add(class_prototypes(class_name, spelling))
+        source.add(class_runtime(class_name, spelling))
+        local var index int64 = 0
+        while index < names.length {
+            local const name string = names[index]
+            local const place string = "((" + spelling + " *)((SarlinCObject *)object)->address)->" + accesses[index]
+            local const c_type string = bridge_c(bridges[index])
+            local const getter string = c_type + " " + getter_symbol(class_name, name) + "(void *object)"
+            local const setter string = "void " + setter_symbol(class_name, name) + "(void *object, " + c_type + " value)"
+            prototypes.add(getter + ";\n")
+            source.add(getter + " {\n    return " + bridge_read(bridges[index], place, 0) + ";\n}\n")
+            prototypes.add(setter + ";\n")
+            source.add(setter + " {\n" + bridge_write(bridges[index], place, "value", class_name + "." + name, 0) + "}\n")
+            index = index + 1
+        }
+        class_declaration(class_name, names, accesses, bridges, prototypes.build(), source.build())
+    }
+
+    func class_declaration(name string, names string[], accesses string[], bridges int32[], prototypes string, source string) {
+        class_text.add("class " + name + " {\n")
+        local var index int64 = 0
+        while index < names.length {
+            class_text.add("    var " + names[index] + " " + bridge_type_text(bridges[index]) + " = " + default_value(bridges[index]) + "\n")
+            index = index + 1
+        }
+        class_text.add("}\n")
+        IMPORTS.classes[name] = ImportedClass.new(prototypes: prototypes source: source)
+    }
+
+    func default_value(bridge_id int32) string {
+        local const kind uint8 = BRIDGES.kinds[bridge_id]
+        if kind == BRIDGE_NUMBER {
+            if BRIDGES.sarlin[bridge_id].starts_with("float") {
+                return "0.0"
+            }
+            return "0"
+        } else if kind == BRIDGE_BOOL {
+            return "false"
+        } else if kind == BRIDGE_TEXT or kind == BRIDGE_FIXED_TEXT {
+            return "\"\""
+        } else if kind == BRIDGE_FIXED_ARRAY {
+            local var values string[] = []
+            local var index int64 = 0
+            while index < BRIDGES.lengths[bridge_id] {
+                values.add(default_value(BRIDGES.elements[bridge_id]))
+                index = index + 1
+            }
+            return "[" + joined(values, ", ") + "]"
+        } else if kind == BRIDGE_CALLBACK {
+            return "sarlin_unset_" + BRIDGES.names[bridge_id]
+        } else if kind == BRIDGE_OBJECT {
+            return BRIDGES.names[bridge_id] + ".new()"
+        }
+        return "null"
+    }
+
+    func constant(name string, value int64, ctype int32) {
+        local var sarlin string = "int64"
+        local const constant_bridge int32 = bridge(ctype, POSITION_RESULT)
+        if constant_bridge >= 0 and BRIDGES.kinds[constant_bridge] == BRIDGE_NUMBER {
+            sarlin = BRIDGES.sarlin[constant_bridge]
+        }
+        local const text string = wrapped_text(sarlin, value)
+        if text.starts_with("-") {
+            globals.add("const " + name + " " + sarlin + " = -(" + slice_bytes(text.to_bytes(), 1, text.length).to_text() + ")\n")
+        } else {
+            globals.add("const " + name + " " + sarlin + " = " + text + "\n")
+        }
+    }
+
+    func value(name string, value_type int32) {
+        local const value_bridge int32 = bridge(value_type, POSITION_RESULT)
+        if value_bridge < 0 {
+            diagnostics.add("C value '" + name + "' has type '" + bridge_failure + "', which Sarlin cannot represent yet")
+            return
+        }
+        local const getter string = "sarlin_value_" + name
+        local const symbol string = "sarlin_c_value_" + name
+        functions.add(external_text(getter, [], " " + bridge_type_text(value_bridge)))
+        IMPORTS.functions[getter] = ImportedFunction.new(symbol: symbol source: bridge_c(value_bridge) + " " + symbol + "(void) {\n    return " + bridge_result(value_bridge, "(" + name + ")", name) + ";\n}\n\n")
+        globals.add("const " + name + " " + bridge_type_text(value_bridge) + " = " + getter + "()\n")
+    }
+
+    func function_macro(name string, shape MacroShape) {
+        functions.add(external_text(name, [], ""))
+        IMPORTS.functions[name] = ImportedFunction.new(symbol: "sarlin_c_" + name variadic: true c_name: name return_c: "void" is_macro: true macro_parameters: shape.parameters macro_variadic: shape.variadic)
+    }
+
+    ## All the imported declarations as Sarlin source.
+    func source_text() string {
+        local var text TextBuilder = TextBuilder.new()
+        text.add(functions.build())
+        text.add(placeholders.build())
+        text.add(globals.build())
+        text.add(class_text.build())
+        text.add(shape_text.build())
+        return text.build()
+    }
+}
+
+const POSITION_PARAMETER uint8 = 0
+const POSITION_RESULT uint8 = 1
+const POSITION_FIELD uint8 = 2
+
+## An external C function with no body, as Sarlin source.
+func external_text(name string, parameters string[], return_text string) string {
+    return "external C func " + name + "(" + joined(parameters, ", ") + ")" + return_text + "\nend external\n"
+}
+
+func class_prototypes(class_name string, spelling string) string {
+    local var text string = "void *sarlin_new_" + class_name + "(void);\nstatic inline void *sarlin_wrap_" + class_name + "(void *address);\n"
+    if spelling.length > 0 {
+        text = text + "static inline " + spelling + " sarlin_to_" + class_name + "(void *object);\nstatic inline void *sarlin_object_" + class_name + "(" + spelling + " value);\n"
+    }
+    return text
+}
+
+func class_runtime(class_name string, spelling string) string {
+    local const c string = class_name
+    local var storage string = ""
+    local var address string = "NULL"
+    if spelling.length > 0 {
+        storage = "    _Alignas(16) unsigned char storage[sizeof(" + spelling + ")];\n"
+        address = "((sarlin_storage_" + c + " *)object)->storage"
+    }
+    local var text string = "typedef struct {\n    SarlinCObject base;\n" + storage + "} sarlin_storage_" + c + ";\nstatic const uint64_t sarlin_offsets_" + c + "[3] = {0, 8, 16};\nstatic const uint8_t sarlin_kinds_" + c + "[3] = {18, 19, 20};\nstatic const SarlinObjectDescriptor sarlin_descriptor_" + c + " = {\n    3, sizeof(sarlin_storage_" + c + ") - 16, sarlin_offsets_" + c + ", sarlin_kinds_" + c + "\n};\nvoid *sarlin_new_" + c + "(void) {\n    SarlinCObject *object = sarlin_object_allocate(&sarlin_descriptor_" + c + ");\n    memset((char *)object + 16, 0, sizeof(sarlin_storage_" + c + ") - 16);\n    object->address = " + address + ";\n    return object;\n}\nstatic inline void *sarlin_wrap_" + c + "(void *address) {\n    if (address == NULL) return NULL;\n    SarlinCObject *object = sarlin_new_" + c + "();\n    object->address = address;\n    return object;\n}\n"
+    if spelling.length > 0 {
+        text = text + "static inline " + spelling + " sarlin_to_" + c + "(void *object) {\n    if (object == NULL) sarlin_c_null_error(\"" + c + "\");\n    return *(" + spelling + " *)((SarlinCObject *)object)->address;\n}\nstatic inline void *sarlin_object_" + c + "(" + spelling + " value) {\n    SarlinCObject *object = sarlin_new_" + c + "();\n    *(" + spelling + " *)object->address = value;\n    return object;\n}\n"
+    }
+    return text + "\n"
+}
+
+const TRAMPOLINES int64 = 16
+
+func is_direct_abi(bridge_id int32, abi_text string) bool {
+    if BRIDGES.kinds[bridge_id] != BRIDGE_NUMBER or BRIDGES.c[bridge_id] != abi_text {
+        return false
+    }
+    return abi_text == "int32_t" or abi_text == "uint32_t" or abi_text == "int64_t" or abi_text == "uint64_t" or abi_text == "float" or abi_text == "double"
+}
+
+## The C code that turns Sarlin callables into C function pointers for a shape.
+func callback_source(name string, parameter_bridges int32[], parameter_abis string[], result_bridge int32, result_abi string) string {
+    local var direct bool = true
+    local var index int64 = 0
+    while index < parameter_bridges.length {
+        if not is_direct_abi(parameter_bridges[index], parameter_abis[index]) {
+            direct = false
+        }
+        index = index + 1
+    }
+    if result_bridge >= 0 and not is_direct_abi(result_bridge, result_abi) {
+        direct = false
+    }
+    if direct {
+        return "static inline void *sarlin_callback_" + name + "(void *target) {\n    return target;\n}\nstatic inline void *sarlin_callable_" + name + "(void *pointer) {\n    if (pointer == NULL) sarlin_c_null_error(\"" + name + "\");\n    return pointer;\n}\n\n"
+    }
+    local var sarlin_result string = "void"
+    local var c_result string = "void"
+    if result_bridge >= 0 {
+        c_result = result_abi
+        if BRIDGES.kinds[result_bridge] == BRIDGE_BOOL {
+            sarlin_result = "uint8_t"
+        } else {
+            sarlin_result = bridge_c(result_bridge)
+        }
+    }
+    local var sarlin_parameters string[] = []
+    local var c_parameters string[] = []
+    local var c_parameter_list TextBuilder = TextBuilder.new()
+    local var forwarded TextBuilder = TextBuilder.new()
+    index = 0
+    while index < parameter_bridges.length {
+        sarlin_parameters.add(bridge_c(parameter_bridges[index]))
+        c_parameters.add(parameter_abis[index] + " a" + index)
+        c_parameter_list.add(", " + parameter_abis[index] + " a" + index)
+        forwarded.add(", a" + index)
+        index = index + 1
+    }
+    local var sarlin_parameter_text string = "void"
+    if not sarlin_parameters.is_empty() {
+        sarlin_parameter_text = joined(sarlin_parameters, ", ")
+    }
+    local var text TextBuilder = TextBuilder.new()
+    text.add("typedef " + sarlin_result + " (*sarlin_shape_" + name + ")(" + sarlin_parameter_text + ");\nstatic void *sarlin_targets_" + name + "[" + TRAMPOLINES + "];\nstatic void *sarlin_kept_" + name + "[" + TRAMPOLINES + "];\nstatic " + c_result + " sarlin_invoke_" + name + "(int slot" + c_parameter_list.build() + ") {\n")
+    local var release TextBuilder = TextBuilder.new()
+    local var values string[] = []
+    index = 0
+    while index < parameter_bridges.length {
+        local const parameter_bridge int32 = parameter_bridges[index]
+        text.add("    " + bridge_c(parameter_bridge) + " v" + index + " = " + bridge_result(parameter_bridge, "a" + index, name) + ";\n")
+        local const kind uint8 = BRIDGES.kinds[parameter_bridge]
+        if kind == BRIDGE_TEXT {
+            release.add("    sarlin_string_release(v" + index + ");\n")
+        } else if kind == BRIDGE_OBJECT or kind == BRIDGE_HANDLE {
+            release.add("    sarlin_object_release(v" + index + ");\n")
+        }
+        values.add("v" + index)
+        index = index + 1
+    }
+    local const release_text string = release.build()
+    local const call string = "((sarlin_shape_" + name + ")sarlin_targets_" + name + "[slot])(" + joined(values, ", ") + ")"
+    if result_bridge < 0 {
+        text.add("    " + call + ";\n" + release_text + "}\n")
+    } else {
+        text.add("    " + sarlin_result + " r = " + call + ";\n" + release_text)
+        local const kind uint8 = BRIDGES.kinds[result_bridge]
+        local var returned string = "(" + c_result + ")r"
+        if kind == BRIDGE_BOOL {
+            returned = "(r & 1) != 0"
+        } else if kind == BRIDGE_TEXT {
+            returned = "(sarlin_string_release(sarlin_kept_" + name + "[slot]), sarlin_kept_" + name + "[slot] = r, (" + c_result + ")sarlin_c_text(r))"
+        } else if kind == BRIDGE_HANDLE {
+            returned = "(sarlin_object_release(sarlin_kept_" + name + "[slot]), sarlin_kept_" + name + "[slot] = r, (" + c_result + ")sarlin_c_address(r))"
+        } else if kind == BRIDGE_OBJECT {
+            local const class_name string = BRIDGES.names[result_bridge]
+            returned = "({ __typeof__(sarlin_to_" + class_name + "(r)) copy = sarlin_to_" + class_name + "(r); sarlin_object_release(r); copy; })"
+        }
+        text.add("    return " + returned + ";\n}\n")
+    }
+    local var c_parameter_text string = "void"
+    if not c_parameters.is_empty() {
+        c_parameter_text = joined(c_parameters, ", ")
+    }
+    local const forwarded_text string = forwarded.build()
+    local var table string[] = []
+    local var slot int64 = 0
+    while slot < TRAMPOLINES {
+        local const slot_call string = "sarlin_invoke_" + name + "(" + slot + forwarded_text + ")"
+        local var body string = slot_call + ";"
+        if result_bridge >= 0 {
+            body = "return " + slot_call + ";"
+        }
+        text.add("__attribute__((no_sanitize(\"function\"))) static " + c_result + " sarlin_trampoline_" + name + "_" + slot + "(" + c_parameter_text + ") { " + body + " }\n")
+        table.add("(void *)sarlin_trampoline_" + name + "_" + slot)
+        slot = slot + 1
+    }
+    text.add("static void *const sarlin_trampolines_" + name + "[" + TRAMPOLINES + "] = {" + joined(table, ", ") + "};\nstatic inline void *sarlin_callback_" + name + "(void *target) {\n    if (target == NULL) return NULL;\n    for (int slot = 0; slot < " + TRAMPOLINES + "; slot += 1) if (sarlin_targets_" + name + "[slot] == target) return sarlin_trampolines_" + name + "[slot];\n    for (int slot = 0; slot < " + TRAMPOLINES + "; slot += 1) if (sarlin_targets_" + name + "[slot] == NULL) {\n        sarlin_targets_" + name + "[slot] = target;\n        return sarlin_trampolines_" + name + "[slot];\n    }\n    sarlin_c_callback_error(\"" + name + "\");\n}\nstatic inline void *sarlin_callable_" + name + "(void *pointer) {\n    if (pointer == NULL) sarlin_c_null_error(\"" + name + "\");\n    for (int slot = 0; slot < " + TRAMPOLINES + "; slot += 1) if (sarlin_trampolines_" + name + "[slot] == pointer) return sarlin_targets_" + name + "[slot];\n    sarlin_c_foreign_callable_error(\"" + name + "\");\n}\n\n")
+    return text.build()
+}
+
+## The outcome of importing: the Sarlin source to add, the renames to make in the
+## program, and the problems found, all at the import's span.
+class ImportResult {
+    var source string = ""
+    var aliases dictionary[string, string] = []
+    var failures string[] = []
+}
+
+## Reads the headers the program imports and makes its declarations for the C names it
+## uses.
+func import_headers(parser Parser, include_directories string[]) ImportResult {
+    local var result ImportResult = ImportResult.new()
+    local var headers string[] = []
+    for node in parser.children(parser.root) {
+        if parser.kinds[node] == NODE_IMPORT {
+            headers.add(parser.token_text(parser.last_tokens[node]))
+        }
+    }
+    IMPORTS = ImportTable.new(headers: headers.duplicate() include_directories: include_directories.duplicate())
+    local var declarations Declarations = read_headers(headers, include_directories)
+    if declarations.failure.length > 0 {
+        result.failures.add(declarations.failure)
+        return result
+    }
+    local var walk NameWalk = NameWalk.new()
+    walk.walk(parser, parser.root, false)
+    local var importable string[] = []
+    for name in sorted_unique_texts(walk.used.keys()) {
+        if not walk.declared.contains(name) and not IMPORT_RESERVED.contains(name) and not is_built_in_function(name) {
+            importable.add(name)
+        }
+    }
+    local var candidates string[] = []
+    for name in importable {
+        if not declarations.functions.contains(name) and not declarations.constants.contains(name) and not declarations.typedefs.contains(name) and not declarations.records.contains(name) and not declarations.variables.contains(name) and only_name_bytes(name, "_") {
+            candidates.add(name)
+        }
+    }
+    local var values dictionary[string, int32] = probe_values(headers, include_directories, candidates)
+    if PROBE_FAILURE.length > 0 {
+        result.failures.add(PROBE_FAILURE)
+        return result
+    }
+    local var macros dictionary[string, MacroShape] = []
+    for name in candidates {
+        if not values.contains(name) {
+            macros = function_macros(headers, include_directories)
+            break
+        }
+    }
+    local var importer Importer = Importer.new(declarations: declarations declared: walk.declared.duplicate())
+    for name in importable {
+        local const key string = importer.record_key(name)
+        if key.length > 0 {
+            importer.claim(key, name)
+        }
+    }
+    for name in importable {
+        if importer.declarations.functions.contains(name) {
+            importer.function(name, importer.declarations.functions[name].duplicate())
+        } else if importer.declarations.constants.contains(name) {
+            local const constant CConstant = importer.declarations.constants[name].duplicate()
+            importer.constant(name, constant.value, constant.ctype)
+        } else if values.contains(name) {
+            importer.value(name, values[name])
+        } else if macros.contains(name) {
+            importer.function_macro(name, macros[name].duplicate())
+        }
+    }
+    local var built dictionary[string, bool] = []
+    while not importer.queue.is_empty() {
+        local const key string = importer.queue[importer.queue.length - 1]
+        importer.queue.remove_at(importer.queue.length - 1)
+        if not built.contains(key) {
+            built[key] = true
+            importer.build_class(key)
+        }
+    }
+    result.source = importer.source_text()
+    result.aliases = importer.aliases.duplicate()
+    result.failures = importer.diagnostics.duplicate()
+    return result
+}
+
+## The problems that stopped parse_sources last, or none.
+var SOURCE_PROBLEMS Diagnostic[] = []
+
+## Lexes files joined with a line end after each, each on its own, as check_sources_in
+## does.
+func lex_sources(texts string[]) Lexer {
+    local var joined_text TextBuilder = TextBuilder.new()
+    local var ends int64[] = []
+    local var length int64 = 0
+    for text in texts {
+        joined_text.add(text)
+        joined_text.add("\n")
+        length = length + text.length
+        ends.add(length)
+        length = length + 1
+    }
+    local var lexer Lexer = Lexer.new(bytes: joined_text.build().to_bytes())
+    lexer.lex_files(ends)
+    return lexer
+}
+
+## Lexes and parses the files, then reads the C headers they import and adds what the
+## program uses from them, as check_sources_in does before its checks. When something
+## stops it, SOURCE_PROBLEMS says what.
+## With single set, the one file is lexed without the line end that
+## otherwise follows each file.
+func parse_sources(texts string[], include_directories string[], single bool) Parser {
+    SOURCE_PROBLEMS = []
+    local var parser Parser = Parser.new()
+    IMPORTS = ImportTable.new()
+    if single {
+        local var lexer Lexer = Lexer.new(bytes: texts[0].to_bytes())
+        lexer.lex()
+        parser = Parser.new(lexer: lexer)
+    } else {
+        parser = Parser.new(lexer: lex_sources(texts))
+    }
+    if not parser.lexer.diagnostics.is_empty() {
+        SOURCE_PROBLEMS = parser.lexer.diagnostics.duplicate()
+        return parser
+    }
+    parser.parse()
+    if parser.failed {
+        SOURCE_PROBLEMS.add(Diagnostic.new(message: parser.error_message start_byte: parser.error_start end_byte: parser.error_end))
+        return parser
+    }
+    local const first_import int32 = parser.child_of_kind(parser.root, NODE_IMPORT)
+    if first_import < 0 {
+        return parser
+    }
+    local const span_start int64 = parser.start_byte(first_import)
+    local const span_end int64 = parser.end_byte(first_import)
+    local var imported ImportResult = import_headers(parser, include_directories)
+    if not imported.failures.is_empty() {
+        for failure in imported.failures {
+            SOURCE_PROBLEMS.add(Diagnostic.new(message: failure start_byte: span_start end_byte: span_end))
+        }
+        return parser
+    }
+    if imported.source.length > 0 {
+        # Parse again with the imported declarations as one more file after the rest,
+        # then move their tokens onto the import.
+        local const user_tokens int32 = parser.lexer.token_total - 1
+        local const end_of_file_start int32 = parser.lexer.starts[user_tokens]
+        local var all_texts string[] = texts.duplicate()
+        all_texts.add(imported.source)
+        local var lexer Lexer = lex_sources(all_texts)
+        local const total int32 = lexer.token_total
+        local var token int32 = user_tokens
+        while token < total - 1 {
+            lexer.store_value(token, lexer.token_value(token))
+            token = token + 1
+        }
+        parser = Parser.new(lexer: lexer)
+        parser.parse()
+        if parser.failed {
+            SOURCE_PROBLEMS.add(Diagnostic.new(message: "internal compiler error: imported C declarations did not parse: " + parser.error_message start_byte: span_start end_byte: span_end))
+            return parser
+        }
+        token = user_tokens
+        while token < total - 1 {
+            parser.lexer.starts[token] = span_start
+            parser.lexer.ends[token] = span_end
+            token = token + 1
+        }
+        parser.lexer.starts[total - 1] = end_of_file_start
+        parser.lexer.ends[total - 1] = end_of_file_start
+    }
+    if not imported.aliases.is_empty() {
+        rename_names(parser, parser.root, imported.aliases)
+    }
+    return parser
+}
+
+## Renames type names and identifiers: the C names of a
+## struct that a program uses under more than one typedef all become one class.
+func rename_names(parser Parser, node int32, aliases dictionary[string, string]) {
+    local const kind uint8 = parser.kinds[node]
+    if kind == NODE_TYPE or kind == NODE_IDENTIFIER {
+        local const token int32 = parser.first_tokens[node]
+        local const name string = parser.token_text(token)
+        if aliases.contains(name) {
+            parser.lexer.store_value(token, aliases[name])
+        }
+    }
+    local var skip_first bool = kind == NODE_NAMED
+    for child in parser.children(node) {
+        if skip_first {
+            skip_first = false
+            continue
+        }
+        rename_names(parser, child, aliases)
+    }
+}
+
+## The C type a Sarlin type is passed to a macro as.
+func c_argument_type(name string) string {
+    if name == "int8" or name == "int16" or name == "int32" or name == "int64" or name == "uint8" or name == "uint16" or name == "uint32" or name == "uint64" {
+        return name + "_t"
+    } else if name == "float32" {
+        return "float"
+    } else if name == "float64" {
+        return "double"
+    } else if name == "bool" {
+        return "bool"
+    } else if name == "string" {
+        return "const char *"
+    }
+    return "void *"
+}
+
+## The Sarlin type a C result becomes, or "" with MACRO_FAILURE saying what it is.
+func sarlin_result_type(value int32) string {
+    local const kind uint8 = CTYPES.kinds[value]
+    if kind == CTYPE_BOOL {
+        return "bool"
+    } else if kind == CTYPE_CHAR {
+        return "int8"
+    } else if kind == CTYPE_INTEGER {
+        local const bits int64 = CTYPES.bits[value]
+        if bits == 8 or bits == 16 or bits == 32 or bits == 64 {
+            if CTYPES.signed[value] {
+                return "int" + bits
+            }
+            return "uint" + bits
+        }
+        MACRO_FAILURE = "a " + bits + "-bit integer"
+        return ""
+    } else if kind == CTYPE_FLOAT {
+        if CTYPES.bits[value] == 16 or CTYPES.bits[value] == 32 {
+            return "float32"
+        }
+        return "float64"
+    } else if kind == CTYPE_POINTER and CTYPES.targets[value] == ctype_char() {
+        return "string"
+    }
+    MACRO_FAILURE = ctype_debug(value)
+    return ""
+}
+
+## Why macro_result could not tell what a macro gives, or "".
+var MACRO_FAILURE string = ""
+
+## The type of sarlin_probe_result as clang gives it with typedefs taken away, or -1.
+func desugared_result(tree Json, node int32) int32 {
+    for child in tree.items(node, "inner") {
+        if json_kind_is(tree, child, "VarDecl") and tree.text_is(child, "name", "sarlin_probe_result") {
+            local const type_node int32 = tree.get(child, "type")
+            if type_node < 0 or not tree.has_text(type_node, "desugaredQualType") {
+                return -1
+            }
+            local const found int32 = parse_ctype(tree.text(type_node, "desugaredQualType"))
+            return found
+        }
+        local const found int32 = desugared_result(tree, child)
+        if found >= 0 {
+            return found
+        }
+    }
+    return -1
+}
+
+## What a C macro gives when called with arguments of these Sarlin types: a Sarlin type,
+## "" when it gives nothing, or "" with MACRO_FAILURE saying why it cannot be used, as
+## clang is asked for it.
+func macro_result(name string, arguments string[]) string {
+    MACRO_FAILURE = ""
+    local const key string = name + "(" + joined(arguments, ",") + ")"
+    if IMPORTS.macro_results.contains(key) {
+        local const cached string = IMPORTS.macro_results[key]
+        if cached.starts_with("!") {
+            MACRO_FAILURE = slice_bytes(cached.to_bytes(), 1, cached.length).to_text()
+            return ""
+        }
+        return cached
+    }
+    local const result string = probe_macro_result(name, arguments)
+    if MACRO_FAILURE.length > 0 {
+        IMPORTS.macro_results[key] = "!" + MACRO_FAILURE
+    } else {
+        IMPORTS.macro_results[key] = result
+    }
+    return result
+}
+
+func probe_macro_result(name string, arguments string[]) string {
+    local var prefix TextBuilder = TextBuilder.new()
+    prefix.add("#include <stdbool.h>\n#include <stdint.h>\n")
+    prefix.add(header_includes(IMPORTS.headers))
+    prefix.add("void sarlin_probe(void) {\n")
+    local var list string[] = []
+    local var index int64 = 0
+    for argument in arguments {
+        prefix.add("    " + c_argument_type(argument) + " a" + index + " = 0;\n")
+        list.add("a" + index)
+        index = index + 1
+    }
+    local const prefix_text string = prefix.build()
+    local const call string = name + "(" + joined(list, ", ") + ")"
+    local var valued ClangRun = run_clang_json(prefix_text + "    __auto_type sarlin_probe_result = " + call + ";\n}\n", IMPORTS.include_directories)
+    local var tree Json = parse_clang_output(valued.output)
+    if CLANG_OUTPUT_FAILURE.length > 0 {
+        MACRO_FAILURE = CLANG_OUTPUT_FAILURE
+        return ""
+    }
+    local var found dictionary[string, int32] = []
+    for node in tree.items(0, "inner") {
+        if json_kind_is(tree, node, "FunctionDecl") and tree.text_is(node, "name", "sarlin_probe") {
+            collect_probes(tree, node, found)
+            break
+        }
+    }
+    if found.contains("result") {
+        local var value int32 = desugared_result(tree, 0)
+        if value < 0 {
+            value = found["result"]
+        }
+        local const sarlin string = sarlin_result_type(value)
+        if sarlin.length == 0 {
+            MACRO_FAILURE = "C macro '" + name + "' gives " + MACRO_FAILURE + ", which Sarlin cannot represent"
+        }
+        return sarlin
+    }
+    local var empty ClangRun = run_clang_json(prefix_text + "    (void)(" + call + ");\n}\n", IMPORTS.include_directories)
+    if empty.status == 0 {
+        return ""
+    }
+    local var lines string[] = []
+    for line in text_lines(empty.errors) {
+        if line.contains("error") {
+            lines.add(line)
+        }
+    }
+    MACRO_FAILURE = "C macro '" + name + "' cannot be used with these arguments:\n" + joined(lines, "\n")
+    return ""
+}

@@ -1,0 +1,7 @@
+test: calling_a_method_on_a_null_connection_stops_the_program
+build: ok
+exit: nonzero
+error: runtime error: cannot call method 'send' on null
+stdout:
+|before
+|true

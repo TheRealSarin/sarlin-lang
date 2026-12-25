@@ -1,0 +1,1 @@
+error 1:10:9-1:11:10 expected C, Cpp, or Rust after 'external'

@@ -1,0 +1,46 @@
+name: Bug
+description: The compiler, the runtime or a compiled program does the wrong thing
+labels: [bug]
+body:
+  - type: textarea
+    id: program
+    attributes:
+      label: Smallest program that shows it
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: What happened, and what you expected
+      description: Give the command and its full output.
+    validations:
+      required: true
+  - type: dropdown
+    id: kind
+    attributes:
+      label: Kind
+      options:
+        - A correct program is rejected
+        - A wrong program is accepted
+        - A compiled program gives a wrong result
+        - The compiler or a compiled program crashes
+        - An error message is unclear
+        - Something is slow
+        - Something else
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Output of sarlin --version
+      placeholder: sarlin 0.1.9
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System, processor and clang version
+      placeholder: Ubuntu 24.04, x86-64, clang 18
+    validations:
+      required: true

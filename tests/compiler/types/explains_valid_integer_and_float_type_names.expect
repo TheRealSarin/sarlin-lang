@@ -1,0 +1,4 @@
+test: explains_valid_integer_and_float_type_names
+check: fails
+message: incorrect type declaration: 'int' is not a valid type. Please declare int8, int16, int32, or int64
+message: incorrect type declaration: 'float' is not a valid type. Please declare float32 or float64

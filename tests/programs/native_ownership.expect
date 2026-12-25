@@ -1,0 +1,23 @@
+test: managed_values_move_borrow_and_duplicate
+build: ok
+exit: 0
+stdout:
+|sword
+|shield
+|axe
+|1
+|["sword-tag"]
+|["sword-tag", "extra"]
+|2
+|axe
+|["sword-tag", "extra"]
+|6
+|9
+|[4, 5]
+|spare
+|6
+|[[1], [2]]
+|[1, 9]
+|second
+|first
+|first

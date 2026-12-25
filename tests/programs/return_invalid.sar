@@ -1,0 +1,12 @@
+func missing() int32 {
+    return
+}
+
+func extra() {
+    return 1
+}
+
+func main() {
+    missing()
+    extra()
+}

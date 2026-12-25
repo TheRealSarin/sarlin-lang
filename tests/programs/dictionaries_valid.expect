@@ -1,0 +1,17 @@
+test: program_dictionaries_valid
+build: ok
+exit: 0
+stdout:
+|120
+|3
+|true
+|0
+|["Bob", "Alice", "Danny"]
+|[120, 80, 70]
+|true
+|["A": 1, "B": 2]
+|100
+|[10, 20]
+|Bob: 120
+|Alice: 80
+|Danny: 70

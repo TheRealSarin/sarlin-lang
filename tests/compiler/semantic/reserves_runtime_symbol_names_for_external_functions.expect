@@ -1,0 +1,3 @@
+test: reserves_runtime_symbol_names_for_external_functions
+check: fails
+message: external function name 'sarlin_array_release' is reserved for the Sarlin runtime

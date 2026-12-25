@@ -1,0 +1,15 @@
+func main() {
+    local var scores dictionary[string, int32] = [
+        "Bob": 100
+        "Alice": 80
+    ]
+    local var same dictionary[string, int32] = ["Alice": 80 "Bob": 100]
+
+    print(scores)
+    print(scores["Bob"])
+    print(scores == same)
+    scores["Bob"] = 120
+    scores["Danny"] = 70
+    print(scores)
+    print(scores.length)
+}

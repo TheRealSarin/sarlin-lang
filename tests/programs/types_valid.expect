@@ -1,0 +1,7 @@
+test: program_types_valid
+build: ok
+exit: 0
+stdout:
+|15
+|true
+|John Smith

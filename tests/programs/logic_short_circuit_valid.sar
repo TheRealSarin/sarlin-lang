@@ -1,0 +1,29 @@
+#### `and` skips its right side when the left side is false, and `or` when it is true.
+
+func noisy(answer bool) bool {
+    print("called")
+    return answer
+}
+
+func main() {
+    local var values int32[] = [4, 8, 15]
+    local var i int64 = 3
+    if i < values.length and values[i] == 15 {
+        print("found")
+    }
+    if i >= values.length or values[i] == 15 {
+        print("guarded")
+    }
+    local var names string[] = ["a", "bb"]
+    local var position int64 = 2
+    local var long bool = position < names.length and (names[position] + "x").length > 2
+    print(long)
+    position = 1
+    long = position < names.length and (names[position] + "x").length > 2
+    print(long)
+    print(false and noisy(true))
+    print(true or noisy(false))
+    print(true and noisy(false))
+    print(false or noisy(true))
+    print(true and true and false or true)
+}

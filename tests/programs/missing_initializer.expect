@@ -1,0 +1,3 @@
+test: program_missing_initializer
+build: fails
+error: 2:5: error: global declarations are not allowed inside functions; use 'local var' or 'local const'

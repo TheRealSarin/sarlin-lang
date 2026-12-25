@@ -1,0 +1,6 @@
+test: program_native_dictionary_nested
+build: ok
+exit: 0
+stdout:
+|["Bob": ["Health": 100, "Score": 50], "Alice": ["Health": 80, "Score": 90]]
+|["Bob": ["Health": 25, "Score": 50], "Alice": ["Health": 80, "Score": 90]]

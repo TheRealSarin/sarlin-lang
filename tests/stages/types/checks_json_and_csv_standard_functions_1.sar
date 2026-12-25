@@ -1,0 +1,1 @@
+func main() { local var scores dictionary[string, int32] = ["Ada": 10] local var encoded string = JSON.stringify(scores) local var decoded dictionary[string, int32] = JSON.parse(encoded) local var rows string[][] = [["name", "score"], ["Ada", "10"]] local var csv string = CSV.stringify(rows) local var parsed string[][] = CSV.parse(csv) print(decoded) print(parsed) }

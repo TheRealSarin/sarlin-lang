@@ -1,0 +1,107 @@
+## Token kinds.
+## A kind is a position in KIND_NAMES.
+const KIND_EXTERNAL uint8 = 0
+const KIND_EXTERNAL_BODY uint8 = 1
+const KIND_CALLABLE uint8 = 2
+const KIND_SIGNAL uint8 = 3
+const KIND_EMIT uint8 = 4
+const KIND_FUNC uint8 = 5
+const KIND_RETURN uint8 = 6
+const KIND_VAR uint8 = 7
+const KIND_CONST uint8 = 8
+const KIND_LOCAL uint8 = 9
+const KIND_DEFINE uint8 = 10
+const KIND_CLASS uint8 = 11
+const KIND_AS uint8 = 12
+const KIND_IF uint8 = 13
+const KIND_ELSE uint8 = 14
+const KIND_WHILE uint8 = 15
+const KIND_FOR uint8 = 16
+const KIND_IN uint8 = 17
+const KIND_TO uint8 = 18
+const KIND_BREAK uint8 = 19
+const KIND_CONTINUE uint8 = 20
+const KIND_AND uint8 = 21
+const KIND_OR uint8 = 22
+const KIND_NOT uint8 = 23
+const KIND_TRUE uint8 = 24
+const KIND_FALSE uint8 = 25
+const KIND_NULL uint8 = 26
+const KIND_SELF_VALUE uint8 = 27
+const KIND_TAKE uint8 = 28
+const KIND_RUN uint8 = 29
+const KIND_TOGETHER uint8 = 30
+const KIND_DOC_COMMENT uint8 = 31
+const KIND_FILE_COMMENT uint8 = 32
+const KIND_IDENTIFIER uint8 = 33
+const KIND_INTEGER uint8 = 34
+const KIND_DURATION uint8 = 35
+const KIND_FLOAT uint8 = 36
+const KIND_STRING uint8 = 37
+const KIND_LEFT_PAREN uint8 = 38
+const KIND_RIGHT_PAREN uint8 = 39
+const KIND_LEFT_BRACE uint8 = 40
+const KIND_RIGHT_BRACE uint8 = 41
+const KIND_LEFT_BRACKET uint8 = 42
+const KIND_RIGHT_BRACKET uint8 = 43
+const KIND_COMMA uint8 = 44
+const KIND_COLON uint8 = 45
+const KIND_DOT uint8 = 46
+const KIND_PLUS uint8 = 47
+const KIND_MINUS uint8 = 48
+const KIND_STAR uint8 = 49
+const KIND_SLASH uint8 = 50
+const KIND_PERCENT uint8 = 51
+const KIND_EQUAL uint8 = 52
+const KIND_EQUAL_EQUAL uint8 = 53
+const KIND_BANG_EQUAL uint8 = 54
+const KIND_GREATER uint8 = 55
+const KIND_GREATER_EQUAL uint8 = 56
+const KIND_LESS uint8 = 57
+const KIND_LESS_EQUAL uint8 = 58
+const KIND_END_OF_FILE uint8 = 59
+
+var KIND_NAMES string[60] = [
+    "External", "ExternalBody", "Callable", "Signal", "Emit", "Func", "Return", "Var",
+    "Const", "Local", "Define", "Class", "As", "If", "Else", "While", "For", "In", "To",
+    "Break", "Continue", "And", "Or", "Not", "True", "False", "Null", "SelfValue", "Take",
+    "Run", "Together", "DocComment", "FileComment", "Identifier", "Integer", "Duration",
+    "Float", "String", "LeftParen", "RightParen", "LeftBrace", "RightBrace", "LeftBracket",
+    "RightBracket", "Comma", "Colon", "Dot", "Plus", "Minus", "Star", "Slash", "Percent",
+    "Equal", "EqualEqual", "BangEqual", "Greater", "GreaterEqual", "Less", "LessEqual",
+    "EndOfFile"
+]
+
+## Whether a token of this kind carries text in its value.
+var KIND_HAS_VALUE bool[60] = [
+    false, true, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false, false,
+    false, false, true, true, true, true, true,
+    true, true, false, false, false, false, false,
+    false, false, false, false, false, false, false, false, false,
+    false, false, false, false, false, false, false,
+    false
+]
+
+## Keywords as bytes, compared directly against the source, and the kind of each.
+var KEYWORD_BYTES uint8[][] = [
+    "external".to_bytes(), "callable".to_bytes(), "signal".to_bytes(), "emit".to_bytes(),
+    "func".to_bytes(), "return".to_bytes(), "var".to_bytes(), "const".to_bytes(),
+    "local".to_bytes(), "define".to_bytes(), "class".to_bytes(), "as".to_bytes(),
+    "if".to_bytes(), "else".to_bytes(), "while".to_bytes(), "for".to_bytes(), "in".to_bytes(),
+    "to".to_bytes(), "break".to_bytes(), "continue".to_bytes(), "and".to_bytes(),
+    "or".to_bytes(), "not".to_bytes(), "true".to_bytes(), "false".to_bytes(), "null".to_bytes(),
+    "self".to_bytes(), "take".to_bytes(), "run".to_bytes(), "together".to_bytes()
+]
+var KEYWORD_KINDS uint8[] = [
+    0, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+    25, 26, 27, 28, 29, 30
+]
+
+## A lexing error and the bytes it covers.
+class Diagnostic {
+    var message string = ""
+    var start_byte int64 = 0
+    var end_byte int64 = 0
+}

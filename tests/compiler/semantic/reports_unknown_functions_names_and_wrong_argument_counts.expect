@@ -1,0 +1,5 @@
+test: reports_unknown_functions_names_and_wrong_argument_counts
+check: fails
+message: function 'add' expects 2 argument(s), but 1 were provided
+message: name 'missing' is not defined in this scope
+message: unknown function 'unknown'

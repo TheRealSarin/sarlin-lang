@@ -1,0 +1,60 @@
+## Signals: the list of functions connected to each, in the order they were connected.
+
+func sarlin_signal_new() address {
+    return sarlin_allocate_zeroed(1, SARLIN_SIGNAL_SIZE)
+}
+
+func sarlin_signal_release(signal address) {
+    if signal == null {
+        return
+    }
+    free(load_address(signal, SARLIN_SIGNAL_LISTENERS))
+    free(signal)
+}
+
+func sarlin_signal_connect(signal address, listener address) {
+    local const length int64 = load_int64(signal, SARLIN_SIGNAL_LENGTH)
+    local var listeners address = load_address(signal, SARLIN_SIGNAL_LISTENERS)
+    local var position int64 = 0
+    while position < length {
+        if load_address(listeners, position * 8) == listener {
+            return
+        }
+        position = position + 1
+    }
+    local var capacity int64 = load_int64(signal, SARLIN_SIGNAL_CAPACITY)
+    if length == capacity {
+        capacity = capacity * 2
+        if capacity == 0 {
+            capacity = 4
+        }
+        listeners = sarlin_reallocate(listeners, capacity * 8)
+        store_address(signal, SARLIN_SIGNAL_LISTENERS, listeners)
+        store_int64(signal, SARLIN_SIGNAL_CAPACITY, capacity)
+    }
+    store_address(listeners, length * 8, listener)
+    store_int64(signal, SARLIN_SIGNAL_LENGTH, length + 1)
+}
+
+func sarlin_signal_disconnect(signal address, listener address) {
+    local const length int64 = load_int64(signal, SARLIN_SIGNAL_LENGTH)
+    local const listeners address = load_address(signal, SARLIN_SIGNAL_LISTENERS)
+    local var position int64 = 0
+    while position < length {
+        if load_address(listeners, position * 8) == listener {
+            local const place address = address_add(listeners, position * 8)
+            memory_move(place, address_add(place, 8), (length - position - 1) * 8)
+            store_int64(signal, SARLIN_SIGNAL_LENGTH, length - 1)
+            return
+        }
+        position = position + 1
+    }
+}
+
+func sarlin_signal_length(signal address) uint64 {
+    return load_uint64(signal, SARLIN_SIGNAL_LENGTH)
+}
+
+func sarlin_signal_listener(signal address, position uint64) address {
+    return load_address(load_address(signal, SARLIN_SIGNAL_LISTENERS), position * 8)
+}

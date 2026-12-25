@@ -1,0 +1,5 @@
+test: program_integer_division_overflow_invalid
+build: ok
+exit: nonzero
+error: error: the minimum signed integer cannot be divided by -1
+stdout:

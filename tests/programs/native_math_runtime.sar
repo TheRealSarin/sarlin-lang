@@ -1,0 +1,21 @@
+#### Math over loop carried values keeps real libm calls that constant folding cannot remove.
+
+func main() {
+    local var total float64 = 0.0
+    local var seed float64 = 1.0
+    local var index int32 = 0
+
+    while index < 100 {
+        seed = seed + 0.37
+        total = total + power(seed, 2.0)
+        total = total + square_root(seed)
+        total = total + round(seed)
+        total = total + round_up(seed)
+        total = total + round_down(seed)
+        index = index + 1
+    }
+
+    print(total)
+    print(round(total))
+    print(square_root(total))
+}

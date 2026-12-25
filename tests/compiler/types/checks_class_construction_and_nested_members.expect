@@ -1,0 +1,2 @@
+test: checks_class_construction_and_nested_members
+check: ok

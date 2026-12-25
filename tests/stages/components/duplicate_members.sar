@@ -1,0 +1,3 @@
+define Stats { var level int32 = 0 const level int32 = 1 func level() {} func grow() {} func grow() {} }
+class Hero [Stats] { var name string = "" var name string = "x" func name() {} }
+func main() {}

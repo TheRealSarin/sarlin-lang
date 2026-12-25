@@ -1,0 +1,1 @@
+define Value { var amount int32 = 0 } define Wrapper [Value as InnerValue] { const enabled bool = true } class Container [Wrapper as MainWrapper { enabled = false }] { var name string = "Container" } func main() {}

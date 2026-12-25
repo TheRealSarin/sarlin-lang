@@ -1,0 +1,6 @@
+test: text_builder_rejects_negative_sizes_and_impossible_reservations
+build: ok
+exit: nonzero
+error: runtime error: could not allocate
+stdout:
+|before

@@ -1,0 +1,4 @@
+external C func putchar(character int32) int32
+    return character;
+end external
+func main() { putchar(65) }

@@ -1,0 +1,12 @@
+#### Time values can live in class fields and arrays, and be duplicated.
+
+class Clock {
+    var timer Time = Time.countdown(5)
+}
+func main() {
+    local var clock Clock = Clock.new()
+    local var timers Time[] = [Time.countdown(3)]
+    local var copy Clock = clock.duplicate()
+    print(copy.timer.remaining > 0)
+    print(timers.length)
+}

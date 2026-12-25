@@ -1,0 +1,5 @@
+const values int32[] = [10, 20, 30]
+
+func main() {
+    values[0] = 99
+}

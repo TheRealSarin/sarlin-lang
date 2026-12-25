@@ -1,0 +1,287 @@
+## Numbers as text, text as numbers, and floats as integers.
+
+external symbol func snprintf(buffer address, count size, format address, ...) int32
+external symbol func __stdio_common_vsprintf(options int64, buffer address, count size, format address, locale address, arguments address) int32
+external symbol func strtod(text address, end address) float64
+external symbol func strtof(text address, end address) float32
+
+## The largest unsigned integer of a width from 1 to 64 bits.
+func sarlin_highest_unsigned(bits uint64) uint64 {
+    return shift_right(SARLIN_IMMORTAL, 64 - bits)
+}
+
+func sarlin_float_to_integer(value float64, bits uint8, is_signed uint8) uint64 {
+    # Two to the power of the width, or of one less: its exponent, moved into place.
+    local var power uint64 = bits
+    if is_signed != 0 {
+        power = power - 1
+    }
+    local const upper float64 = float_from_bits(shift_left(power + 1023, 52))
+    # Cutting toward zero reaches the lowest value from anything above the value below it.
+    if is_signed != 0 {
+        if value >= 0.0 - upper and value < upper {
+            local const whole int64 = value
+            return whole
+        }
+        if bits < 64 and value > 0.0 - upper - 1.0 and value < 0.0 {
+            return 0 - shift_left(1, power)
+        }
+    } else if value > -1.0 and value < upper {
+        if value <= 0.0 {
+            return 0
+        }
+        local const whole uint64 = value
+        return whole
+    }
+    sarlin_fail(text_address("runtime error: float value is outside the target integer range"))
+}
+
+## Writes digits so that the last is just before end, and gives where they start from end,
+## as a negative number.
+inline func sarlin_write_digits(end address, number uint64) int64 {
+    local var value uint64 = number
+    local var at int64 = 0
+    while value >= 10 {
+        local const rest uint64 = value / 10
+        at = at - 1
+        store_uint8(end, at, 48 + (value - rest * 10))
+        value = rest
+    }
+    at = at - 1
+    store_uint8(end, at, 48 + value)
+    return at
+}
+
+inline func sarlin_string_from_digits(value uint64, negative bool) address {
+    local const end address = address_add(stack_space(32), 32)
+    local var start int64 = sarlin_write_digits(end, value)
+    if negative {
+        start = start - 1
+        store_uint8(end, start, 45)
+    }
+    local const length uint64 = 0 - start
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(address_add(result, SARLIN_STRING_SIZE), address_add(end, start), length)
+    return result
+}
+
+func sarlin_string_from_i64(value int64) address {
+    if value < 0 {
+        return sarlin_string_from_digits(0 - value, true)
+    }
+    return sarlin_string_from_digits(value, false)
+}
+
+func sarlin_string_from_u64(value uint64) address {
+    return sarlin_string_from_digits(value, false)
+}
+
+## Writes a number as C's "%.*g" does, with a zero byte after it, and gives its length.
+func sarlin_format_float(buffer address, capacity uint64, value float64, precision int32) int32 {
+    if target_is("windows") {
+        # The C runtime has only this function behind its printf family. Its arguments are
+        # a list of 8-byte slots, and 2 asks for what C99's snprintf returns.
+        local const arguments address = stack_bytes(16)
+        store_int32(arguments, 0, precision)
+        store_float64(arguments, 8, value)
+        return __stdio_common_vsprintf(2, buffer, capacity, text_address("%.*g"), null, arguments)
+    } else {
+        return snprintf(buffer, capacity, text_address("%.*g"), precision, value)
+    }
+}
+
+func sarlin_string_from_f64(value float64) address {
+    # Whole numbers of up to 15 digits are written as integers are. Zero is left out
+    # because it may be negative zero.
+    if (value > 0.0 and value < 1000000000000000.0) or (value < 0.0 and value > -1000000000000000.0) {
+        local const whole int64 = value
+        local const again float64 = whole
+        if again == value {
+            return sarlin_string_from_i64(whole)
+        }
+    }
+    local const buffer address = stack_space(64)
+    local const length int32 = sarlin_format_float(buffer, 64, value, 15)
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(address_add(result, SARLIN_STRING_SIZE), buffer, length)
+    return result
+}
+
+func sarlin_string_from_bool(value uint8) address {
+    if value != 0 {
+        return sarlin_string_from_memory(text_address("true"), 4)
+    }
+    return sarlin_string_from_memory(text_address("false"), 5)
+}
+
+never func sarlin_string_number_fail(value address, type address, before address, reason address) {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const text address = load_address(value, SARLIN_STRING_DATA)
+    local var shown uint64 = length
+    if shown > 40 {
+        shown = 40
+    }
+    # What is shown ends at a zero byte, as C's "%s" does.
+    local const zero address = memchr(text, 0, shown)
+    if zero != null {
+        shown = address_difference(zero, text)
+    }
+    sarlin_error_text(text_address("runtime error: cannot convert '"))
+    sarlin_error_bytes(text, shown)
+    if length > 40 {
+        sarlin_error_text(text_address("..."))
+    }
+    sarlin_error_text(text_address("' to "))
+    sarlin_error_text(type)
+    sarlin_error_text(text_address(": "))
+    sarlin_error_text(before)
+    sarlin_error_text(reason)
+    sarlin_error_end()
+}
+
+cold func sarlin_number_type_name(is_signed bool, is_float bool, bits int32) address {
+    if is_float {
+        if bits == 32 {
+            return text_address("float32")
+        }
+        return text_address("float64")
+    }
+    if is_signed {
+        if bits == 8 {
+            return text_address("int8")
+        } else if bits == 16 {
+            return text_address("int16")
+        } else if bits == 32 {
+            return text_address("int32")
+        }
+        return text_address("int64")
+    }
+    if bits == 8 {
+        return text_address("uint8")
+    } else if bits == 16 {
+        return text_address("uint16")
+    } else if bits == 32 {
+        return text_address("uint32")
+    }
+    return text_address("uint64")
+}
+
+never func sarlin_not_whole_number(value address, bits int32, is_signed bool) {
+    sarlin_string_number_fail(value, sarlin_number_type_name(is_signed, false, bits), text_address(""), text_address("not a whole number"))
+}
+
+## Text too large for its type, unless something after the digits read so far shows that
+## it is not a number at all.
+never func sarlin_integer_text_too_large(value address, position uint64, bits int32, is_signed bool) {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const text address = load_address(value, SARLIN_STRING_DATA)
+    local var rest uint64 = position
+    while rest < length {
+        if not sarlin_is_digit(load_uint8(text, rest)) {
+            sarlin_not_whole_number(value, bits, is_signed)
+        }
+        rest = rest + 1
+    }
+    local const type address = sarlin_number_type_name(is_signed, false, bits)
+    sarlin_string_number_fail(value, type, text_address("outside the range of "), type)
+}
+
+inline func sarlin_is_digit(byte uint8) bool {
+    return byte >= 48 and byte <= 57
+}
+
+## The digits of value from position as a number no larger than limit.
+inline func sarlin_read_digits(value address, start uint64, limit uint64, bits int32, is_signed bool) uint64 {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const text address = load_address(value, SARLIN_STRING_DATA)
+    local var position uint64 = start
+    if position == length {
+        sarlin_not_whole_number(value, bits, is_signed)
+    }
+    local var result uint64 = 0
+    while position < length {
+        local const digit uint8 = load_uint8(text, position)
+        if not sarlin_is_digit(digit) {
+            sarlin_not_whole_number(value, bits, is_signed)
+        }
+        local const amount uint64 = digit - 48
+        if result > (limit - amount) / 10 {
+            sarlin_integer_text_too_large(value, position, bits, is_signed)
+        }
+        result = result * 10 + amount
+        position = position + 1
+    }
+    return result
+}
+
+inline func sarlin_starts_with_minus(value address) bool {
+    if load_uint64(value, SARLIN_STRING_LENGTH) == 0 {
+        return false
+    }
+    return load_uint8(load_address(value, SARLIN_STRING_DATA), 0) == 45
+}
+
+func sarlin_string_to_signed(value address, bits int32) int64 {
+    local const width uint64 = bits
+    local const limit uint64 = sarlin_highest_unsigned(width - 1)
+    if sarlin_starts_with_minus(value) {
+        return 0 - sarlin_read_digits(value, 1, limit + 1, bits, true)
+    }
+    return sarlin_read_digits(value, 0, limit, bits, true)
+}
+
+func sarlin_string_to_unsigned(value address, bits int32) uint64 {
+    if sarlin_starts_with_minus(value) {
+        sarlin_string_number_fail(value, sarlin_number_type_name(false, false, bits), text_address(""), text_address("negative number cannot be stored in an unsigned integer"))
+    }
+    return sarlin_read_digits(value, 0, sarlin_highest_unsigned(bits), bits, false)
+}
+
+## The first position from start on that does not hold a digit.
+func sarlin_digits_end(text address, start uint64, length uint64) uint64 {
+    local var position uint64 = start
+    while position < length and sarlin_is_digit(load_uint8(text, position)) {
+        position = position + 1
+    }
+    return position
+}
+
+func sarlin_string_to_float(value address, bits int32) float64 {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const text address = load_address(value, SARLIN_STRING_DATA)
+    local var start uint64 = 0
+    if sarlin_starts_with_minus(value) {
+        start = 1
+    }
+    local var position uint64 = sarlin_digits_end(text, start, length)
+    local var valid bool = position > start
+    if valid and position < length and load_uint8(text, position) == 46 {
+        start = position + 1
+        position = sarlin_digits_end(text, start, length)
+        valid = position > start
+    }
+    if valid and position < length and bit_or(load_uint8(text, position), 32) == 101 {
+        position = position + 1
+        if position < length and (load_uint8(text, position) == 43 or load_uint8(text, position) == 45) {
+            position = position + 1
+        }
+        start = position
+        position = sarlin_digits_end(text, start, length)
+        valid = position > start
+    }
+    if not valid or position != length {
+        sarlin_string_number_fail(value, sarlin_number_type_name(true, true, bits), text_address(""), text_address("not a number"))
+    }
+    local var result float64 = 0.0
+    if bits == 32 {
+        result = strtof(text, null)
+    } else {
+        result = strtod(text, null)
+    }
+    # All exponent bits set: infinity, since the text cannot spell "nan".
+    if bit_and(shift_right(float_bits(result), 52), 2047) == 2047 {
+        local const type address = sarlin_number_type_name(true, true, bits)
+        sarlin_string_number_fail(value, type, text_address("outside the range of "), type)
+    }
+    return result
+}

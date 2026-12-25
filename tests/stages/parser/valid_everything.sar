@@ -1,0 +1,83 @@
+#### File documentation.
+#### Second line.
+external C "stdio.h"
+
+## Adds numbers.
+external Rust func native_add(left int32, right int32) int32
+    return left + right;
+end external
+
+callable Transform(value int32) int32
+callable Notify(message string)
+callable doubler = double
+signal changed(value int32, name string)
+
+## Speed of everything.
+var speed float64 = -1.5
+const LIMIT int32 = -0x10
+var sizes int32[007][0] = []
+var lookup dictionary[string, int32[], 0016] = []
+var jobs job[int32][] = []
+
+## Movement.
+define Movable {
+    var speed float32 = 1.0
+    ## Moves.
+    func move() { speed = speed + 1 }
+}
+
+class Point [ Movable as motion { speed = 2.5 } Named ] {
+    var x int32 = 0
+    ## Doc for y.
+    const y int32 = 0
+    func reset() {
+        self.x = 0
+        self.motion.speed = 0
+        return
+    }
+}
+
+func double(value int32) int32 {
+    return value * 2
+}
+
+func work(take values int32[], scale int32) int32 {
+    local callable twice = double
+    local var total int32 = 0
+    for value, position in values {
+        if value > 3 and not (position == 2) or value != -value {
+            total = total + value * scale % 7 / 2 - -3
+            continue
+        } else if value <= 1 {
+            break
+        } else {
+            total = total - 1
+        }
+    }
+    for step in 0 to 10 {
+        while step >= 5 {
+            total = total + 1
+        }
+    }
+    emit changed(total, "done")
+    emit changed()
+    local var point Point = Point.new(x: 1 motion.speed: 2, y: 3)
+    point.x = point.x + 1
+    values[0] = values[1]
+    local var map dictionary[string, int32] = ["a": 1 "b\t\"c\"": 2]
+    local var empty int32[] = []
+    local var wait int64 = 1:30:250
+    local var week int64 = 1:6:23:59:59:999
+    local var zero int64 = 0:0
+    local var nested int32[][] = [[1, 2], [3]]
+    local var nothing Point = null
+    local var yes bool = true and false
+    local var handle job[int32] = run work(values, 2)
+    together {
+        first = run double(1)
+        run double(2)
+    }
+    print(work(values, 2)[0].x.y(1)(2))
+    return
+        total
+}

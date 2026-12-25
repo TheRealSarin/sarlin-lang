@@ -1,0 +1,29 @@
+#### Sarlin callable invocation and signal dispatch benchmark.
+
+var observed int64 = 0
+signal changed(value int64)
+callable calculate = transform
+
+func transform(value int64) int64 {
+    return value * 3 + 7
+}
+
+func observe(value int64) {
+    observed = observed + value
+}
+
+func main() {
+    changed.connect(observe)
+    local var round int64 = 0
+    local var checksum int64 = 0
+
+    while round < 100000000 {
+        checksum = checksum + calculate(round % 97)
+        emit changed(round % 11)
+        round = round + 1
+    }
+
+    changed.disconnect(observe)
+    print(checksum)
+    print(observed)
+}

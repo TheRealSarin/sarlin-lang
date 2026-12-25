@@ -1,0 +1,2710 @@
+## The type checker: it works out the type of every
+## expression, checks that each value fits where it goes, and reports problems in the
+## order of the source. The type of each expression is kept by node in expression_types for
+## the checks that come after it.
+
+## What check_run_call returns for a call that cannot be run.
+const NOT_RUNNABLE int32 = -2
+
+## What resolve_member found: nothing, a field, a function or a component namespace.
+const MEMBER_NONE uint8 = 0
+const MEMBER_FIELD uint8 = 1
+const MEMBER_FUNCTION uint8 = 2
+const MEMBER_COMPONENT uint8 = 3
+
+class TypeCheck {
+    var diagnostics Diagnostic[] = []
+
+    ## Each function, external function and callable, by name, as a signature.
+    var functions dictionary[string, int32] = []
+    ## Each callable type declared with 'callable Name(...)', as a signature.
+    var shapes dictionary[string, int32] = []
+    ## Each global, callable and signal, with its type.
+    var globals dictionary[string, int32] = []
+    ## The functions of the class or define whose function is being checked.
+    var current_methods dictionary[string, int32] = []
+    ## The class or define whose function is being checked, or NO_TYPE.
+    var current_owner int32 = NO_TYPE
+    ## The type of each expression node, or NO_TYPE.
+    var expression_types int32[] = []
+
+    ## Top-level items by kind, in source order.
+    var class_nodes int32[] = []
+    var define_nodes int32[] = []
+    var shape_nodes int32[] = []
+    var global_nodes int32[] = []
+    var function_nodes int32[] = []
+    var external_nodes int32[] = []
+    var callable_nodes int32[] = []
+    var signal_nodes int32[] = []
+
+    ## The first top-level item of each kind with each name.
+    var class_index dictionary[string, int32] = []
+    var define_index dictionary[string, int32] = []
+    var shape_index dictionary[string, int32] = []
+    var function_index dictionary[string, int32] = []
+
+    ## What member_assignment_target found besides the type.
+    var target_mutable bool = false
+    var target_member string = ""
+    ## What resolve_member found: the type of a field or component, or the signature of a
+    ## function, and whether a field can be assigned.
+    var member_type int32 = NO_TYPE
+    var member_mutable bool = false
+
+    func check(parser Parser) {
+        if TYPES.kinds.is_empty() {
+            TYPES.prepare()
+        }
+        local var node int32 = 0
+        while node < parser.node_count {
+            expression_types.add(NO_TYPE)
+            node = node + 1
+        }
+        for item in parser.children(parser.root) {
+            local const kind uint8 = parser.kinds[item]
+            if kind == NODE_CLASS {
+                class_nodes.add(item)
+            } else if kind == NODE_DEFINE {
+                define_nodes.add(item)
+            } else if kind == NODE_SHAPE {
+                shape_nodes.add(item)
+            } else if kind == NODE_VAR or kind == NODE_CONST {
+                global_nodes.add(item)
+            } else if kind == NODE_FUNCTION {
+                function_nodes.add(item)
+            } else if kind == NODE_EXTERNAL {
+                external_nodes.add(item)
+            } else if kind == NODE_CALLABLE {
+                callable_nodes.add(item)
+            } else if kind == NODE_SIGNAL {
+                signal_nodes.add(item)
+            }
+        }
+        index_names(parser, class_nodes, class_index)
+        index_names(parser, define_nodes, define_index)
+        index_names(parser, shape_nodes, shape_index)
+        index_names(parser, function_nodes, function_index)
+        collect_types(parser)
+        check_globals(parser)
+        check_owned_types(parser)
+        check_default_constructor_cycles(parser)
+        for function in function_nodes {
+            check_function(parser, function, NO_TYPE)
+        }
+    }
+
+    func index_names(parser Parser, nodes int32[], index dictionary[string, int32]) {
+        for node in nodes {
+            local const name string = parser.name_of(node)
+            if not index.contains(name) {
+                index[name] = node
+            }
+        }
+    }
+
+    ## The first class, define, callable type or function with a name, or -1.
+    func class_named(name string) int32 {
+        return class_index.get(name, -1)
+    }
+
+    func define_named(name string) int32 {
+        return define_index.get(name, -1)
+    }
+
+    func shape_named(name string) int32 {
+        return shape_index.get(name, -1)
+    }
+
+    func function_named(name string) int32 {
+        return function_index.get(name, -1)
+    }
+
+    func error(parser Parser, message string, node int32) {
+        diagnostics.add(Diagnostic.new(message: message start_byte: parser.start_byte(node) end_byte: parser.end_byte(node)))
+    }
+
+    func type_error(parser Parser, expected int32, found string, node int32) {
+        error(parser, "expected '" + TYPES.describe(expected) + "', found " + found, node)
+    }
+
+    func collect_types(parser Parser) {
+        for item in class_nodes {
+            reserved_type_name(parser, item, "class")
+        }
+        for item in define_nodes {
+            reserved_type_name(parser, item, "define")
+        }
+        for item in shape_nodes {
+            reserved_type_name(parser, item, "callable")
+        }
+        local var declared int32[] = function_nodes.duplicate()
+        for item in external_nodes {
+            declared.add(item)
+        }
+        for item in declared {
+            local const name string = parser.name_of(item)
+            if is_built_in_function(name) {
+                error(parser, "'" + name + "' is a built-in function and cannot be used as a function name", parser.child_of_kind(item, NODE_NAME))
+            }
+        }
+        for shape in shape_nodes {
+            local var parameters int32[] = []
+            local var valid bool = true
+            local var return_type int32 = NO_TYPE
+            for part in parser.children(shape) {
+                if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+                    local const reference int32 = parser.child_of_kind(part, NODE_TYPE)
+                    local const found int32 = resolve_type(parser, reference, true)
+                    if found == NO_TYPE {
+                        valid = false
+                    } else {
+                        validate_dictionary_key_types(parser, found, reference)
+                        parameters.add(found)
+                    }
+                } else if parser.kinds[part] == NODE_TYPE {
+                    return_type = resolve_type(parser, part, true)
+                    if return_type == NO_TYPE {
+                        valid = false
+                    } else {
+                        validate_dictionary_key_types(parser, return_type, part)
+                    }
+                }
+            }
+            local const name string = parser.name_of(shape)
+            if valid and not shapes.contains(name) {
+                shapes[name] = TYPES.signature_of(parameters, return_type)
+            }
+        }
+        for global in global_nodes {
+            local const found int32 = resolve_type(parser, parser.child_of_kind(global, NODE_TYPE), true)
+            if found != NO_TYPE {
+                globals[parser.declared_name(global)] = found
+            }
+        }
+        for function in function_nodes {
+            local const signature int32 = function_type(parser, function)
+            if signature != NO_TYPE {
+                functions[parser.name_of(function)] = signature
+            }
+        }
+        for foreign in external_nodes {
+            local var valid bool = true
+            # A function imported from C has types the import chose, so they need no check.
+            local const imported bool = is_imported_function(parser.name_of(foreign))
+            for part in parser.children(foreign) {
+                if imported {
+                    break
+                }
+                if parser.kinds[part] == NODE_PARAMETER {
+                    if not validate_foreign_type(parser, parser.child_of_kind(part, NODE_TYPE)) {
+                        valid = false
+                    }
+                } else if parser.kinds[part] == NODE_TYPE {
+                    if not validate_foreign_type(parser, part) {
+                        valid = false
+                    }
+                }
+            }
+            if valid {
+                local var parameters int32[] = []
+                local var return_type int32 = NO_TYPE
+                for part in parser.children(foreign) {
+                    if parser.kinds[part] == NODE_PARAMETER {
+                        local const found int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), true)
+                        if found != NO_TYPE {
+                            parameters.add(found)
+                        }
+                    } else if parser.kinds[part] == NODE_TYPE {
+                        return_type = resolve_type(parser, part, true)
+                    }
+                }
+                functions[parser.name_of(foreign)] = TYPES.signature_of(parameters, return_type)
+            }
+        }
+        for shortcut in callable_nodes {
+            local const names int32[] = parser.children(shortcut)
+            local const function_name string = parser.token_text(parser.first_tokens[names[1]])
+            if functions.contains(function_name) {
+                local const signature int32 = functions[function_name]
+                local const callable_name string = parser.token_text(parser.first_tokens[names[0]])
+                globals[callable_name] = TYPES.callable_of(signature)
+                functions[callable_name] = signature
+            } else {
+                error(parser, "function '" + function_name + "' was not found", names[1])
+            }
+        }
+        for signal_node in signal_nodes {
+            local var parameters int32[] = []
+            for part in parser.children(signal_node) {
+                if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+                    local const found int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), true)
+                    if found != NO_TYPE {
+                        parameters.add(found)
+                    }
+                }
+            }
+            globals[parser.name_of(signal_node)] = TYPES.signal_of(TYPES.signature_of(parameters, NO_TYPE))
+        }
+    }
+
+    func reserved_type_name(parser Parser, item int32, what string) {
+        local const name string = parser.name_of(item)
+        if name == "Network" or name == "Connection" or name == "Server" or name == "TextBuilder" {
+            error(parser, "'" + name + "' is a built-in name and cannot be used as a " + what + " name", parser.child_of_kind(item, NODE_NAME))
+        }
+    }
+
+    ## Only plain numbers can cross into an external function written in C.
+    func validate_foreign_type(parser Parser, reference int32) bool {
+        local const name string = parser.token_text(parser.first_tokens[reference])
+        local const plain bool = parser.sizes[reference] == 1
+        if plain and (name == "int32" or name == "int64" or name == "uint32" or name == "uint64" or name == "float32" or name == "float64") {
+            return true
+        }
+        error(parser, "type '" + name + "' is not ABI-safe in a foreign function", reference)
+        return false
+    }
+
+    ## The type a TYPE node names, or NO_TYPE when it names none. A type that cannot be
+    ## found is reported only when report is true.
+    func resolve_type(parser Parser, reference int32, report bool) int32 {
+        local const name string = parser.token_text(parser.first_tokens[reference])
+        local const parts int32[] = parser.children(reference)
+        local var found int32 = NO_TYPE
+        local var dimensions int64 = 0
+        if parts.length > 0 and parser.kinds[parts[0]] == NODE_DICTIONARY_TYPE {
+            local const pair int32[] = parser.children(parts[0])
+            local const key int32 = resolve_type(parser, pair[0], report)
+            if key == NO_TYPE {
+                return NO_TYPE
+            }
+            local const value int32 = resolve_type(parser, pair[1], report)
+            if value == NO_TYPE {
+                return NO_TYPE
+            }
+            local var length int64 = -1
+            if pair.length > 2 {
+                length = parser.token_text(parser.first_tokens[pair[2]]).to_int64()
+            }
+            found = TYPES.dictionary_of(key, value, length)
+            dimensions = 1
+        } else if name == "job" {
+            if parts.length > 0 and parser.kinds[parts[0]] == NODE_TYPE {
+                local const result int32 = resolve_type(parser, parts[0], report)
+                if result == NO_TYPE {
+                    return NO_TYPE
+                }
+                found = TYPES.job_of(result)
+                dimensions = 1
+            } else {
+                found = TYPES.job_of(NO_TYPE)
+            }
+        } else if primitive_type(name) != NO_TYPE {
+            found = primitive_type(name)
+        } else if (class_named(name) >= 0) {
+            found = TYPES.named(TYPE_CLASS, name)
+        } else if (shape_named(name) >= 0) {
+            found = TYPES.named(TYPE_SHAPE, name)
+        } else {
+            if report {
+                if name == "int" {
+                    error(parser, "incorrect type declaration: 'int' is not a valid type. Please declare int8, int16, int32, or int64", reference)
+                } else if name == "float" {
+                    error(parser, "incorrect type declaration: 'float' is not a valid type. Please declare float32 or float64", reference)
+                } else {
+                    error(parser, "unknown type '" + name + "'", reference)
+                }
+            }
+            return NO_TYPE
+        }
+        while dimensions < parts.length {
+            local const dimension int32 = parts[dimensions]
+            if parser.kinds[dimension] == NODE_LENGTH {
+                found = TYPES.array_of(found, parser.token_text(parser.first_tokens[dimension]).to_int64())
+            } else {
+                found = TYPES.array_of(found, -1)
+            }
+            dimensions = dimensions + 1
+        }
+        return found
+    }
+
+    ## The signature a function declares, or NO_TYPE when one of its types is unknown.
+    func function_type(parser Parser, function int32) int32 {
+        local var parameters int32[] = []
+        local var return_type int32 = NO_TYPE
+        for part in parser.children(function) {
+            local const kind uint8 = parser.kinds[part]
+            if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
+                local const reference int32 = parser.child_of_kind(part, NODE_TYPE)
+                local const found int32 = resolve_type(parser, reference, true)
+                if found == NO_TYPE {
+                    return NO_TYPE
+                }
+                validate_dictionary_key_types(parser, found, reference)
+                parameters.add(found)
+            } else if kind == NODE_TYPE {
+                return_type = resolve_type(parser, part, true)
+                if return_type == NO_TYPE {
+                    return NO_TYPE
+                }
+                validate_dictionary_key_types(parser, return_type, part)
+            }
+        }
+        return TYPES.signature_of(parameters, return_type)
+    }
+
+    func validate_dictionary_key_types(parser Parser, value_type int32, node int32) {
+        local const kind uint8 = TYPES.kinds[value_type]
+        if kind == TYPE_DICTIONARY {
+            local const key int32 = TYPES.firsts[value_type]
+            if key != TYPE_STRING and key != TYPE_BOOL and not TYPES.is_integer(key) {
+                error(parser, "'" + TYPES.name(key) + "' cannot be used as a dictionary key", node)
+            }
+            validate_dictionary_key_types(parser, TYPES.seconds[value_type], node)
+        } else if kind == TYPE_ARRAY {
+            validate_dictionary_key_types(parser, TYPES.firsts[value_type], node)
+        }
+    }
+
+    func check_globals(parser Parser) {
+        local const visible dictionary[string, int32] = globals.duplicate()
+        local const no_locals dictionary[string, int32] = []
+        for global in global_nodes {
+            check_declaration(parser, global, no_locals, visible)
+        }
+    }
+
+    func check_owned_types(parser Parser) {
+        local const visible dictionary[string, int32] = globals.duplicate()
+        for definition in define_nodes {
+            check_owner(parser, definition, TYPES.named(TYPE_DEFINE, parser.name_of(definition)), visible)
+        }
+        for class_node in class_nodes {
+            check_owner(parser, class_node, TYPES.named(TYPE_CLASS, parser.name_of(class_node)), visible)
+        }
+    }
+
+    ## The fields, composition settings and functions of one class or define.
+    func check_owner(parser Parser, owner int32, owner_type int32, visible dictionary[string, int32]) {
+        local const no_locals dictionary[string, int32] = []
+        local var compositions int32[] = []
+        local var functions_of_owner int32[] = []
+        for member in parser.children(owner) {
+            local const kind uint8 = parser.kinds[member]
+            if kind == NODE_VAR or kind == NODE_CONST {
+                check_declaration(parser, member, no_locals, visible)
+            } else if kind == NODE_COMPOSITION {
+                compositions.add(member)
+            } else if kind == NODE_FUNCTION {
+                functions_of_owner.add(member)
+            }
+        }
+        check_configurations(parser, compositions, visible)
+        for function in functions_of_owner {
+            check_function(parser, function, owner_type)
+        }
+    }
+
+    func check_configurations(parser Parser, compositions int32[], visible dictionary[string, int32]) {
+        local const no_locals dictionary[string, int32] = []
+        for composition in compositions {
+            local const definition int32 = define_named(parser.name_of(composition))
+            if definition < 0 {
+                continue
+            }
+            for configuration in parser.children(composition) {
+                if parser.kinds[configuration] != NODE_CONFIGURE {
+                    continue
+                }
+                local const field int32 = field_named(parser, definition, parser.name_of(configuration))
+                if field < 0 {
+                    continue
+                }
+                local const expected int32 = resolve_type(parser, parser.child_of_kind(field, NODE_TYPE), false)
+                if expected != NO_TYPE {
+                    check_expression(parser, parser.children(configuration)[1], expected, no_locals, visible)
+                }
+            }
+        }
+    }
+
+    ## Reports classes whose default values construct each other without end.
+    func check_default_constructor_cycles(parser Parser) {
+        local var class_names dictionary[string, bool] = []
+        for class_node in class_nodes {
+            class_names[parser.name_of(class_node)] = true
+        }
+        # For each class, the classes its default values construct and where.
+        local var constructed dictionary[string, string[]] = []
+        local var constructed_at dictionary[string, int32[]] = []
+        for class_node in class_nodes {
+            local var names string[] = []
+            local var places int32[] = []
+            for member in parser.children(class_node) {
+                if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                    local const parts int32[] = parser.children(member)
+                    collect_constructions(parser, parts[parts.length - 1], class_names, names, places)
+                }
+            }
+            local var visiting dictionary[string, bool] = []
+            collect_composition_constructions(parser, class_node, class_names, names, places, visiting)
+            constructed[parser.name_of(class_node)] = names
+            constructed_at[parser.name_of(class_node)] = places
+        }
+        local var states dictionary[string, uint8] = []
+        local var cycle_owners string[] = []
+        local var cycle_classes string[] = []
+        local var cycle_places int32[] = []
+        for class_node in class_nodes {
+            find_construction_cycles(parser.name_of(class_node), constructed, constructed_at, states, cycle_owners, cycle_classes, cycle_places)
+        }
+        local var index int64 = 0
+        while index < cycle_owners.length {
+            error(parser, "class default initialization is recursive: '" + cycle_owners[index] + "' constructs '" + cycle_classes[index] + "' while that initialization is already active", cycle_places[index])
+            index = index + 1
+        }
+    }
+
+    func find_construction_cycles(owner string, constructed dictionary[string, string[]], constructed_at dictionary[string, int32[]], states dictionary[string, uint8], cycle_owners string[], cycle_classes string[], cycle_places int32[]) {
+        states[owner] = 1
+        if constructed.contains(owner) {
+            local const names string[] = constructed[owner].duplicate()
+            local const places int32[] = constructed_at[owner].duplicate()
+            local var index int64 = 0
+            while index < names.length {
+                local const state uint8 = states.get(names[index], 0)
+                if state == 0 {
+                    find_construction_cycles(names[index], constructed, constructed_at, states, cycle_owners, cycle_classes, cycle_places)
+                } else if state == 1 {
+                    cycle_owners.add(owner)
+                    cycle_classes.add(names[index])
+                    cycle_places.add(places[index])
+                }
+                index = index + 1
+            }
+        }
+        states[owner] = 2
+    }
+
+    ## The classes the compositions of an owner construct in their settings and in the
+    ## default values of the defines they bring in.
+    func collect_composition_constructions(parser Parser, owner int32, class_names dictionary[string, bool], names string[], places int32[], visiting dictionary[string, bool]) {
+        for composition in parser.children(owner) {
+            if parser.kinds[composition] != NODE_COMPOSITION {
+                continue
+            }
+            for configuration in parser.children(composition) {
+                if parser.kinds[configuration] == NODE_CONFIGURE {
+                    collect_constructions(parser, parser.children(configuration)[1], class_names, names, places)
+                }
+            }
+            local const define_name string = parser.name_of(composition)
+            if visiting.contains(define_name) {
+                continue
+            }
+            visiting[define_name] = true
+            local const definition int32 = define_named(define_name)
+            if definition >= 0 {
+                for member in parser.children(definition) {
+                    if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                        local const parts int32[] = parser.children(member)
+                        collect_constructions(parser, parts[parts.length - 1], class_names, names, places)
+                    }
+                }
+                collect_composition_constructions(parser, definition, class_names, names, places, visiting)
+            }
+            visiting.remove(define_name)
+        }
+    }
+
+    ## The classes an expression constructs with Name.new(...).
+    func collect_constructions(parser Parser, expression int32, class_names dictionary[string, bool], names string[], places int32[]) {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_CALL {
+            local const parts int32[] = parser.children(expression)
+            local const callee int32 = parts[0]
+            if parser.kinds[callee] == NODE_MEMBER {
+                local const member_parts int32[] = parser.children(callee)
+                if parser.token_text(parser.first_tokens[member_parts[1]]) == "new" and parser.kinds[member_parts[0]] == NODE_IDENTIFIER {
+                    local const owner string = parser.token_text(parser.first_tokens[member_parts[0]])
+                    if class_names.contains(owner) {
+                        names.add(owner)
+                        places.add(expression)
+                    }
+                }
+            }
+            collect_constructions(parser, callee, class_names, names, places)
+            local var index int64 = 1
+            while index < parts.length {
+                if parser.kinds[parts[index]] != NODE_NAMED {
+                    collect_constructions(parser, parts[index], class_names, names, places)
+                }
+                index = index + 1
+            }
+            index = 1
+            while index < parts.length {
+                if parser.kinds[parts[index]] == NODE_NAMED {
+                    collect_constructions(parser, parser.children(parts[index])[1], class_names, names, places)
+                }
+                index = index + 1
+            }
+        } else if kind == NODE_RUN {
+            local const parts int32[] = parser.children(parser.child_of_kind(expression, NODE_CALL))
+            local var index int64 = 1
+            while index < parts.length {
+                if parser.kinds[parts[index]] != NODE_NAMED {
+                    collect_constructions(parser, parts[index], class_names, names, places)
+                }
+                index = index + 1
+            }
+        } else if kind == NODE_MEMBER {
+            collect_constructions(parser, parser.children(expression)[0], class_names, names, places)
+        } else if kind == NODE_DICTIONARY {
+            for entry in parser.children(expression) {
+                for part in parser.children(entry) {
+                    collect_constructions(parser, part, class_names, names, places)
+                }
+            }
+        } else if kind == NODE_ARRAY or kind == NODE_INDEX or kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parser.children(expression) {
+                collect_constructions(parser, part, class_names, names, places)
+            }
+        }
+    }
+
+    func check_function(parser Parser, function int32, owner int32) {
+        local const visible dictionary[string, int32] = globals.duplicate()
+        local var locals dictionary[string, int32] = []
+        current_methods = []
+        current_owner = owner
+        if owner != NO_TYPE {
+            seed_owner(parser, owner, locals)
+            current_methods = owner_methods(parser, owner)
+        }
+        local var expected_return int32 = NO_TYPE
+        local var body int32 = -1
+        for part in parser.children(function) {
+            local const kind uint8 = parser.kinds[part]
+            if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
+                local const found int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), false)
+                if found != NO_TYPE {
+                    locals[parser.declared_name(part)] = found
+                }
+            } else if kind == NODE_TYPE {
+                expected_return = resolve_type(parser, part, false)
+            } else if kind == NODE_BLOCK {
+                body = part
+            }
+        }
+        local const has_return bool = check_block(parser, body, locals, visible, expected_return)
+        if expected_return != NO_TYPE and not has_return {
+            error(parser, "function '" + parser.name_of(function) + "' must return a value", parser.child_of_kind(function, NODE_NAME))
+        }
+        current_methods = []
+        current_owner = NO_TYPE
+    }
+
+    ## The node of the class or define a CLASS or DEFINE type names, or -1.
+    func owner_node(parser Parser, owner int32) int32 {
+        if TYPES.kinds[owner] == TYPE_CLASS {
+            return class_named(TYPES.names[owner])
+        }
+        if TYPES.kinds[owner] == TYPE_DEFINE {
+            return define_named(TYPES.names[owner])
+        }
+        return -1
+    }
+
+    ## Puts an owner's fields and component namespaces in scope for its functions.
+    func seed_owner(parser Parser, owner int32, locals dictionary[string, int32]) {
+        local const node int32 = owner_node(parser, owner)
+        if node < 0 {
+            return
+        }
+        for member in parser.children(node) {
+            local const kind uint8 = parser.kinds[member]
+            if kind == NODE_VAR or kind == NODE_CONST {
+                local const found int32 = resolve_type(parser, parser.child_of_kind(member, NODE_TYPE), false)
+                if found != NO_TYPE {
+                    locals[parser.declared_name(member)] = found
+                }
+            }
+        }
+        for member in parser.children(node) {
+            if parser.kinds[member] == NODE_COMPOSITION {
+                locals[composition_namespace(parser, member)] = TYPES.named(TYPE_DEFINE, parser.name_of(member))
+            }
+        }
+    }
+
+    ## The signatures of an owner's functions whose parameter types are all known.
+    func owner_methods(parser Parser, owner int32) dictionary[string, int32] {
+        local var found dictionary[string, int32] = []
+        local const node int32 = owner_node(parser, owner)
+        if node < 0 {
+            return found
+        }
+        for function in parser.children(node) {
+            if parser.kinds[function] != NODE_FUNCTION {
+                continue
+            }
+            local var parameters int32[] = []
+            local var return_type int32 = NO_TYPE
+            local var complete bool = true
+            for part in parser.children(function) {
+                local const kind uint8 = parser.kinds[part]
+                if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
+                    local const parameter int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), false)
+                    if parameter == NO_TYPE {
+                        complete = false
+                    }
+                    parameters.add(parameter)
+                } else if kind == NODE_TYPE {
+                    return_type = resolve_type(parser, part, false)
+                }
+            }
+            if complete {
+                found[parser.name_of(function)] = TYPES.signature_of(parameters, return_type)
+            }
+        }
+        return found
+    }
+
+    func check_declaration(parser Parser, declaration int32, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local const reference int32 = parser.child_of_kind(declaration, NODE_TYPE)
+        local const expected int32 = resolve_type(parser, reference, true)
+        if expected != NO_TYPE {
+            validate_dictionary_key_types(parser, expected, reference)
+            local const parts int32[] = parser.children(declaration)
+            check_expression(parser, parts[parts.length - 1], expected, locals, visible)
+        }
+    }
+
+    func check_condition(parser Parser, expression int32, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local const found int32 = check_expression(parser, expression, NO_TYPE, locals, visible)
+        if found != NO_TYPE and found != TYPE_BOOL and found != TYPE_TIME {
+            type_error(parser, TYPE_BOOL, "'" + TYPES.name(found) + "'", expression)
+        }
+    }
+
+    ## Checks a block's statements and says whether it returns on every path.
+    func check_block(parser Parser, block int32, locals dictionary[string, int32], visible dictionary[string, int32], expected_return int32) bool {
+        local var definitely_returns bool = false
+        for statement in parser.children(block) {
+            local const kind uint8 = parser.kinds[statement]
+            local const parts int32[] = parser.children(statement)
+            if kind == NODE_ASSIGN {
+                local const target string = parser.token_text(parser.first_tokens[parts[0]])
+                local var expected int32 = NO_TYPE
+                if locals.contains(target) {
+                    expected = locals[target]
+                } else if visible.contains(target) {
+                    expected = visible[target]
+                }
+                if expected != NO_TYPE {
+                    check_expression(parser, parts[1], expected, locals, visible)
+                }
+            } else if kind == NODE_ASSIGN_MEMBER {
+                local const expected int32 = member_assignment_target(parser, parts[0], locals, visible)
+                if expected != NO_TYPE {
+                    if not target_mutable {
+                        error(parser, "cannot assign to constant '" + target_member + "'", statement)
+                    }
+                    check_expression(parser, parts[1], expected, locals, visible)
+                }
+            } else if kind == NODE_VAR or kind == NODE_CONST {
+                check_declaration(parser, statement, locals, visible)
+                local const found int32 = resolve_type(parser, parser.child_of_kind(statement, NODE_TYPE), false)
+                if found != NO_TYPE {
+                    locals[parser.declared_name(statement)] = found
+                }
+            } else if kind == NODE_CALLABLE {
+                local const function_name string = parser.token_text(parser.first_tokens[parts[1]])
+                if functions.contains(function_name) {
+                    locals[parser.token_text(parser.first_tokens[parts[0]])] = TYPES.callable_of(functions[function_name])
+                } else {
+                    error(parser, "function '" + function_name + "' was not found", parts[1])
+                }
+            } else if kind == NODE_EMIT {
+                check_emit(parser, statement, parts, locals, visible)
+            } else if kind == NODE_TOGETHER {
+                check_together(parser, parts, locals, visible)
+            } else if kind == NODE_IF {
+                if check_if(parser, parts, locals, visible, expected_return) {
+                    definitely_returns = true
+                }
+            } else if kind == NODE_WHILE {
+                check_condition(parser, parts[0], locals, visible)
+                local var loop_locals dictionary[string, int32] = locals.duplicate()
+                check_block(parser, parts[1], loop_locals, visible, expected_return)
+            } else if kind == NODE_FOR {
+                check_for(parser, statement, parts, locals, visible, expected_return)
+            } else if kind == NODE_RETURN {
+                definitely_returns = true
+                if parts.length > 0 and expected_return != NO_TYPE {
+                    check_expression(parser, parts[0], expected_return, locals, visible)
+                } else if parts.length > 0 {
+                    error(parser, "function without a return type cannot return a value", statement)
+                } else if expected_return != NO_TYPE {
+                    error(parser, "a function with a return type must return a value", statement)
+                }
+            } else if kind != NODE_BREAK and kind != NODE_CONTINUE {
+                if kind == NODE_RUN {
+                    error(parser, "keep the job from 'run' in a variable, or start it inside 'together'", statement)
+                }
+                check_expression(parser, statement, NO_TYPE, locals, visible)
+            }
+        }
+        return definitely_returns
+    }
+
+    ## An if statement, which returns on every path when both of its branches do. An
+    ## else-if is checked the same way, in its own copy of the scope.
+    func check_if(parser Parser, parts int32[], locals dictionary[string, int32], visible dictionary[string, int32], expected_return int32) bool {
+        check_condition(parser, parts[0], locals, visible)
+        local var then_locals dictionary[string, int32] = locals.duplicate()
+        local const then_returns bool = check_block(parser, parts[1], then_locals, visible, expected_return)
+        local var else_returns bool = false
+        if parts.length > 2 {
+            local var else_locals dictionary[string, int32] = locals.duplicate()
+            if parser.kinds[parts[2]] == NODE_IF {
+                else_returns = check_if(parser, parser.children(parts[2]), else_locals, visible, expected_return)
+            } else {
+                else_returns = check_block(parser, parts[2], else_locals, visible, expected_return)
+            }
+        }
+        return then_returns and else_returns
+    }
+
+    func check_emit(parser Parser, statement int32, parts int32[], locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local const signal_name string = parser.token_text(parser.first_tokens[parts[0]])
+        if not visible.contains(signal_name) or TYPES.kinds[visible[signal_name]] != TYPE_SIGNAL {
+            error(parser, "signal '" + signal_name + "' was not found", parts[0])
+            return
+        }
+        local const parameters int32[] = TYPES.parameters_of(TYPES.firsts[visible[signal_name]])
+        local const arguments int64 = parts.length - 1
+        if arguments != parameters.length {
+            error(parser, "signal '" + signal_name + "' expects " + parameters.length + " argument(s), but " + arguments + " were provided", statement)
+            return
+        }
+        local var index int64 = 0
+        while index < arguments {
+            check_expression(parser, parts[index + 1], parameters[index], locals, visible)
+            index = index + 1
+        }
+    }
+
+    func check_together(parser Parser, run_lines int32[], locals dictionary[string, int32], visible dictionary[string, int32]) {
+        for run_line in run_lines {
+            local const line_parts int32[] = parser.children(run_line)
+            local const call int32 = line_parts[line_parts.length - 1]
+            local const result int32 = check_run_call(parser, call, locals, visible)
+            if result == NOT_RUNNABLE or parser.kinds[line_parts[0]] != NODE_NAME {
+                continue
+            }
+            local const target_node int32 = line_parts[0]
+            local const target string = parser.token_text(parser.first_tokens[target_node])
+            if not locals.contains(target) {
+                error(parser, "the result of 'run' inside 'together' must go into a local variable; '" + target + "' is not one", target_node)
+                continue
+            }
+            local const target_type int32 = locals[target]
+            if result == NO_TYPE {
+                local var callee_name string = "function"
+                local const callee int32 = parser.children(call)[0]
+                if parser.kinds[callee] == NODE_IDENTIFIER {
+                    callee_name = parser.token_text(parser.first_tokens[callee])
+                }
+                error(parser, "'" + callee_name + "' does not return a value, so its result cannot be assigned", target_node)
+            } else if result != target_type {
+                type_error(parser, target_type, "'" + TYPES.describe(result) + "'", target_node)
+            }
+        }
+    }
+
+    ## The result type of a function started with 'run', NO_TYPE when it returns nothing,
+    ## or NOT_RUNNABLE when it cannot be run.
+    func check_run_call(parser Parser, call int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const callee int32 = parser.children(call)[0]
+        if parser.kinds[callee] != NODE_IDENTIFIER {
+            return NOT_RUNNABLE
+        }
+        local const name string = parser.token_text(parser.first_tokens[callee])
+        if not (function_named(name) >= 0) {
+            error(parser, "'run' needs a function declared with 'func'; '" + name + "' is not one", callee)
+            return NOT_RUNNABLE
+        }
+        if not functions.contains(name) {
+            return NOT_RUNNABLE
+        }
+        local const signature int32 = functions[name]
+        check_arguments(parser, name, call, signature, locals, visible)
+        return TYPES.return_types[signature]
+    }
+
+    func check_for(parser Parser, statement int32, parts int32[], locals dictionary[string, int32], visible dictionary[string, int32], expected_return int32) {
+        local var at int64 = 1
+        if parser.kinds[parts[1]] == NODE_NAME {
+            at = 2
+        }
+        local const value_name string = parser.token_text(parser.first_tokens[parts[0]])
+        local var loop_locals dictionary[string, int32] = locals.duplicate()
+        if at + 2 < parts.length {
+            local const found int32 = check_range_bounds(parser, statement, parts[at], parts[at + 1], locals, visible)
+            if found != NO_TYPE {
+                loop_locals[value_name] = found
+            }
+        } else {
+            local const array_type int32 = check_expression(parser, parts[at], NO_TYPE, locals, visible)
+            if TYPES.is_array(array_type) {
+                loop_locals[value_name] = TYPES.firsts[array_type]
+                if at == 2 {
+                    loop_locals[parser.token_text(parser.first_tokens[parts[1]])] = TYPE_INT64
+                }
+            } else if TYPES.is_dictionary(array_type) {
+                loop_locals[value_name] = TYPES.seconds[array_type]
+                if at == 2 {
+                    loop_locals[parser.token_text(parser.first_tokens[parts[1]])] = TYPES.firsts[array_type]
+                }
+            } else {
+                error(parser, "for loops can only iterate over an array or dictionary", statement)
+                return
+            }
+        }
+        check_block(parser, parts[parts.length - 1], loop_locals, visible, expected_return)
+    }
+
+    func check_range_bounds(parser Parser, statement int32, start int32, end int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local var start_type int32 = NO_TYPE
+        local var end_type int32 = NO_TYPE
+        if parser.kinds[start] == NODE_INTEGER and parser.kinds[end] == NODE_INTEGER {
+            start_type = check_expression(parser, start, TYPE_INT32, locals, visible)
+            end_type = check_expression(parser, end, TYPE_INT32, locals, visible)
+        } else if parser.kinds[start] == NODE_INTEGER {
+            end_type = check_expression(parser, end, NO_TYPE, locals, visible)
+            start_type = check_expression(parser, start, end_type, locals, visible)
+        } else {
+            start_type = check_expression(parser, start, NO_TYPE, locals, visible)
+            end_type = check_expression(parser, end, start_type, locals, visible)
+        }
+        local var found int32 = start_type
+        if found == NO_TYPE {
+            found = end_type
+        }
+        if found == NO_TYPE {
+            return NO_TYPE
+        }
+        if TYPES.is_integer(found) {
+            return found
+        }
+        error(parser, "range loop bounds must be integers, found '" + TYPES.name(found) + "'", statement)
+        return NO_TYPE
+    }
+
+    ## The type a member or index assignment stores into, with target_mutable and
+    ## target_member set, or NO_TYPE.
+    func member_assignment_target(parser Parser, target int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const parts int32[] = parser.children(target)
+        if parser.kinds[target] == NODE_MEMBER {
+            local const owner int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
+            if owner == NO_TYPE {
+                return NO_TYPE
+            }
+            local const name string = parser.token_text(parser.first_tokens[parts[1]])
+            local const found uint8 = resolve_member(parser, owner, name, parts[1])
+            if found == MEMBER_NONE {
+                return NO_TYPE
+            }
+            if found != MEMBER_FIELD {
+                error(parser, "member '" + name + "' cannot be assigned", parts[1])
+                return NO_TYPE
+            }
+            target_mutable = member_mutable
+            target_member = name
+            return member_type
+        }
+        local const collection int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        if collection == NO_TYPE {
+            return NO_TYPE
+        }
+        target_mutable = true
+        if TYPES.is_array(collection) {
+            check_array_index(parser, parts[1], TYPES.lengths[collection], locals, visible)
+            target_member = "array value"
+            return TYPES.firsts[collection]
+        }
+        if TYPES.is_dictionary(collection) {
+            check_expression(parser, parts[1], TYPES.firsts[collection], locals, visible)
+            target_member = "dictionary value"
+            return TYPES.seconds[collection]
+        }
+        error(parser, "only arrays and dictionaries can be indexed", target)
+        return NO_TYPE
+    }
+
+    func check_member_call(parser Parser, call int32, callee int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const parts int32[] = parser.children(callee)
+        local const object int32 = parts[0]
+        local const name string = parser.token_text(parser.first_tokens[parts[1]])
+        if parser.kinds[object] == NODE_STRING and name.starts_with("to_") {
+            local const type_name string = slice_bytes(name.to_bytes(), 3, name.length).to_text()
+            if NUMERIC_TYPE_NAMES.contains(type_name) {
+                local const text string = parser.token_text(parser.first_tokens[object])
+                local const reason string = text_number_error(text, type_name)
+                if reason.length > 0 {
+                    error(parser, "'" + text + "' cannot be converted to " + type_name + ": " + reason, call)
+                }
+            }
+        }
+        if parser.kinds[object] == NODE_IDENTIFIER {
+            local const type_name string = parser.token_text(parser.first_tokens[object])
+            if type_name == "JSON" or type_name == "CSV" {
+                return check_serialization_call(parser, type_name, name, call, expected, locals, visible)
+            }
+            if name == "new" and type_name == "TextBuilder" and not locals.contains("TextBuilder") {
+                return check_text_builder_new(parser, call, expected, locals, visible)
+            }
+            if name == "new" {
+                if (class_named(type_name) >= 0) {
+                    if arguments_of(parser, call).length > 0 {
+                        error(parser, "class constructors use named arguments such as '.new(name: value)'", call)
+                    }
+                    check_constructor_arguments(parser, type_name, call, locals, visible)
+                    return expect_type(parser, TYPES.named(TYPE_CLASS, type_name), expected, call)
+                }
+                if (define_named(type_name) >= 0) {
+                    error(parser, "define '" + type_name + "' cannot be constructed directly; only classes use '.new()'", call)
+                    return NO_TYPE
+                }
+            }
+        }
+        if has_named_arguments(parser, call) {
+            error(parser, "named arguments are only supported by class constructors", call)
+        }
+        local const owner int32 = check_value(parser, object, NO_TYPE, locals, visible)
+        if owner == NO_TYPE {
+            return NO_TYPE
+        }
+        local const found uint8 = resolve_member(parser, owner, name, parts[1])
+        if found == MEMBER_NONE {
+            return NO_TYPE
+        }
+        local var signature int32 = NO_TYPE
+        if found == MEMBER_FUNCTION {
+            signature = member_type
+        } else if found == MEMBER_FIELD and TYPES.kinds[member_type] == TYPE_SHAPE {
+            if not shapes.contains(TYPES.names[member_type]) {
+                return NO_TYPE
+            }
+            signature = shapes[TYPES.names[member_type]]
+        } else {
+            error(parser, "member '" + name + "' is not a function", parts[1])
+            return NO_TYPE
+        }
+        local const arguments int32[] = arguments_of(parser, call)
+        local const parameters int32[] = TYPES.parameters_of(signature)
+        if TYPES.is_array(owner) and (name == "insert" or name == "remove_at") and arguments.length == parameters.length {
+            check_array_index(parser, arguments[0], -1, locals, visible)
+            local var index int64 = 1
+            while index < arguments.length {
+                check_expression(parser, arguments[index], parameters[index], locals, visible)
+                index = index + 1
+            }
+        } else {
+            check_arguments(parser, name, call, signature, locals, visible)
+        }
+        return call_result(parser, name, TYPES.return_types[signature], expected, call)
+    }
+
+    ## The named arguments of a call.
+    func named_arguments_of(parser Parser, call int32) int32[] {
+        local var found int32[] = []
+        for part in parser.children(call) {
+            if parser.kinds[part] == NODE_NAMED {
+                found.add(part)
+            }
+        }
+        return found
+    }
+
+    ## The field path of a named argument, one name after another.
+    func path_of(parser Parser, path int32, names string[]) {
+        if parser.kinds[path] == NODE_MEMBER {
+            local const parts int32[] = parser.children(path)
+            path_of(parser, parts[0], names)
+            names.add(parser.token_text(parser.first_tokens[parts[1]]))
+        } else {
+            names.add(parser.token_text(parser.first_tokens[path]))
+        }
+    }
+
+    func check_text_builder_new(parser Parser, call int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if arguments_of(parser, call).length > 0 {
+            error(parser, "TextBuilder.new takes its starting size as 'capacity: <bytes>'", call)
+        }
+        local const named int32[] = named_arguments_of(parser, call)
+        for argument in named {
+            local const parts int32[] = parser.children(argument)
+            local var names string[] = []
+            path_of(parser, parts[0], names)
+            if names.length != 1 or names[0] != "capacity" {
+                error(parser, "TextBuilder.new has no option named '" + joined(names, ".") + "'; use 'capacity'", argument)
+                continue
+            }
+            check_expression(parser, parts[1], TYPE_INT64, locals, visible)
+        }
+        if named.length > 1 {
+            error(parser, "TextBuilder.new accepts 'capacity' only once", call)
+        }
+        return expect_type(parser, TYPE_TEXT_BUILDER, expected, call)
+    }
+
+    func check_serialization_call(parser Parser, namespace string, name string, call int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if has_named_arguments(parser, call) {
+            error(parser, "named arguments are only supported by class constructors", call)
+        }
+        if name != "parse" and name != "stringify" {
+            error(parser, namespace + " has no function named '" + name + "'", call)
+            return NO_TYPE
+        }
+        local const arguments int32[] = arguments_of(parser, call)
+        if arguments.length != 1 {
+            error(parser, "function '" + namespace + "." + name + "' expects 1 argument(s), but " + arguments.length + " were provided", call)
+            return NO_TYPE
+        }
+        local const rows int32 = TYPES.array_of(TYPES.array_of(TYPE_STRING, -1), -1)
+        if namespace == "CSV" {
+            if name == "parse" {
+                check_expression(parser, arguments[0], TYPE_STRING, locals, visible)
+                return expect_type(parser, rows, expected, call)
+            }
+            check_expression(parser, arguments[0], rows, locals, visible)
+            return expect_type(parser, TYPE_STRING, expected, call)
+        }
+        if name == "parse" {
+            check_expression(parser, arguments[0], TYPE_STRING, locals, visible)
+            if expected == NO_TYPE {
+                error(parser, "JSON.parse requires a destination type, such as 'local var values int32[] = JSON.parse(text)'", call)
+                return NO_TYPE
+            }
+            local const problem string = json_type_problem(expected, true)
+            if problem.length > 0 {
+                error(parser, problem, call)
+                return NO_TYPE
+            }
+            return expected
+        }
+        local const value_type int32 = check_expression(parser, arguments[0], literal_context(parser, arguments[0], TYPE_INT32), locals, visible)
+        if value_type == NO_TYPE {
+            return NO_TYPE
+        }
+        local const problem string = json_type_problem(value_type, false)
+        if problem.length > 0 {
+            error(parser, problem, call)
+            return NO_TYPE
+        }
+        return expect_type(parser, TYPE_STRING, expected, call)
+    }
+
+    ## Checks named constructor arguments, each a path to a field of the class or of the
+    ## defines it is composed of.
+    func check_constructor_arguments(parser Parser, class_name string, call int32, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local var seen dictionary[string, bool] = []
+        for argument in named_arguments_of(parser, call) {
+            local const parts int32[] = parser.children(argument)
+            local var names string[] = []
+            path_of(parser, parts[0], names)
+            local const name string = joined(names, ".")
+            if seen.contains(name) {
+                error(parser, "constructor argument '" + name + "' was provided more than once", argument)
+                continue
+            }
+            seen[name] = true
+            local var owner int32 = TYPES.named(TYPE_CLASS, class_name)
+            local var field_type int32 = NO_TYPE
+            local var position int64 = 0
+            while position < names.length {
+                local const last bool = position + 1 == names.length
+                local const found uint8 = resolve_member(parser, owner, names[position], argument)
+                if found == MEMBER_NONE {
+                    break
+                }
+                if found == MEMBER_COMPONENT and not last {
+                    owner = member_type
+                } else if found == MEMBER_FIELD and last {
+                    field_type = member_type
+                } else if found == MEMBER_FUNCTION {
+                    error(parser, "constructor argument '" + name + "' refers to a function", argument)
+                    break
+                } else if found == MEMBER_COMPONENT {
+                    error(parser, "constructor argument '" + name + "' must name a field", argument)
+                    break
+                } else {
+                    error(parser, "constructor argument '" + name + "' continues through a field", argument)
+                    break
+                }
+                position = position + 1
+            }
+            if field_type != NO_TYPE {
+                check_expression(parser, parts[1], field_type, locals, visible)
+            }
+        }
+    }
+
+    ## Notes a function member with these parameters and result.
+    func member_function(parameters int32[], return_type int32) uint8 {
+        member_type = TYPES.signature_of(parameters, return_type)
+        return MEMBER_FUNCTION
+    }
+
+    func member_field(field_type int32, mutable bool) uint8 {
+        member_type = field_type
+        member_mutable = mutable
+        return MEMBER_FIELD
+    }
+
+    func no_member(parser Parser, message string, node int32) uint8 {
+        error(parser, message, node)
+        return MEMBER_NONE
+    }
+
+    func library_type_of(name string) int32 {
+        if name == "string[]" {
+            return TYPES.array_of(TYPE_STRING, -1)
+        }
+        if name == "uint8[]" {
+            return TYPES.array_of(TYPE_UINT8, -1)
+        }
+        return primitive_type(name)
+    }
+
+    ## Finds the member name of a value of type owner.
+    func resolve_member(parser Parser, owner int32, name string, node int32) uint8 {
+        local const kind uint8 = TYPES.kinds[owner]
+        local const bytes int32 = TYPES.array_of(TYPE_UINT8, -1)
+        local const texts int32 = TYPES.array_of(TYPE_STRING, -1)
+        if kind == TYPE_SIGNAL {
+            if name == "connect" or name == "disconnect" {
+                return member_function([TYPES.callable_of(TYPES.firsts[owner])], NO_TYPE)
+            }
+            return no_member(parser, "signal has no function named '" + name + "'", node)
+        }
+        if kind == TYPE_NAMESPACE {
+            local const namespace string = TYPES.names[owner]
+            if namespace == "Time" {
+                if name == "countdown" or name == "stopwatch" {
+                    return member_function([TYPE_UINT64], TYPE_TIME)
+                }
+                if name == "get_local" {
+                    return member_function([TYPE_STRING], TYPE_STRING)
+                }
+            } else if namespace == "Network" {
+                if name == "connect" {
+                    return member_function([TYPE_STRING, TYPE_INT32], TYPE_CONNECTION)
+                }
+                if name == "listen" {
+                    return member_function([TYPE_INT32], TYPE_SERVER)
+                }
+            } else if LIBRARY_FUNCTIONS.contains(namespace + "." + name) {
+                local var parameters int32[] = []
+                for parameter in library_parameters(namespace + "." + name) {
+                    parameters.add(library_type_of(parameter))
+                }
+                local const given string = library_result(namespace + "." + name)
+                if given.length == 0 {
+                    return member_function(parameters, NO_TYPE)
+                }
+                return member_function(parameters, library_type_of(given))
+            }
+            return no_member(parser, namespace + " has no function named '" + name + "'", node)
+        }
+        local const none int32[] = []
+        if kind == TYPE_JOB {
+            if name == "wait" {
+                return member_function(none, TYPES.firsts[owner])
+            }
+            return no_member(parser, "job has no member named '" + name + "'", node)
+        }
+        if owner == TYPE_TIME {
+            if name == "remaining" or name == "elapsed" {
+                return member_field(TYPE_UINT64, false)
+            }
+            if name == "running" or name == "paused" or name == "finished" {
+                return member_field(TYPE_BOOL, false)
+            }
+            if name == "duplicate" {
+                return member_function(none, TYPE_TIME)
+            }
+            if name == "start" or name == "pause" or name == "resume" or name == "stop" or name == "restart" {
+                return member_function(none, NO_TYPE)
+            }
+            return no_member(parser, "Time has no member named '" + name + "'", node)
+        }
+        if owner == TYPE_TEXT_BUILDER {
+            if name == "add" or name == "add_line" {
+                return member_function([TYPE_STRING], NO_TYPE)
+            }
+            if name == "reserve" {
+                return member_function([TYPE_INT64], NO_TYPE)
+            }
+            if name == "build" {
+                return member_function(none, TYPE_STRING)
+            }
+            return no_member(parser, "TextBuilder has no member named '" + name + "'", node)
+        }
+        if owner == TYPE_CONNECTION {
+            if name == "send" {
+                return member_function([TYPE_STRING], TYPE_BOOL)
+            }
+            if name == "receive" {
+                return member_function(none, TYPE_STRING)
+            }
+            if name == "close" {
+                return member_function(none, NO_TYPE)
+            }
+            return no_member(parser, "Connection has no member named '" + name + "'", node)
+        }
+        if owner == TYPE_SERVER {
+            if name == "port" {
+                return member_field(TYPE_INT32, false)
+            }
+            if name == "accept" {
+                return member_function(none, TYPE_CONNECTION)
+            }
+            if name == "close" {
+                return member_function(none, NO_TYPE)
+            }
+            return no_member(parser, "Server has no member named '" + name + "'", node)
+        }
+        if owner == TYPE_STRING {
+            if name == "length" {
+                return member_field(TYPE_INT64, false)
+            }
+            if name == "contains" or name == "starts_with" or name == "ends_with" {
+                return member_function([TYPE_STRING], TYPE_BOOL)
+            }
+            if name == "to_upper" or name == "to_lower" or name == "trim" {
+                return member_function(none, TYPE_STRING)
+            }
+            if name.starts_with("to_") {
+                local const number string = slice_bytes(name.to_bytes(), 3, name.length).to_text()
+                if NUMERIC_TYPE_NAMES.contains(number) {
+                    return member_function(none, primitive_type(number))
+                }
+            }
+            if name == "replace" {
+                return member_function([TYPE_STRING, TYPE_STRING], TYPE_STRING)
+            }
+            if name == "split" {
+                return member_function([TYPE_STRING], texts)
+            }
+            if name == "to_bytes" {
+                return member_function(none, bytes)
+            }
+            return no_member(parser, "string has no member named '" + name + "'", node)
+        }
+        if kind == TYPE_DICTIONARY {
+            local const key int32 = TYPES.firsts[owner]
+            local const value int32 = TYPES.seconds[owner]
+            if name == "length" {
+                return member_field(TYPE_INT64, false)
+            }
+            if TYPES.lengths[owner] >= 0 and (name == "remove" or name == "clear") {
+                return no_member(parser, "cannot call '" + name + "' on a fixed dictionary because its size cannot change", node)
+            }
+            if name == "is_empty" {
+                return member_function(none, TYPE_BOOL)
+            }
+            if name == "contains" or name == "remove" {
+                return member_function([key], TYPE_BOOL)
+            }
+            if name == "get" {
+                return member_function([key, value], value)
+            }
+            if name == "clear" {
+                return member_function(none, NO_TYPE)
+            }
+            if name == "keys" {
+                return member_function(none, TYPES.array_of(key, -1))
+            }
+            if name == "values" {
+                return member_function(none, TYPES.array_of(value, -1))
+            }
+            if name == "duplicate" {
+                if TYPES.contains_job(owner) {
+                    return no_member(parser, "a job cannot be duplicated", node)
+                }
+                return member_function(none, owner)
+            }
+            if name == "duplicate_deep" {
+                return no_member(parser, "'duplicate_deep()' was removed; 'duplicate()' now copies everything", node)
+            }
+            return no_member(parser, "dictionary has no member named '" + name + "'", node)
+        }
+        if kind == TYPE_ARRAY {
+            local const element int32 = TYPES.firsts[owner]
+            if name == "length" {
+                return member_field(TYPE_INT64, false)
+            }
+            if TYPES.lengths[owner] >= 0 and (name == "add" or name == "insert" or name == "remove_at" or name == "clear") {
+                return no_member(parser, "cannot call '" + name + "' on a fixed array because its size cannot change", node)
+            }
+            if name == "is_empty" {
+                return member_function(none, TYPE_BOOL)
+            }
+            if name == "contains" {
+                return member_function([element], TYPE_BOOL)
+            }
+            if name == "add" {
+                return member_function([element], NO_TYPE)
+            }
+            if name == "insert" {
+                return member_function([TYPE_INT64, element], NO_TYPE)
+            }
+            if name == "remove_at" {
+                return member_function([TYPE_INT64], NO_TYPE)
+            }
+            if name == "clear" {
+                return member_function(none, NO_TYPE)
+            }
+            if name == "to_text" {
+                if element == TYPE_UINT8 {
+                    return member_function(none, TYPE_STRING)
+                }
+                return no_member(parser, "'to_text' is only available on uint8[], found '" + TYPES.describe(owner) + "'", node)
+            }
+            if name == "duplicate" {
+                if TYPES.contains_job(owner) {
+                    return no_member(parser, "a job cannot be duplicated", node)
+                }
+                return member_function(none, owner)
+            }
+            if name == "duplicate_deep" {
+                return no_member(parser, "'duplicate_deep()' was removed; 'duplicate()' now copies everything", node)
+            }
+            return no_member(parser, "array has no member named '" + name + "'", node)
+        }
+        if TYPES.is_numeric(owner) or owner == TYPE_BOOL {
+            return no_member(parser, TYPES.name(owner) + " has no member named '" + name + "'", node)
+        }
+        local const owner_at int32 = owner_node(parser, owner)
+        if owner_at < 0 {
+            return MEMBER_NONE
+        }
+        local const field int32 = field_named(parser, owner_at, name)
+        if field >= 0 {
+            local const field_type int32 = resolve_type(parser, parser.child_of_kind(field, NODE_TYPE), false)
+            if field_type == NO_TYPE {
+                return MEMBER_NONE
+            }
+            return member_field(field_type, parser.kinds[field] == NODE_VAR)
+        }
+        for function in parser.children(owner_at) {
+            if parser.kinds[function] != NODE_FUNCTION or parser.name_of(function) != name {
+                continue
+            }
+            local var parameters int32[] = []
+            local var return_type int32 = NO_TYPE
+            for part in parser.children(function) {
+                local const part_kind uint8 = parser.kinds[part]
+                if part_kind == NODE_PARAMETER or part_kind == NODE_TAKE_PARAMETER {
+                    local const parameter int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), false)
+                    if parameter == NO_TYPE {
+                        return MEMBER_NONE
+                    }
+                    parameters.add(parameter)
+                } else if part_kind == NODE_TYPE {
+                    return_type = resolve_type(parser, part, false)
+                }
+            }
+            return member_function(parameters, return_type)
+        }
+        for composition in parser.children(owner_at) {
+            if parser.kinds[composition] == NODE_COMPOSITION and composition_namespace(parser, composition) == name {
+                member_type = TYPES.named(TYPE_DEFINE, parser.name_of(composition))
+                return MEMBER_COMPONENT
+            }
+        }
+        if name == "duplicate" and kind == TYPE_CLASS {
+            return member_function(none, owner)
+        }
+        return no_member(parser, "'" + TYPES.name(owner) + "' has no member named '" + name + "'", node)
+    }
+
+    func check_expression(parser Parser, expression int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const found int32 = check_expression_inner(parser, expression, expected, locals, visible)
+        if found != NO_TYPE {
+            expression_types[expression] = found
+        }
+        return found
+    }
+
+    func check_expression_inner(parser Parser, expression int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_STRING {
+            return expect_type(parser, TYPE_STRING, expected, expression)
+        }
+        if kind == NODE_TRUE or kind == NODE_FALSE {
+            return expect_type(parser, TYPE_BOOL, expected, expression)
+        }
+        if kind == NODE_INTEGER or kind == NODE_FLOAT {
+            return check_number(parser, expression, expected)
+        }
+        if kind == NODE_NULL {
+            return check_null(parser, expression, expected)
+        }
+        if kind == NODE_SELF {
+            if current_owner == NO_TYPE {
+                error(parser, "'self' can only be used inside a class function", expression)
+                return NO_TYPE
+            }
+            if TYPES.kinds[current_owner] != TYPE_CLASS {
+                error(parser, "'self' cannot be used in a define function because a define is not a value type", expression)
+                return NO_TYPE
+            }
+            return expect_type(parser, current_owner, expected, expression)
+        }
+        if kind == NODE_IDENTIFIER {
+            return check_identifier(parser, expression, expected, locals, visible)
+        }
+        if kind == NODE_INDEX {
+            return check_index(parser, expression, expected, locals, visible)
+        }
+        if kind == NODE_ARRAY {
+            return check_array_literal(parser, expression, expected, locals, visible)
+        }
+        if kind == NODE_DICTIONARY {
+            return check_dictionary_literal(parser, expression, expected, locals, visible)
+        }
+        if kind == NODE_NOT {
+            check_expression(parser, parser.children(expression)[0], TYPE_BOOL, locals, visible)
+            return expect_type(parser, TYPE_BOOL, expected, expression)
+        }
+        if kind == NODE_NEGATE {
+            local var numeric_expected int32 = NO_TYPE
+            if TYPES.is_numeric(expected) {
+                numeric_expected = expected
+            }
+            local const operand int32 = check_expression(parser, parser.children(expression)[0], numeric_expected, locals, visible)
+            if operand == NO_TYPE {
+                return NO_TYPE
+            }
+            if not TYPES.is_numeric(operand) {
+                error(parser, "unary '-' requires a numeric operand, found '" + TYPES.name(operand) + "'", expression)
+                return NO_TYPE
+            }
+            return expect_type(parser, operand, expected, expression)
+        }
+        if kind >= NODE_ADD and kind <= NODE_OR {
+            return check_binary(parser, expression, expected, locals, visible)
+        }
+        if kind == NODE_MEMBER {
+            local const parts int32[] = parser.children(expression)
+            local const owner int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
+            if owner == NO_TYPE {
+                return NO_TYPE
+            }
+            local const name string = parser.token_text(parser.first_tokens[parts[1]])
+            local const found uint8 = resolve_member(parser, owner, name, parts[1])
+            if found == MEMBER_FIELD or found == MEMBER_COMPONENT {
+                return expect_type(parser, member_type, expected, expression)
+            }
+            if found == MEMBER_FUNCTION {
+                error(parser, "function '" + name + "' must be called", parts[1])
+            }
+            return NO_TYPE
+        }
+        if kind == NODE_CALL {
+            return check_call(parser, expression, expected, locals, visible)
+        }
+        local const result int32 = check_run_call(parser, parser.children(expression)[0], locals, visible)
+        if result == NOT_RUNNABLE {
+            return NO_TYPE
+        }
+        return expect_type(parser, TYPES.job_of(result), expected, expression)
+    }
+
+    ## The positional arguments of a call, and the number of its named ones.
+    func arguments_of(parser Parser, call int32) int32[] {
+        local var found int32[] = []
+        local const parts int32[] = parser.children(call)
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] != NODE_NAMED {
+                found.add(parts[index])
+            }
+            index = index + 1
+        }
+        return found
+    }
+
+    func has_named_arguments(parser Parser, call int32) bool {
+        for part in parser.children(call) {
+            if parser.kinds[part] == NODE_NAMED {
+                return true
+            }
+        }
+        return false
+    }
+
+    func check_call(parser Parser, call int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const callee int32 = parser.children(call)[0]
+        local const callee_kind uint8 = parser.kinds[callee]
+        if callee_kind == NODE_MEMBER {
+            return check_member_call(parser, call, callee, expected, locals, visible)
+        }
+        if callee_kind != NODE_IDENTIFIER {
+            if callee_kind == NODE_INDEX or callee_kind == NODE_CALL {
+                local const found int32 = check_expression(parser, callee, NO_TYPE, locals, visible)
+                if found != NO_TYPE and TYPES.kinds[found] == TYPE_SHAPE {
+                    local const shape string = TYPES.names[found]
+                    if not shapes.contains(shape) {
+                        return NO_TYPE
+                    }
+                    local const signature int32 = shapes[shape]
+                    check_arguments(parser, shape, call, signature, locals, visible)
+                    return call_result(parser, shape, TYPES.return_types[signature], expected, call)
+                }
+            }
+            error(parser, "expression cannot be called", call)
+            return NO_TYPE
+        }
+        if has_named_arguments(parser, call) {
+            error(parser, "named arguments are only supported by class constructors", call)
+        }
+        local const name string = parser.token_text(parser.first_tokens[callee])
+        local const arguments int32[] = arguments_of(parser, call)
+        if is_random_function(name) {
+            return check_random_call(parser, primitive_type(slice_bytes(name.to_bytes(), 7, name.length).to_text()), call, arguments, expected, locals, visible)
+        }
+        if name == "random_seed" {
+            if arguments.length == 1 {
+                local const found int32 = check_expression(parser, arguments[0], literal_context(parser, arguments[0], TYPE_INT64), locals, visible)
+                if found != NO_TYPE and not TYPES.is_integer(found) {
+                    error(parser, "random_seed requires an integer, found '" + TYPES.name(found) + "'", arguments[0])
+                }
+            }
+            return call_result(parser, "random_seed", NO_TYPE, expected, call)
+        }
+        if name == "wrapping" {
+            if arguments.length != 1 {
+                return NO_TYPE
+            }
+            local var context int32 = NO_TYPE
+            if TYPES.is_integer(expected) {
+                context = expected
+            }
+            local const found int32 = check_expression(parser, arguments[0], context, locals, visible)
+            if found != NO_TYPE and not TYPES.is_integer(found) {
+                error(parser, "wrapping works on integer arithmetic", arguments[0])
+            }
+            return found
+        }
+        if BIT_FUNCTIONS.contains(name) {
+            return check_bit_call(parser, name, call, arguments, expected, locals, visible)
+        }
+        if FIXED_BUILT_INS.contains(name) {
+            return check_math_call(parser, name, call, arguments, expected, locals, visible)
+        }
+        if name == "print" {
+            for argument in arguments {
+                check_printed(parser, argument, locals, visible)
+            }
+            return NO_TYPE
+        }
+        if name == "write" and callable_signature(name, locals, visible) == NO_TYPE and not current_methods.contains("write") {
+            if arguments.length != 1 {
+                error(parser, "function 'write' expects 1 argument(s), but " + arguments.length + " were provided", call)
+                return NO_TYPE
+            }
+            local const found int32 = check_expression(parser, arguments[0], literal_context(parser, arguments[0], TYPE_INT32), locals, visible)
+            if found != NO_TYPE and found != TYPE_STRING and not (TYPES.is_array(found) and TYPES.firsts[found] == TYPE_UINT8) {
+                error(parser, "write accepts a string or uint8[], found '" + TYPES.describe(found) + "'; use print for other values", arguments[0])
+            }
+            return call_result(parser, "write", NO_TYPE, expected, call)
+        }
+        if is_macro_import(name) and not locals.contains(name) {
+            local const found int32 = check_macro_call(parser, name, call, locals, visible)
+            if found == NOT_RUNNABLE {
+                return NO_TYPE
+            }
+            return call_result(parser, name, found, expected, call)
+        }
+        local var signature int32 = callable_signature(name, locals, visible)
+        if signature == NO_TYPE {
+            if current_methods.contains(name) {
+                signature = current_methods[name]
+            } else if functions.contains(name) {
+                signature = functions[name]
+            } else {
+                error(parser, "unknown function '" + name + "'", call)
+                return NO_TYPE
+            }
+        }
+        check_arguments(parser, name, call, signature, locals, visible)
+        return call_result(parser, name, TYPES.return_types[signature], expected, call)
+    }
+
+    ## The type print and similar calls give a number written in the source: an integer
+    ## takes integer_type and a float float32.
+    func literal_context(parser Parser, argument int32, integer_type int32) int32 {
+        if parser.kinds[argument] == NODE_INTEGER {
+            return integer_type
+        }
+        if parser.kinds[argument] == NODE_FLOAT {
+            return TYPE_FLOAT32
+        }
+        return NO_TYPE
+    }
+
+    func check_printed(parser Parser, argument int32, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local const found int32 = check_value(parser, argument, literal_context(parser, argument, TYPE_INT32), locals, visible)
+        if found == NO_TYPE {
+            return
+        }
+        if found == TYPE_TIME {
+            error(parser, "Time cannot be printed directly; print a property such as '.remaining' or '.elapsed'", argument)
+        }
+        if found == TYPE_CONNECTION or found == TYPE_SERVER {
+            error(parser, TYPES.name(found) + " cannot be printed directly", argument)
+        }
+        if found == TYPE_TEXT_BUILDER {
+            error(parser, "TextBuilder cannot be printed directly; print the result of '.build()'", argument)
+        }
+        if TYPES.kinds[found] == TYPE_CALLABLE or TYPES.kinds[found] == TYPE_SHAPE {
+            error(parser, "a callable cannot be printed directly; call it with '(...)'", argument)
+        }
+        if TYPES.contains_job(found) {
+            error(parser, "a job cannot be printed directly; print the result of '.wait()'", argument)
+        }
+    }
+
+    ## The signature of a callable variable or a variable of a declared callable type, or
+    ## NO_TYPE.
+    func callable_signature(name string, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local var found int32 = NO_TYPE
+        if locals.contains(name) {
+            found = locals[name]
+        } else if visible.contains(name) {
+            found = visible[name]
+        }
+        if found == NO_TYPE {
+            return NO_TYPE
+        }
+        if TYPES.kinds[found] == TYPE_CALLABLE {
+            return TYPES.firsts[found]
+        }
+        if TYPES.kinds[found] == TYPE_SHAPE and shapes.contains(TYPES.names[found]) {
+            return shapes[TYPES.names[found]]
+        }
+        return NO_TYPE
+    }
+
+    func check_random_call(parser Parser, value_type int32, call int32, arguments int32[], expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        for argument in arguments {
+            check_expression(parser, argument, value_type, locals, visible)
+        }
+        if arguments.length == 2 and is_literal_number(parser, arguments[0]) and is_literal_number(parser, arguments[1]) and literal_value(parser, arguments[0]) > literal_value(parser, arguments[1]) {
+            error(parser, "the lower bound of a random range cannot be greater than the upper bound", call)
+            return NO_TYPE
+        }
+        return expect_type(parser, value_type, expected, call)
+    }
+
+    ## A bit function: every operand is an integer, and the widest gives the type.
+    func check_bit_call(parser Parser, name string, call int32, arguments int32[], expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if arguments.length != FIXED_BUILT_INS[name] {
+            return NO_TYPE
+        }
+        local var value_type int32 = NO_TYPE
+        for argument in bit_operands(name, arguments) {
+            if is_plain_number(parser, argument) {
+                continue
+            }
+            local const found int32 = check_expression(parser, argument, NO_TYPE, locals, visible)
+            if found == NO_TYPE {
+                return NO_TYPE
+            }
+            if not TYPES.is_integer(found) {
+                error(parser, name + " works on integers, found '" + TYPES.describe(found) + "'", argument)
+                return NO_TYPE
+            }
+            if value_type == NO_TYPE or integer_bits(found) > integer_bits(value_type) {
+                value_type = found
+            }
+        }
+        if value_type == NO_TYPE {
+            value_type = TYPE_INT32
+            if TYPES.is_integer(expected) {
+                value_type = expected
+            }
+        }
+        for argument in bit_operands(name, arguments) {
+            if is_plain_number(parser, argument) {
+                check_expression(parser, argument, value_type, locals, visible)
+            }
+        }
+        if name == "shift_left" or name == "shift_right" {
+            local const amount int32 = check_expression(parser, arguments[1], literal_context(parser, arguments[1], TYPE_INT64), locals, visible)
+            if amount != NO_TYPE and not TYPES.is_integer(amount) {
+                error(parser, name + " moves by an integer number of places, found '" + TYPES.describe(amount) + "'", arguments[1])
+            }
+        }
+        return expect_type(parser, value_type, expected, call)
+    }
+
+    func integer_bits(value_type int32) int64 {
+        if value_type == TYPE_INT8 or value_type == TYPE_UINT8 {
+            return 8
+        }
+        if value_type == TYPE_INT16 or value_type == TYPE_UINT16 {
+            return 16
+        }
+        if value_type == TYPE_INT32 or value_type == TYPE_UINT32 {
+            return 32
+        }
+        return 64
+    }
+
+    func check_math_call(parser Parser, name string, call int32, arguments int32[], expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if arguments.length == 0 {
+            return NO_TYPE
+        }
+        local const float_only bool = name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power"
+        local var value_type int32 = NO_TYPE
+        if (float_only and TYPES.is_float(expected)) or (not float_only and TYPES.is_numeric(expected)) {
+            value_type = expected
+        }
+        if value_type == NO_TYPE {
+            for argument in arguments {
+                if parser.kinds[argument] == NODE_FLOAT {
+                    value_type = TYPE_FLOAT32
+                }
+            }
+        }
+        if value_type == NO_TYPE {
+            local const first int32 = arguments[0]
+            if parser.kinds[first] == NODE_INTEGER {
+                value_type = TYPE_INT32
+                if float_only {
+                    value_type = TYPE_FLOAT32
+                }
+            } else if parser.kinds[first] == NODE_FLOAT {
+                value_type = TYPE_FLOAT32
+            } else {
+                value_type = check_expression(parser, first, NO_TYPE, locals, visible)
+            }
+        }
+        if value_type == NO_TYPE {
+            return NO_TYPE
+        }
+        if float_only and not TYPES.is_float(value_type) {
+            value_type = TYPE_FLOAT32
+        }
+        for argument in arguments {
+            check_expression(parser, argument, value_type, locals, visible)
+        }
+        if name == "absolute" and TYPES.is_integer(value_type) and not TYPES.is_signed(value_type) {
+            error(parser, "absolute requires a signed integer or float", call)
+            return NO_TYPE
+        }
+        return expect_type(parser, value_type, expected, call)
+    }
+
+    ## A call of a function-like C macro: the type it gives, NO_TYPE when it gives
+    ## nothing, or NOT_RUNNABLE after a problem, as check_macro_call does.
+    func check_macro_call(parser Parser, name string, call int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const arguments int32[] = arguments_of(parser, call)
+        local const import ImportedFunction = IMPORTS.functions[name].duplicate()
+        local const arity int64 = import.macro_parameters
+        if arguments.length < arity or (not import.macro_variadic and arguments.length > arity) {
+            error(parser, "C macro '" + name + "' expects " + arity + " argument(s), but " + arguments.length + " were provided", call)
+            return NOT_RUNNABLE
+        }
+        local var names string[] = []
+        for argument in arguments {
+            local const found int32 = check_expression(parser, argument, variadic_literal_type(parser, argument), locals, visible)
+            if found == NO_TYPE {
+                return NOT_RUNNABLE
+            }
+            if not passes_to_c(found) {
+                error(parser, "a '" + TYPES.describe(found) + "' cannot be passed to C macro '" + name + "'", argument)
+                return NOT_RUNNABLE
+            }
+            names.add(TYPES.describe(found))
+        }
+        local const result string = macro_result(name, names)
+        if MACRO_FAILURE.length > 0 {
+            error(parser, MACRO_FAILURE, call)
+            return NOT_RUNNABLE
+        }
+        if result.length == 0 {
+            return NO_TYPE
+        }
+        return primitive_type(result)
+    }
+
+    func check_arguments(parser Parser, name string, call int32, signature int32, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local const arguments int32[] = arguments_of(parser, call)
+        local const parameters int32[] = TYPES.parameters_of(signature)
+        if is_variadic_import(name) and arguments.length >= parameters.length {
+            local var at int64 = 0
+            while at < arguments.length {
+                if at < parameters.length {
+                    check_expression(parser, arguments[at], parameters[at], locals, visible)
+                } else {
+                    local const found int32 = check_expression(parser, arguments[at], variadic_literal_type(parser, arguments[at]), locals, visible)
+                    if found != NO_TYPE and not passes_to_c(found) {
+                        error(parser, "a '" + TYPES.describe(found) + "' cannot be passed to the variable arguments of C function '" + name + "'", arguments[at])
+                    }
+                }
+                at = at + 1
+            }
+            return
+        }
+        if arguments.length != parameters.length {
+            error(parser, "function '" + name + "' expects " + parameters.length + " argument(s), but " + arguments.length + " were provided", call)
+            return
+        }
+        local var index int64 = 0
+        while index < arguments.length {
+            check_expression(parser, arguments[index], parameters[index], locals, visible)
+            index = index + 1
+        }
+    }
+
+    ## The result of a call where expected is wanted, and a problem when it returns nothing
+    ## but a value is wanted.
+    func call_result(parser Parser, name string, found int32, expected int32, call int32) int32 {
+        if found != NO_TYPE {
+            return expect_type(parser, found, expected, call)
+        }
+        if expected != NO_TYPE {
+            error(parser, "function '" + name + "' does not return a value", call)
+        }
+        return NO_TYPE
+    }
+
+    ## Whether found can go where expected is wanted: numbers and booleans turn into
+    ## text, numbers into other numbers, and a function into a matching callable.
+    func expect_type(parser Parser, found int32, expected int32, node int32) int32 {
+        if expected == NO_TYPE {
+            return found
+        }
+        if expected == TYPE_STRING and found <= TYPE_STRING {
+            return TYPE_STRING
+        }
+        if TYPES.is_numeric(expected) and TYPES.is_numeric(found) {
+            return expected
+        }
+        if TYPES.kinds[expected] == TYPE_CALLABLE and TYPES.kinds[found] == TYPE_SHAPE and shapes.contains(TYPES.names[found]) and shapes[TYPES.names[found]] == TYPES.firsts[expected] {
+            return expected
+        }
+        if found != expected {
+            error(parser, "expected '" + TYPES.describe(expected) + "', found '" + TYPES.describe(found) + "'", node)
+            return NO_TYPE
+        }
+        return found
+    }
+
+    ## The type an expression has, and a reminder when it is a call that returns nothing.
+    func check_value(parser Parser, expression int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const reported int64 = diagnostics.length
+        local const found int32 = check_expression(parser, expression, expected, locals, visible)
+        if found == NO_TYPE and diagnostics.length == reported and parser.kinds[expression] == NODE_CALL {
+            local const callee int32 = parser.children(expression)[0]
+            local var name string = "function"
+            if parser.kinds[callee] == NODE_IDENTIFIER {
+                name = parser.token_text(parser.first_tokens[callee])
+            } else if parser.kinds[callee] == NODE_MEMBER {
+                name = parser.token_text(parser.first_tokens[parser.children(callee)[1]])
+            }
+            error(parser, "function '" + name + "' does not return a value", expression)
+        }
+        return found
+    }
+
+    func check_number(parser Parser, number int32, expected int32) int32 {
+        local const digits string = number_digits(parser, number)
+        local const integer bool = parser.kinds[number] == NODE_INTEGER
+        if expected == TYPE_STRING {
+            return TYPE_STRING
+        }
+        if TYPES.is_integer(expected) {
+            if integer {
+                check_integer_range(parser, digits, expected, number)
+            } else {
+                check_float_to_integer_range(parser, digits, expected, number)
+            }
+            return expected
+        }
+        if TYPES.is_numeric(expected) {
+            return expected
+        }
+        if expected != NO_TYPE {
+            if integer {
+                type_error(parser, expected, "integer literal", number)
+            } else {
+                type_error(parser, expected, "float literal", number)
+            }
+        } else if integer {
+            error(parser, "integer literal '" + digits + "' requires a numeric type context", number)
+        } else {
+            error(parser, "float literal '" + digits + "' requires a float32 or float64 type context", number)
+        }
+        return NO_TYPE
+    }
+
+    func check_integer_range(parser Parser, digits string, integer_type int32, node int32) {
+        if not integer_fits(digits, integer_type) {
+            local const name string = TYPES.name(integer_type)
+            error(parser, "integer literal '" + digits + "' does not fit in '" + name + "'. " + name + " Range is " + integer_minimum(integer_type) + " -> " + integer_maximum(integer_type), node)
+        }
+    }
+
+    func check_float_to_integer_range(parser Parser, digits string, integer_type int32, node int32) {
+        local const value float64 = digits.to_float64()
+        local var whole float64 = round_down(value)
+        if value < 0.0 {
+            whole = round_up(value)
+        }
+        local const finite bool = value - value == 0.0
+        local const minimum string = integer_minimum(integer_type)
+        local const maximum string = integer_maximum(integer_type)
+        if not (finite and whole >= minimum.to_float64() and whole <= maximum.to_float64()) {
+            local const name string = TYPES.name(integer_type)
+            error(parser, "numeric literal '" + digits + "' does not fit in '" + name + "'. " + name + " Range is " + minimum + " -> " + maximum, node)
+        }
+    }
+
+    func check_null(parser Parser, null_node int32, expected int32) int32 {
+        if expected == NO_TYPE {
+            error(parser, "'null' requires a class type context", null_node)
+            return NO_TYPE
+        }
+        if TYPES.kinds[expected] == TYPE_CLASS or expected == TYPE_CONNECTION or expected == TYPE_SERVER {
+            return expected
+        }
+        error(parser, "'null' can only be used with class types, found '" + TYPES.describe(expected) + "'", null_node)
+        return NO_TYPE
+    }
+
+    func check_identifier(parser Parser, identifier int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const name string = parser.token_text(parser.first_tokens[identifier])
+        if expected != NO_TYPE and TYPES.kinds[expected] == TYPE_SHAPE {
+            return check_shape_value(parser, identifier, name, TYPES.names[expected], locals, visible)
+        }
+        local var found int32 = NO_TYPE
+        if expected != NO_TYPE and TYPES.kinds[expected] == TYPE_CALLABLE and functions.contains(name) {
+            found = TYPES.callable_of(functions[name])
+        } else if locals.contains(name) {
+            found = locals[name]
+        } else if visible.contains(name) {
+            found = visible[name]
+        } else if expected == NO_TYPE or TYPES.kinds[expected] != TYPE_CALLABLE {
+            if STANDARD_NAMESPACES.contains(name) {
+                found = TYPES.named(TYPE_NAMESPACE, name)
+            }
+        }
+        if found == NO_TYPE {
+            return NO_TYPE
+        }
+        return expect_type(parser, found, expected, identifier)
+    }
+
+    ## A function or callable given where a callable type is wanted must match it exactly.
+    func check_shape_value(parser Parser, identifier int32, name string, shape string, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const expected int32 = TYPES.named(TYPE_SHAPE, shape)
+        if not shapes.contains(shape) {
+            return NO_TYPE
+        }
+        local const signature int32 = shapes[shape]
+        local var declared int32 = NO_TYPE
+        if locals.contains(name) {
+            declared = locals[name]
+        } else if visible.contains(name) {
+            declared = visible[name]
+        }
+        local var found int32 = NO_TYPE
+        if declared != NO_TYPE {
+            if TYPES.kinds[declared] != TYPE_CALLABLE {
+                return expect_type(parser, declared, expected, identifier)
+            }
+            found = TYPES.firsts[declared]
+        } else if functions.contains(name) {
+            found = functions[name]
+        } else {
+            error(parser, "'" + name + "' is not a function or callable", identifier)
+            return NO_TYPE
+        }
+        if found != signature {
+            error(parser, "'" + name + "' does not match callable '" + shape + "': expected " + TYPES.describe_signature(signature) + ", found " + TYPES.describe_signature(found), identifier)
+            return NO_TYPE
+        }
+        return expected
+    }
+
+    func check_index(parser Parser, index int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const parts int32[] = parser.children(index)
+        local const collection int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        if collection == NO_TYPE {
+            return NO_TYPE
+        }
+        if TYPES.is_array(collection) {
+            check_array_index(parser, parts[1], TYPES.lengths[collection], locals, visible)
+            return expect_type(parser, TYPES.firsts[collection], expected, index)
+        }
+        if TYPES.is_dictionary(collection) {
+            check_expression(parser, parts[1], TYPES.firsts[collection], locals, visible)
+            return expect_type(parser, TYPES.seconds[collection], expected, index)
+        }
+        error(parser, "only arrays and dictionaries can be indexed", index)
+        return NO_TYPE
+    }
+
+    func check_array_index(parser Parser, index int32, length int64, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        local var found int32 = NO_TYPE
+        if parser.kinds[index] == NODE_INTEGER {
+            local const digits string = number_digits(parser, index)
+            check_integer_range(parser, digits, TYPE_INT64, index)
+            if length >= 0 {
+                local const position string = normalized_integer(digits)
+                local var outside bool = position.length > 18
+                if not outside {
+                    local const value int64 = position.to_int64()
+                    outside = value < -length or value >= length
+                }
+                if outside {
+                    error(parser, "array index " + position + " is outside the valid range for an array containing " + length + " values", index)
+                }
+            }
+            found = TYPE_INT64
+        } else {
+            found = check_expression(parser, index, NO_TYPE, locals, visible)
+        }
+        if found != NO_TYPE and not TYPES.is_integer(found) {
+            error(parser, "array index must be an integer, found '" + TYPES.name(found) + "'", index)
+        }
+    }
+
+    func check_array_literal(parser Parser, array int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const values int32[] = parser.children(array)
+        if TYPES.is_dictionary(expected) {
+            if values.length > 0 {
+                error(parser, "dictionary initializer requires key and value entries", array)
+            }
+            if TYPES.lengths[expected] > 0 {
+                error(parser, "fixed dictionary requires exactly " + TYPES.lengths[expected] + " entries, but 0 were provided", array)
+            }
+            return expected
+        }
+        if not TYPES.is_array(expected) {
+            error(parser, "array literal requires an array type declaration", array)
+            return NO_TYPE
+        }
+        if TYPES.lengths[expected] >= 0 and values.length != TYPES.lengths[expected] {
+            error(parser, "fixed array requires exactly " + TYPES.lengths[expected] + " values, but " + values.length + " were provided", array)
+        }
+        for value in values {
+            check_expression(parser, value, TYPES.firsts[expected], locals, visible)
+        }
+        return expected
+    }
+
+    func check_dictionary_literal(parser Parser, dictionary int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if not TYPES.is_dictionary(expected) {
+            error(parser, "dictionary literal requires a dictionary type declaration", dictionary)
+            return NO_TYPE
+        }
+        local const entries int32[] = parser.children(dictionary)
+        if TYPES.lengths[expected] >= 0 and entries.length != TYPES.lengths[expected] {
+            error(parser, "fixed dictionary requires exactly " + TYPES.lengths[expected] + " entries, but " + entries.length + " were provided", dictionary)
+        }
+        for entry in entries {
+            local const pair int32[] = parser.children(entry)
+            check_expression(parser, pair[0], TYPES.firsts[expected], locals, visible)
+            check_expression(parser, pair[1], TYPES.seconds[expected], locals, visible)
+        }
+        local var seen dictionary[string, bool] = []
+        for entry in entries {
+            local const key int32 = parser.children(entry)[0]
+            local const key_kind uint8 = parser.kinds[key]
+            local var written string = ""
+            if key_kind == NODE_STRING {
+                written = "string:" + parser.token_text(parser.first_tokens[key])
+            } else if key_kind == NODE_INTEGER {
+                written = "integer:" + number_digits(parser, key)
+            } else if key_kind == NODE_TRUE {
+                written = "bool:true"
+            } else if key_kind == NODE_FALSE {
+                written = "bool:false"
+            }
+            if written.length > 0 {
+                if seen.contains(written) {
+                    error(parser, "dictionary contains the same key more than once", key)
+                }
+                seen[written] = true
+            }
+        }
+        return expected
+    }
+
+    func check_binary(parser Parser, binary int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const kind uint8 = parser.kinds[binary]
+        local const parts int32[] = parser.children(binary)
+        if kind == NODE_ADD and (expression_is_string(parser, parts[0], locals, visible) or expression_is_string(parser, parts[1], locals, visible)) {
+            check_expression(parser, parts[0], TYPE_STRING, locals, visible)
+            check_expression(parser, parts[1], TYPE_STRING, locals, visible)
+            return expect_type(parser, TYPE_STRING, expected, binary)
+        }
+        if kind <= NODE_MODULO {
+            local var numeric_expected int32 = NO_TYPE
+            if TYPES.is_numeric(expected) {
+                numeric_expected = expected
+            }
+            local const found int32 = check_arithmetic(parser, binary, numeric_expected, locals, visible)
+            if found == NO_TYPE {
+                return NO_TYPE
+            }
+            return expect_type(parser, found, expected, binary)
+        }
+        if kind == NODE_AND or kind == NODE_OR {
+            check_expression(parser, parts[0], TYPE_BOOL, locals, visible)
+            check_expression(parser, parts[1], TYPE_BOOL, locals, visible)
+            return expect_type(parser, TYPE_BOOL, expected, binary)
+        }
+        if kind >= NODE_GREATER {
+            local const left int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+            local const right int32 = check_compared(parser, parts[1], left, locals, visible)
+            local var operand int32 = left
+            if operand == NO_TYPE {
+                operand = right
+            }
+            if operand != NO_TYPE and not TYPES.is_numeric(operand) {
+                error(parser, "comparison operators require numeric operands, found '" + TYPES.name(operand) + "'", binary)
+            }
+            return expect_type(parser, TYPE_BOOL, expected, binary)
+        }
+        if parser.kinds[parts[0]] == NODE_NULL {
+            if parser.kinds[parts[1]] != NODE_NULL {
+                local const right int32 = check_expression(parser, parts[1], NO_TYPE, locals, visible)
+                if right != NO_TYPE {
+                    check_expression(parser, parts[0], right, locals, visible)
+                }
+            }
+            return expect_type(parser, TYPE_BOOL, expected, binary)
+        }
+        local const left int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        local const right int32 = check_compared(parser, parts[1], left, locals, visible)
+        local var either int32 = left
+        if either == NO_TYPE {
+            either = right
+        }
+        if either != NO_TYPE and (TYPES.kinds[either] == TYPE_CALLABLE or TYPES.kinds[either] == TYPE_SHAPE) {
+            error(parser, "callables cannot be compared with '==' or '!='", binary)
+        }
+        return expect_type(parser, TYPE_BOOL, expected, binary)
+    }
+
+    ## Checks +, -, *, / or % on numbers and returns the type the operation has on its
+    ## own. Operands are never narrowed to the destination: literals take the type the
+    ## operation works in.
+    func check_arithmetic(parser Parser, binary int32, context int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const parts int32[] = parser.children(binary)
+        local const left_literal bool = is_numeric_literal(parser, parts[0])
+        local const right_literal bool = is_numeric_literal(parser, parts[1])
+        local var left int32 = NO_TYPE
+        local var right int32 = NO_TYPE
+        if not left_literal {
+            left = check_operand(parser, parts[0], context, locals, visible)
+        }
+        if not right_literal {
+            right = check_operand(parser, parts[1], context, locals, visible)
+        }
+        local const natural int32 = TYPES.operand_type(left, right)
+        local var operation int32 = NO_TYPE
+        if natural != NO_TYPE {
+            if TYPES.is_integer(natural) and TYPES.is_integer(context) {
+                operation = natural
+                if TYPES.holds_every_integer_of(context, natural) {
+                    operation = context
+                }
+            } else if not TYPES.is_numeric(natural) {
+                operation = natural
+            } else {
+                operation = TYPES.wider_type(context, natural)
+            }
+        } else if context != NO_TYPE {
+            operation = context
+        } else if left_literal and right_literal {
+            operation = TYPE_INT32
+            if literal_has_float(parser, parts[0]) or literal_has_float(parser, parts[1]) {
+                operation = TYPE_FLOAT32
+            }
+        }
+        if left_literal {
+            check_expression(parser, parts[0], operation, locals, visible)
+        }
+        if right_literal {
+            check_expression(parser, parts[1], operation, locals, visible)
+        }
+        local var result int32 = natural
+        if result == NO_TYPE {
+            result = operation
+        }
+        if result != NO_TYPE and not TYPES.is_numeric(result) {
+            error(parser, "arithmetic operators require numeric operands, found '" + TYPES.name(result) + "'", binary)
+            return NO_TYPE
+        }
+        return result
+    }
+
+    func check_operand(parser Parser, operand int32, context int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const kind uint8 = parser.kinds[operand]
+        if kind >= NODE_ADD and kind <= NODE_MODULO {
+            local const parts int32[] = parser.children(operand)
+            local const joins_text bool = kind == NODE_ADD and (expression_is_string(parser, parts[0], locals, visible) or expression_is_string(parser, parts[1], locals, visible))
+            if not joins_text {
+                local const found int32 = check_arithmetic(parser, operand, context, locals, visible)
+                if found != NO_TYPE {
+                    expression_types[operand] = found
+                }
+                return found
+            }
+        }
+        return check_expression(parser, operand, NO_TYPE, locals, visible)
+    }
+
+    func check_compared(parser Parser, right int32, left int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        if not TYPES.is_numeric(left) or is_numeric_literal(parser, right) {
+            return check_expression(parser, right, left, locals, visible)
+        }
+        local const found int32 = check_expression(parser, right, NO_TYPE, locals, visible)
+        if found == NO_TYPE {
+            return NO_TYPE
+        }
+        if not TYPES.is_numeric(found) {
+            return expect_type(parser, found, left, right)
+        }
+        return found
+    }
+
+    ## Whether an expression is known to be text without checking it.
+    func expression_is_string(parser Parser, expression int32, locals dictionary[string, int32], visible dictionary[string, int32]) bool {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_STRING {
+            return true
+        }
+        if kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[expression])
+            if locals.contains(name) {
+                return locals[name] == TYPE_STRING
+            }
+            return visible.contains(name) and visible[name] == TYPE_STRING
+        }
+        if kind == NODE_CALL {
+            local const callee int32 = parser.children(expression)[0]
+            if parser.kinds[callee] != NODE_IDENTIFIER {
+                return false
+            }
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if current_methods.contains(name) {
+                return TYPES.return_types[current_methods[name]] == TYPE_STRING
+            }
+            return functions.contains(name) and TYPES.return_types[functions[name]] == TYPE_STRING
+        }
+        if kind == NODE_ADD {
+            local const parts int32[] = parser.children(expression)
+            return expression_is_string(parser, parts[0], locals, visible) or expression_is_string(parser, parts[1], locals, visible)
+        }
+        return false
+    }
+}
+
+## Why JSON cannot hold a value of a type, or "" when it can.
+func json_type_problem(value_type int32, parsing bool) string {
+    if value_type <= TYPE_STRING {
+        return ""
+    }
+    if TYPES.is_array(value_type) {
+        if parsing and TYPES.lengths[value_type] >= 0 {
+            return "JSON.parse does not support fixed-size array destinations"
+        }
+        return json_type_problem(TYPES.firsts[value_type], parsing)
+    }
+    if TYPES.is_dictionary(value_type) {
+        if TYPES.firsts[value_type] != TYPE_STRING {
+            return "JSON dictionaries must use string keys"
+        }
+        return json_type_problem(TYPES.seconds[value_type], parsing)
+    }
+    return "JSON does not support values of type '" + TYPES.name(value_type) + "'"
+}
+
+## The names joined with separator between them.
+func joined(names string[], separator string) string {
+    local var text TextBuilder = TextBuilder.new()
+    local var first bool = true
+    for name in names {
+        if not first {
+            text.add(separator)
+        }
+        text.add(name)
+        first = false
+    }
+    return text.build()
+}
+
+## Why text cannot be converted to the number type type_name, or "" when it can.
+func text_number_error(text string, type_name string) string {
+    local const bytes uint8[] = text.to_bytes()
+    if type_name.starts_with("float") {
+        local var start int64 = 0
+        if bytes.length > 0 and bytes[0] == 45 {
+            start = 1
+        }
+        local var position int64 = digits_from(bytes, start)
+        local var valid bool = position > start
+        if valid and position < bytes.length and bytes[position] == 46 {
+            local const fraction_end int64 = digits_from(bytes, position + 1)
+            valid = fraction_end > position + 1
+            position = fraction_end
+        }
+        if valid and position < bytes.length and (bytes[position] == 101 or bytes[position] == 69) {
+            local var exponent int64 = position + 1
+            if exponent < bytes.length and (bytes[exponent] == 43 or bytes[exponent] == 45) {
+                exponent = exponent + 1
+            }
+            local const exponent_end int64 = digits_from(bytes, exponent)
+            valid = exponent_end > exponent
+            position = exponent_end
+        }
+        if not valid or position != bytes.length {
+            return "not a number"
+        }
+        local const value float64 = text.to_float64()
+        local var finite bool = value - value == 0.0
+        if type_name == "float32" {
+            finite = absolute(value) < 340282356779733661637539395458142568448.0
+        }
+        if finite {
+            return ""
+        }
+        return "outside the range of " + type_name
+    }
+    local const signed bool = type_name.starts_with("int")
+    local var start int64 = 0
+    if signed and bytes.length > 0 and bytes[0] == 45 {
+        start = 1
+    }
+    if start == bytes.length or digits_from(bytes, start) != bytes.length {
+        if not signed and bytes.length > 0 and bytes[0] == 45 {
+            return "negative number cannot be stored in an unsigned integer"
+        }
+        return "not a whole number"
+    }
+    local const integer_type int32 = primitive_type(type_name)
+    local var fits bool = false
+    if start == 1 {
+        fits = integer_fits(text, integer_type)
+    } else {
+        fits = integer_fits(slice_bytes(bytes, start, bytes.length).to_text(), integer_type)
+    }
+    if fits {
+        return ""
+    }
+    return "outside the range of " + type_name
+}
+
+## Where the run of ASCII digits starting at start ends.
+func digits_from(bytes uint8[], start int64) int64 {
+    local var position int64 = start
+    while position < bytes.length and bytes[position] >= 48 and bytes[position] <= 57 {
+        position = position + 1
+    }
+    return position
+}
+
+## The digits of an integer or float literal: with a leading minus
+## when negated, and in milliseconds for a duration.
+func number_digits(parser Parser, number int32) string {
+    local const first int32 = parser.first_tokens[number]
+    if parser.lexer.kinds[first] == KIND_MINUS {
+        return "-" + parser.token_text(parser.last_tokens[number])
+    }
+    if parser.lexer.kinds[first] == KIND_DURATION {
+        return parser.texts[number]
+    }
+    return parser.token_text(first)
+}
+
+## Whether an expression is a number written in the source, possibly negated or combined
+## with other such numbers, and so takes its type from where it is used.
+func is_numeric_literal(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_INTEGER or kind == NODE_FLOAT {
+        return true
+    }
+    if kind == NODE_NEGATE {
+        return is_numeric_literal(parser, parser.children(expression)[0])
+    }
+    if kind >= NODE_ADD and kind <= NODE_MODULO {
+        local const parts int32[] = parser.children(expression)
+        return is_numeric_literal(parser, parts[0]) and is_numeric_literal(parser, parts[1])
+    }
+    return false
+}
+
+## Whether an expression is a number written in the source, possibly negated.
+func is_literal_number(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_INTEGER or kind == NODE_FLOAT {
+        return true
+    }
+    return kind == NODE_NEGATE and is_literal_number(parser, parser.children(expression)[0])
+}
+
+func literal_value(parser Parser, expression int32) float64 {
+    if parser.kinds[expression] == NODE_NEGATE {
+        return -literal_value(parser, parser.children(expression)[0])
+    }
+    return number_digits(parser, expression).to_float64()
+}
+
+func literal_has_float(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_FLOAT {
+        return true
+    }
+    if kind == NODE_NOT or kind == NODE_NEGATE {
+        return literal_has_float(parser, parser.children(expression)[0])
+    }
+    if kind >= NODE_ADD and kind <= NODE_OR {
+        local const parts int32[] = parser.children(expression)
+        return literal_has_float(parser, parts[0]) or literal_has_float(parser, parts[1])
+    }
+    return false
+}
+
+## An integer in its shortest form: a minus only when not zero, and no
+## leading zeros. Digits that are not a number give "".
+func normalized_integer(digits string) string {
+    local const bytes uint8[] = digits.to_bytes()
+    local var start int64 = 0
+    local var negative bool = false
+    if bytes.length > 0 and (bytes[0] == 45 or bytes[0] == 43) {
+        negative = bytes[0] == 45
+        start = 1
+    }
+    if start == bytes.length {
+        return ""
+    }
+    local var index int64 = start
+    while index < bytes.length {
+        if bytes[index] < 48 or bytes[index] > 57 {
+            return ""
+        }
+        index = index + 1
+    }
+    while start + 1 < bytes.length and bytes[start] == 48 {
+        start = start + 1
+    }
+    local const magnitude string = slice_bytes(bytes, start, bytes.length).to_text()
+    if negative and magnitude != "0" {
+        return "-" + magnitude
+    }
+    return magnitude
+}
+
+## The smallest and largest value of an integer type, as text.
+func integer_minimum(integer_type int32) string {
+    if not TYPES.is_signed(integer_type) {
+        return "0"
+    }
+    local const bits int64 = TYPES.integer_bits(integer_type)
+    if bits == 8 {
+        return "-128"
+    }
+    if bits == 16 {
+        return "-32768"
+    }
+    if bits == 32 {
+        return "-2147483648"
+    }
+    return "-9223372036854775808"
+}
+
+func integer_maximum(integer_type int32) string {
+    local const bits int64 = TYPES.integer_bits(integer_type)
+    if TYPES.is_signed(integer_type) {
+        if bits == 8 {
+            return "127"
+        }
+        if bits == 16 {
+            return "32767"
+        }
+        if bits == 32 {
+            return "2147483647"
+        }
+        return "9223372036854775807"
+    }
+    if bits == 8 {
+        return "255"
+    }
+    if bits == 16 {
+        return "65535"
+    }
+    if bits == 32 {
+        return "4294967295"
+    }
+    return "18446744073709551615"
+}
+
+## Whether the integer digits name a value inside the range of an integer type.
+func integer_fits(digits string, integer_type int32) bool {
+    local const value string = normalized_integer(digits)
+    if value.length == 0 {
+        return false
+    }
+    if value.starts_with("-") {
+        local const minimum string = integer_minimum(integer_type)
+        if minimum == "0" {
+            return false
+        }
+        return not text_number_above(slice_bytes(value.to_bytes(), 1, value.length).to_text(), slice_bytes(minimum.to_bytes(), 1, minimum.length).to_text())
+    }
+    return not text_number_above(value, integer_maximum(integer_type))
+}
+
+## Whether one whole number without sign or leading zeros is larger than another.
+func text_number_above(value string, limit string) bool {
+    if value.length != limit.length {
+        return value.length > limit.length
+    }
+    local const value_bytes uint8[] = value.to_bytes()
+    local const limit_bytes uint8[] = limit.to_bytes()
+    local var index int64 = 0
+    while index < value_bytes.length {
+        if value_bytes[index] != limit_bytes[index] {
+            return value_bytes[index] > limit_bytes[index]
+        }
+        index = index + 1
+    }
+    return false
+}
+
+## The first node in nodes whose NAME child is name, or -1.
+func first_named(parser Parser, nodes int32[], name string) int32 {
+    for node in nodes {
+        if parser.name_of(node) == name {
+            return node
+        }
+    }
+    return -1
+}
+
+func has_named(parser Parser, nodes int32[], name string) bool {
+    return first_named(parser, nodes, name) >= 0
+}
+
+## The first VAR or CONST of an owner declaring name, or -1.
+func field_named(parser Parser, owner int32, name string) int32 {
+    for member in parser.children(owner) {
+        if (parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST) and parser.declared_name(member) == name {
+            return member
+        }
+    }
+    return -1
+}
+
+## The namespace a composition's members are reached through, as in the components check.
+func composition_namespace(parser Parser, composition int32) string {
+    local const alias int32 = parser.child_of_kind(composition, NODE_ALIAS)
+    if alias >= 0 {
+        return snake_case(parser.token_text(parser.first_tokens[alias]))
+    }
+    return snake_case(parser.name_of(composition))
+}
+
+## Whether a function name belongs to a built-in function.
+func is_built_in_function(name string) bool {
+    return is_random_function(name) or FIXED_BUILT_INS.contains(name) or name == "print" or name == "write" or name == "random_seed"
+}
+
+## Whether a value of a type can be passed to C's variable arguments or a C macro.
+func passes_to_c(found int32) bool {
+    return found <= TYPE_STRING or TYPES.kinds[found] == TYPE_CLASS
+}
+
+## The type a number written in the source takes when C's variable arguments receive
+## it, or NO_TYPE.
+func variadic_literal_type(parser Parser, expression int32) int32 {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_FLOAT {
+        return TYPE_FLOAT64
+    }
+    if kind == NODE_NEGATE {
+        local const inner int32 = variadic_literal_type(parser, parser.children(expression)[0])
+        if inner == TYPE_UINT64 {
+            return NO_TYPE
+        }
+        return inner
+    }
+    if kind != NODE_INTEGER {
+        return NO_TYPE
+    }
+    local var digits uint8[] = []
+    for byte in parser.token_text(parser.first_tokens[expression]).to_bytes() {
+        if byte != 95 {
+            digits.add(byte)
+        }
+    }
+    local var base int64 = 10
+    local var start int64 = 0
+    if digits.length > 2 and digits[0] == 48 and (digits[1] == 120 or digits[1] == 88) {
+        base = 16
+        start = 2
+    }
+    while start < digits.length - 1 and digits[start] == 48 {
+        start = start + 1
+    }
+    local const text string = slice_bytes(digits, start, digits.length).to_text()
+    if base == 16 {
+        if text.length < 8 or (text.length == 8 and digits[start] <= 55) {
+            return TYPE_INT32
+        } else if text.length < 16 or (text.length == 16 and digits[start] <= 55) {
+            return TYPE_INT64
+        } else if text.length <= 32 {
+            return TYPE_UINT64
+        }
+        return NO_TYPE
+    }
+    if decimal_at_most(text, "2147483647") {
+        return TYPE_INT32
+    } else if decimal_at_most(text, "9223372036854775807") {
+        return TYPE_INT64
+    } else if decimal_at_most(text, "340282366920938463463374607431768211455") {
+        return TYPE_UINT64
+    }
+    return NO_TYPE
+}
+
+## Whether a decimal number without leading zeros is at most limit.
+func decimal_at_most(text string, limit string) bool {
+    if text.length != limit.length {
+        return text.length < limit.length
+    }
+    local const left uint8[] = text.to_bytes()
+    local const right uint8[] = limit.to_bytes()
+    local var index int64 = 0
+    while index < left.length {
+        if left[index] != right[index] {
+            return left[index] < right[index]
+        }
+        index = index + 1
+    }
+    return true
+}

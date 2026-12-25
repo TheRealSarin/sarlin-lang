@@ -1,0 +1,11 @@
+test: wrapping_lets_arithmetic_wrap_on_purpose
+build: ok
+exit: 1
+error: integer arithmetic overflowed its type
+stdout:
+|0
+|0
+|1
+|127
+|3968523223815053257
+|2012963070

@@ -1,0 +1,331 @@
+function __asprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Char, constant: true }], variadic: true }) [__ptr, __fmt]
+function __builtin_va_end Function(CFunctionType { result: Void, parameters: [Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) []
+function __builtin_va_start Function(CFunctionType { result: Void, parameters: [Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: true }) []
+function __getdelim Function(CFunctionType { result: Named("__ssize_t"), parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Named("size_t"), constant: false }, Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__lineptr, __n, __delimiter, __stream]
+function __overflow Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Integer { bits: 32, signed: true }], variadic: false }) [, ]
+function __uflow Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) []
+function asprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Char, constant: true }], variadic: true }) [__ptr, __fmt]
+function clearerr Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function clearerr_unlocked Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function ctermid Function(CFunctionType { result: Pointer { target: Char, constant: false }, parameters: [Pointer { target: Char, constant: false }], variadic: false }) [__s]
+function dprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Char, constant: true }], variadic: true }) [__fd, __fmt]
+function fclose Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fdopen Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Char, constant: true }], variadic: false }) [__fd, __modes]
+function feof Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function feof_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function ferror Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function ferror_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fflush Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fflush_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fgetc Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fgetc_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fgetpos Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Named("fpos_t"), constant: false }], variadic: false }) [__stream, __pos]
+function fgets Function(CFunctionType { result: Pointer { target: Char, constant: false }, parameters: [Pointer { target: Char, constant: false }, Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__s, __n, __stream]
+function fileno Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fileno_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function flockfile Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fmemopen Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Void, constant: false }, Named("size_t"), Pointer { target: Char, constant: true }], variadic: false }) [__s, __len, __modes]
+function fopen Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }], variadic: false }) [__filename, __modes]
+function fopencookie Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Void, constant: false }, Pointer { target: Char, constant: true }, Named("cookie_io_functions_t")], variadic: false }) [__magic_cookie, __modes, __io_funcs]
+function fprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: true }], variadic: true }) [__stream, __format]
+function fputc Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__c, __stream]
+function fputc_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__c, __stream]
+function fputs Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__s, __stream]
+function fread Function(CFunctionType { result: Integer { bits: 64, signed: false }, parameters: [Pointer { target: Void, constant: false }, Integer { bits: 64, signed: false }, Integer { bits: 64, signed: false }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__ptr, __size, __n, __stream]
+function fread_unlocked Function(CFunctionType { result: Named("size_t"), parameters: [Pointer { target: Void, constant: false }, Named("size_t"), Named("size_t"), Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__ptr, __size, __n, __stream]
+function freopen Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__filename, __modes, __stream]
+function fscanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: true }], variadic: true }) [__stream, __format]
+function fseek Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Integer { bits: 64, signed: true }, Integer { bits: 32, signed: true }], variadic: false }) [__stream, __off, __whence]
+function fseeko Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Named("__off_t"), Integer { bits: 32, signed: true }], variadic: false }) [__stream, __off, __whence]
+function fsetpos Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Named("fpos_t"), constant: true }], variadic: false }) [__stream, __pos]
+function ftell Function(CFunctionType { result: Integer { bits: 64, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function ftello Function(CFunctionType { result: Named("__off_t"), parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function ftrylockfile Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function funlockfile Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function fwrite Function(CFunctionType { result: Integer { bits: 64, signed: false }, parameters: [Pointer { target: Void, constant: true }, Integer { bits: 64, signed: false }, Integer { bits: 64, signed: false }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__ptr, __size, __n, __s]
+function fwrite_unlocked Function(CFunctionType { result: Named("size_t"), parameters: [Pointer { target: Void, constant: true }, Named("size_t"), Named("size_t"), Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__ptr, __size, __n, __stream]
+function getc Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function getc_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function getchar Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [], variadic: false }) []
+function getchar_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [], variadic: false }) []
+function getdelim Function(CFunctionType { result: Named("__ssize_t"), parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Named("size_t"), constant: false }, Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__lineptr, __n, __delimiter, __stream]
+function getline Function(CFunctionType { result: Named("__ssize_t"), parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Named("size_t"), constant: false }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__lineptr, __n, __stream]
+function getw Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function mean Function(CFunctionType { result: Float { bits: 64 }, parameters: [Integer { bits: 32, signed: true }], variadic: true }) [count]
+function open_memstream Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Named("size_t"), constant: false }], variadic: false }) [__bufloc, __sizeloc]
+function pclose Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function perror Function(CFunctionType { result: Void, parameters: [Pointer { target: Char, constant: true }], variadic: false }) [__s]
+function popen Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }], variadic: false }) [__command, __modes]
+function printf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }], variadic: true }) [__format]
+function putc Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__c, __stream]
+function putc_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__c, __stream]
+function putchar Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }], variadic: false }) [__c]
+function putchar_unlocked Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }], variadic: false }) [__c]
+function puts Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }], variadic: false }) [__s]
+function putw Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__w, __stream]
+function remove Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }], variadic: false }) [__filename]
+function rename Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }], variadic: false }) [__old, __new]
+function renameat Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Char, constant: true }, Integer { bits: 32, signed: true }, Pointer { target: Char, constant: true }], variadic: false }) [__oldfd, __old, __newfd, __new]
+function rewind Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function scanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }], variadic: true }) [__format]
+function setbuf Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: false }], variadic: false }) [__stream, __buf]
+function setbuffer Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: false }, Named("size_t")], variadic: false }) [__stream, __buf, __size]
+function setlinebuf Function(CFunctionType { result: Void, parameters: [Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__stream]
+function setvbuf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: false }, Integer { bits: 32, signed: true }, Named("size_t")], variadic: false }) [__stream, __buf, __modes, __n]
+function snprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: false }, Integer { bits: 64, signed: false }, Pointer { target: Char, constant: true }], variadic: true }) [__s, __maxlen, __format]
+function sprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: false }, Pointer { target: Char, constant: true }], variadic: true }) [__s, __format]
+function sscanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }], variadic: true }) [__s, __format]
+function sum_ints Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }], variadic: true }) [count]
+function tag_id Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }], variadic: true }) [count]
+function tempnam Function(CFunctionType { result: Pointer { target: Char, constant: false }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }], variadic: false }) [__dir, __pfx]
+function tmpfile Function(CFunctionType { result: Pointer { target: Named("FILE"), constant: false }, parameters: [], variadic: false }) []
+function tmpnam Function(CFunctionType { result: Pointer { target: Char, constant: false }, parameters: [Pointer { target: Char, constant: false }], variadic: false }) []
+function tmpnam_r Function(CFunctionType { result: Pointer { target: Char, constant: false }, parameters: [Pointer { target: Char, constant: false }], variadic: false }) [__s]
+function ungetc Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Named("FILE"), constant: false }], variadic: false }) [__c, __stream]
+function vasprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Pointer { target: Char, constant: false }, constant: false }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__ptr, __f, __arg]
+function vdprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Integer { bits: 32, signed: true }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__fd, __fmt, __arg]
+function vfprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__s, __format, __arg]
+function vfscanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("FILE"), constant: false }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__s, __format, __arg]
+function vprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__format, __arg]
+function vscanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__format, __arg]
+function vsnprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: false }, Integer { bits: 64, signed: false }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__s, __maxlen, __format, __arg]
+function vsprintf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: false }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__s, __format, __arg]
+function vsscanf Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Char, constant: true }, Pointer { target: Char, constant: true }, Pointer { target: Record { union: false, name: "__va_list_tag" }, constant: false }], variadic: false }) [__s, __format, __arg]
+variable stderr Pointer { target: Named("FILE"), constant: false }
+variable stdin Pointer { target: Named("FILE"), constant: false }
+variable stdout Pointer { target: Named("FILE"), constant: false }
+typedef FILE Record { union: false, name: "_IO_FILE" }
+typedef Tag Record { union: false, name: "Tag" }
+typedef _Float128 Float { bits: 128 }
+typedef _Float32 Float { bits: 32 }
+typedef _Float32x Float { bits: 64 }
+typedef _Float64 Float { bits: 64 }
+typedef _Float64x Float { bits: 80 }
+typedef _IO_lock_t Void
+typedef __FILE Record { union: false, name: "_IO_FILE" }
+typedef __NSConstantString Record { union: false, name: "__NSConstantString_tag" }
+typedef __blkcnt64_t Integer { bits: 64, signed: true }
+typedef __blkcnt_t Integer { bits: 64, signed: true }
+typedef __blksize_t Integer { bits: 64, signed: true }
+typedef __builtin_ms_va_list Pointer { target: Char, constant: false }
+typedef __builtin_va_list Array { element: Record { union: false, name: "__va_list_tag" }, length: Some(1) }
+typedef __caddr_t Pointer { target: Char, constant: false }
+typedef __cfloat128 Float { bits: 128 }
+typedef __clock_t Integer { bits: 64, signed: true }
+typedef __clockid_t Integer { bits: 32, signed: true }
+typedef __daddr_t Integer { bits: 32, signed: true }
+typedef __dev_t Integer { bits: 64, signed: false }
+typedef __fpos64_t Record { union: false, name: "_G_fpos64_t" }
+typedef __fpos_t Record { union: false, name: "_G_fpos_t" }
+typedef __fsblkcnt64_t Integer { bits: 64, signed: false }
+typedef __fsblkcnt_t Integer { bits: 64, signed: false }
+typedef __fsfilcnt64_t Integer { bits: 64, signed: false }
+typedef __fsfilcnt_t Integer { bits: 64, signed: false }
+typedef __fsid_t Record { union: false, name: "__fsid_t" }
+typedef __fsword_t Integer { bits: 64, signed: true }
+typedef __gid_t Integer { bits: 32, signed: false }
+typedef __gnuc_va_list VaList
+typedef __id_t Integer { bits: 32, signed: false }
+typedef __ino64_t Integer { bits: 64, signed: false }
+typedef __ino_t Integer { bits: 64, signed: false }
+typedef __int128_t Integer { bits: 128, signed: true }
+typedef __int16_t Integer { bits: 16, signed: true }
+typedef __int32_t Integer { bits: 32, signed: true }
+typedef __int64_t Integer { bits: 64, signed: true }
+typedef __int8_t Integer { bits: 8, signed: true }
+typedef __int_least16_t Named("__int16_t")
+typedef __int_least32_t Named("__int32_t")
+typedef __int_least64_t Named("__int64_t")
+typedef __int_least8_t Named("__int8_t")
+typedef __intmax_t Integer { bits: 64, signed: true }
+typedef __intptr_t Integer { bits: 64, signed: true }
+typedef __key_t Integer { bits: 32, signed: true }
+typedef __loff_t Named("__off64_t")
+typedef __mbstate_t Record { union: false, name: "__mbstate_t" }
+typedef __mode_t Integer { bits: 32, signed: false }
+typedef __nlink_t Integer { bits: 64, signed: false }
+typedef __off64_t Integer { bits: 64, signed: true }
+typedef __off_t Integer { bits: 64, signed: true }
+typedef __pid_t Integer { bits: 32, signed: true }
+typedef __quad_t Integer { bits: 64, signed: true }
+typedef __rlim64_t Integer { bits: 64, signed: false }
+typedef __rlim_t Integer { bits: 64, signed: false }
+typedef __sig_atomic_t Integer { bits: 32, signed: true }
+typedef __socklen_t Integer { bits: 32, signed: false }
+typedef __ssize_t Integer { bits: 64, signed: true }
+typedef __suseconds64_t Integer { bits: 64, signed: true }
+typedef __suseconds_t Integer { bits: 64, signed: true }
+typedef __syscall_slong_t Integer { bits: 64, signed: true }
+typedef __syscall_ulong_t Integer { bits: 64, signed: false }
+typedef __time_t Integer { bits: 64, signed: true }
+typedef __timer_t Pointer { target: Void, constant: false }
+typedef __u_char Integer { bits: 8, signed: false }
+typedef __u_int Integer { bits: 32, signed: false }
+typedef __u_long Integer { bits: 64, signed: false }
+typedef __u_quad_t Integer { bits: 64, signed: false }
+typedef __u_short Integer { bits: 16, signed: false }
+typedef __uid_t Integer { bits: 32, signed: false }
+typedef __uint128_t Integer { bits: 128, signed: false }
+typedef __uint16_t Integer { bits: 16, signed: false }
+typedef __uint32_t Integer { bits: 32, signed: false }
+typedef __uint64_t Integer { bits: 64, signed: false }
+typedef __uint8_t Integer { bits: 8, signed: false }
+typedef __uint_least16_t Named("__uint16_t")
+typedef __uint_least32_t Named("__uint32_t")
+typedef __uint_least64_t Named("__uint64_t")
+typedef __uint_least8_t Named("__uint8_t")
+typedef __uintmax_t Integer { bits: 64, signed: false }
+typedef __useconds_t Integer { bits: 32, signed: false }
+typedef cookie_close_function_t Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Void, constant: false }], variadic: false })
+typedef cookie_io_functions_t Record { union: false, name: "_IO_cookie_io_functions_t" }
+typedef cookie_read_function_t Function(CFunctionType { result: Named("__ssize_t"), parameters: [Pointer { target: Void, constant: false }, Pointer { target: Char, constant: false }, Named("size_t")], variadic: false })
+typedef cookie_seek_function_t Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Void, constant: false }, Pointer { target: Named("__off64_t"), constant: false }, Integer { bits: 32, signed: true }], variadic: false })
+typedef cookie_write_function_t Function(CFunctionType { result: Named("__ssize_t"), parameters: [Pointer { target: Void, constant: false }, Pointer { target: Char, constant: true }, Named("size_t")], variadic: false })
+typedef fpos_t Named("__fpos_t")
+typedef off_t Named("__off_t")
+typedef size_t Integer { bits: 64, signed: false }
+typedef ssize_t Named("__ssize_t")
+typedef va_list Named("__gnuc_va_list")
+record Tag "struct Tag"
+  field id Integer { bits: 32, signed: true }
+record _G_fpos64_t "struct _G_fpos64_t"
+  field __pos Named("__off64_t")
+  field __state Named("__mbstate_t")
+record _G_fpos_t "struct _G_fpos_t"
+  field __pos Named("__off_t")
+  field __state Named("__mbstate_t")
+record _IO_FILE "struct _IO_FILE"
+  field _flags Integer { bits: 32, signed: true }
+  field _IO_read_ptr Pointer { target: Char, constant: false }
+  field _IO_read_end Pointer { target: Char, constant: false }
+  field _IO_read_base Pointer { target: Char, constant: false }
+  field _IO_write_base Pointer { target: Char, constant: false }
+  field _IO_write_ptr Pointer { target: Char, constant: false }
+  field _IO_write_end Pointer { target: Char, constant: false }
+  field _IO_buf_base Pointer { target: Char, constant: false }
+  field _IO_buf_end Pointer { target: Char, constant: false }
+  field _IO_save_base Pointer { target: Char, constant: false }
+  field _IO_backup_base Pointer { target: Char, constant: false }
+  field _IO_save_end Pointer { target: Char, constant: false }
+  field _markers Pointer { target: Record { union: false, name: "_IO_marker" }, constant: false }
+  field _chain Pointer { target: Record { union: false, name: "_IO_FILE" }, constant: false }
+  field _fileno Integer { bits: 32, signed: true }
+  field _flags2 Integer { bits: 32, signed: true }
+  field _short_backupbuf Array { element: Char, length: Some(1) }
+  field _old_offset Named("__off_t")
+  field _cur_column Integer { bits: 16, signed: false }
+  field _vtable_offset Integer { bits: 8, signed: true }
+  field _shortbuf Array { element: Char, length: Some(1) }
+  field _lock Pointer { target: Named("_IO_lock_t"), constant: false }
+  field _offset Named("__off64_t")
+  field _codecvt Pointer { target: Record { union: false, name: "_IO_codecvt" }, constant: false }
+  field _wide_data Pointer { target: Record { union: false, name: "_IO_wide_data" }, constant: false }
+  field _freeres_list Pointer { target: Record { union: false, name: "_IO_FILE" }, constant: false }
+  field _freeres_buf Pointer { target: Void, constant: false }
+  field _prevchain Pointer { target: Pointer { target: Record { union: false, name: "_IO_FILE" }, constant: false }, constant: false }
+  field _mode Integer { bits: 32, signed: true }
+  field _unused3 Integer { bits: 32, signed: true }
+  field _total_written Named("__uint64_t")
+  field _unused2 Array { element: Char, length: Some(8) }
+record _IO_cookie_io_functions_t "struct _IO_cookie_io_functions_t"
+  field read Pointer { target: Named("cookie_read_function_t"), constant: false }
+  field write Pointer { target: Named("cookie_write_function_t"), constant: false }
+  field seek Pointer { target: Named("cookie_seek_function_t"), constant: false }
+  field close Pointer { target: Named("cookie_close_function_t"), constant: false }
+record __fsid_t "__fsid_t"
+  field __val Array { element: Integer { bits: 32, signed: true }, length: Some(2) }
+record __mbstate_t "__mbstate_t"
+  field __count Integer { bits: 32, signed: true }
+  field __value Record { union: true, name: "__mbstate_t___value" }
+record __mbstate_t___value "__typeof__(((__mbstate_t *)0)->__value)"
+  field __wch Integer { bits: 32, signed: false }
+  field __wchb Array { element: Char, length: Some(4) }
+macro __ASMNAME 1 false
+macro __ASMNAME2 2 false
+macro __CONCAT 2 false
+macro __GLIBC_PREREQ 2 false
+macro __GLIBC_USE 1 false
+macro __GNUC_PREREQ 2 false
+macro __INT16_C 1 false
+macro __INT32_C 1 false
+macro __INT64_C 1 false
+macro __INT8_C 1 false
+macro __INTMAX_C 1 false
+macro __LDBL_REDIR 2 false
+macro __LDBL_REDIR1 3 false
+macro __LDBL_REDIR1_NTH 3 false
+macro __LDBL_REDIR2_DECL 1 false
+macro __LDBL_REDIR_DECL 1 false
+macro __LDBL_REDIR_NTH 2 false
+macro __NTH 1 false
+macro __NTHNL 1 false
+macro __P 1 false
+macro __PMT 1 false
+macro __REDIRECT 3 false
+macro __REDIRECT_LDBL 3 false
+macro __REDIRECT_NTH 3 false
+macro __REDIRECT_NTHNL 3 false
+macro __REDIRECT_NTH_LDBL 3 false
+macro __STRING 1 false
+macro __UINT16_C 1 false
+macro __UINT32_C 1 false
+macro __UINT64_C 1 false
+macro __UINT8_C 1 false
+macro __UINTMAX_C 1 false
+macro __attr_access 1 false
+macro __attr_access_none 1 false
+macro __attr_dealloc 2 false
+macro __attribute_alloc_align__ 1 false
+macro __attribute_alloc_size__ 1 false
+macro __attribute_copy__ 1 false
+macro __attribute_deprecated_msg__ 1 false
+macro __attribute_format_arg__ 1 false
+macro __attribute_format_strfmon__ 2 false
+macro __attribute_nonnull__ 1 false
+macro __bos 1 false
+macro __bos0 1 false
+macro __builtin_huge_valf32 0 false
+macro __builtin_huge_valf32x 0 false
+macro __builtin_huge_valf64 0 false
+macro __builtin_huge_valf64x 0 false
+macro __builtin_inff32 0 false
+macro __builtin_inff32x 0 false
+macro __builtin_inff64 0 false
+macro __builtin_inff64x 0 false
+macro __builtin_nanf32 1 false
+macro __builtin_nanf32x 1 false
+macro __builtin_nanf64 1 false
+macro __builtin_nanf64x 1 false
+macro __builtin_nansf32 1 false
+macro __builtin_nansf32x 1 false
+macro __builtin_nansf64 1 false
+macro __builtin_nansf64x 1 false
+macro __errordecl 2 false
+macro __f128 1 false
+macro __f32 1 false
+macro __f32x 1 false
+macro __f64 1 false
+macro __f64x 1 false
+macro __feof_unlocked_body 1 false
+macro __ferror_unlocked_body 1 false
+macro __fortified_attr_access 3 false
+macro __getc_unlocked_body 1 false
+macro __glibc_clang_prereq 2 false
+macro __glibc_const_generic 3 false
+macro __glibc_has_attribute 1 false
+macro __glibc_has_builtin 1 false
+macro __glibc_has_extension 1 false
+macro __glibc_likely 1 false
+macro __glibc_macro_warning 1 false
+macro __glibc_macro_warning1 1 false
+macro __glibc_objsize 1 false
+macro __glibc_objsize0 1 false
+macro __glibc_unlikely 1 false
+macro __nonnull 1 false
+macro __putc_unlocked_body 2 false
+macro __va_copy 2 false
+macro __warnattr 1 false
+macro va_arg 2 false
+macro va_copy 2 false
+macro va_end 1 false
+macro va_start 2 false

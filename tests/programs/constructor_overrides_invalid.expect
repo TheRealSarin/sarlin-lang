@@ -1,0 +1,5 @@
+test: program_constructor_overrides_invalid
+build: fails
+error: 9:9: error: constructor argument 'name' was provided more than once
+error: 10:9: error: 'Player' has no member named 'missing'
+error: 11:17: error: expected 'int32', found 'string'

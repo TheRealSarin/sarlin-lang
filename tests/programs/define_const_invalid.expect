@@ -1,0 +1,4 @@
+test: program_define_const_invalid
+build: fails
+error: 4:17: error: name 'minimum' is already declared in an outer scope
+error: 5:9: error: cannot assign to constant 'minimum'

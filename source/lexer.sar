@@ -1,0 +1,670 @@
+## The lexer: turns source text into tokens.
+##
+## Tokens are kept as parallel arrays indexed by token number. A token stores only its
+## kind and its start and end byte. Its text is read from the source when asked for
+## (token_value), and only values that differ from the source text, such as escaped
+## strings, hexadecimal numbers and comments, are stored separately. Lines and columns
+## are worked out from byte offsets when needed (position_line, position_column).
+class Lexer {
+    var bytes uint8[] = []
+    var size int64 = 0
+    var offset int64 = 0
+    var start int64 = 0
+    var kinds uint8[] = []
+    var starts int32[] = []
+    var ends int32[] = []
+    ## Number of tokens, kept as the int32 the token arrays are indexed with.
+    var token_total int32 = 0
+    ## Token values that are not simply the token's source text, by token number.
+    var stored_values dictionary[int64, string] = []
+    ## Each token's text once token_value has made it, so it is made only once.
+    var value_cache string[] = []
+    var value_cached bool[] = []
+    var diagnostics Diagnostic[] = []
+    var seen_code bool = false
+    var external_header bool = false
+    var external_parameters_closed bool = false
+    ## Whether 'external' never starts a body, as in runtime files.
+    var plain_externals bool = false
+    ## Where line and column counting last stopped, so walking forward is cheap.
+    var walk_byte int64 = 0
+    var walk_line int64 = 1
+    var walk_column int64 = 1
+
+    func lex() {
+        lex_until(bytes.length)
+        start = offset
+        push(KIND_END_OF_FILE)
+    }
+
+    ## Lexes files joined with a line end after each, as check_sources_in lexes them one
+    ## by one: each file stops at its own end and starts with nothing seen yet.
+    ## file_ends holds the byte where each file ends.
+    func lex_files(file_ends int64[]) {
+        for end in file_ends {
+            seen_code = false
+            external_header = false
+            external_parameters_closed = false
+            lex_until(end)
+            offset = end + 1
+        }
+        size = bytes.length
+        offset = size
+        start = offset
+        push(KIND_END_OF_FILE)
+    }
+
+    ## Lexes from the current offset up to a byte.
+    func lex_until(end int64) {
+        size = end
+        while offset < size {
+            local const first int64 = bytes[offset]
+            if first == 32 or first == 9 or first == 13 {
+                offset = offset + 1
+                continue
+            }
+            if first == 10 {
+                offset = offset + 1
+                if external_parameters_closed {
+                    external_body()
+                }
+                continue
+            }
+            if (first >= 128 or first == 11 or first == 12) and is_whitespace(char_at(offset)) {
+                offset = offset + char_width(first)
+                continue
+            }
+
+            start = offset
+            if first == 35 {
+                comment()
+                continue
+            }
+            seen_code = true
+            if is_identifier_start(first) {
+                identifier()
+            } else if is_digit(first) {
+                integer()
+            } else if first == 40 {
+                single(KIND_LEFT_PAREN)
+            } else if first == 41 {
+                single(KIND_RIGHT_PAREN)
+            } else if first == 46 {
+                single(KIND_DOT)
+            } else if first == 44 {
+                single(KIND_COMMA)
+            } else if first == 123 {
+                single(KIND_LEFT_BRACE)
+            } else if first == 125 {
+                single(KIND_RIGHT_BRACE)
+            } else if first == 91 {
+                single(KIND_LEFT_BRACKET)
+            } else if first == 93 {
+                single(KIND_RIGHT_BRACKET)
+            } else if first == 58 {
+                single(KIND_COLON)
+            } else if first == 43 {
+                single(KIND_PLUS)
+            } else if first == 45 {
+                single(KIND_MINUS)
+            } else if first == 42 {
+                single(KIND_STAR)
+            } else if first == 47 {
+                single(KIND_SLASH)
+            } else if first == 37 {
+                single(KIND_PERCENT)
+            } else if first == 61 {
+                one_or_two(KIND_EQUAL, KIND_EQUAL_EQUAL)
+            } else if first == 33 and byte_at(offset + 1) == 61 {
+                one_or_two(KIND_BANG_EQUAL, KIND_BANG_EQUAL)
+            } else if first == 62 {
+                one_or_two(KIND_GREATER, KIND_GREATER_EQUAL)
+            } else if first == 60 {
+                one_or_two(KIND_LESS, KIND_LESS_EQUAL)
+            } else if first == 34 {
+                if external_header and not external_parameters_closed {
+                    external_header = false
+                }
+                string_literal()
+            } else {
+                offset = offset + char_width(first)
+                error("unexpected character '" + slice(start, offset) + "'")
+            }
+        }
+    }
+
+    ## Number of tokens.
+    func count() int64 {
+        return token_total
+    }
+
+    ## The text a token carries: the name of an identifier, the digits of a number, the
+    ## decoded contents of a string or the trimmed text of a documentation comment.
+    func token_value(token int64) string {
+        if token < value_cached.length and value_cached[token] {
+            return value_cache[token]
+        }
+        local var value string = ""
+        if stored_values.contains(token) {
+            value = stored_values[token]
+        } else if kinds[token] == KIND_STRING {
+            value = slice(starts[token] + 1, ends[token] - 1)
+        } else {
+            value = slice(starts[token], ends[token])
+        }
+        while value_cached.length < token_total {
+            value_cached.add(false)
+            value_cache.add("")
+        }
+        if token < value_cached.length {
+            value_cached[token] = true
+            value_cache[token] = value
+        }
+        return value
+    }
+
+    ## Gives a token a text other than the one in the source.
+    func store_value(token int64, value string) {
+        stored_values[token] = value
+        if token < value_cached.length {
+            value_cached[token] = false
+        }
+    }
+
+    ## The byte at index, or -1 outside the source.
+    func byte_at(index int64) int64 {
+        if index < 0 or index >= size {
+            return -1
+        }
+        return bytes[index]
+    }
+
+    ## The character that starts at index, or -1 at the end of the source.
+    func char_at(index int64) int64 {
+        local const first int64 = byte_at(index)
+        if first < 128 {
+            return first
+        }
+        if first < 224 {
+            return (first - 192) * 64 + (byte_at(index + 1) - 128)
+        }
+        if first < 240 {
+            return ((first - 224) * 64 + (byte_at(index + 1) - 128)) * 64 + (byte_at(index + 2) - 128)
+        }
+        return (((first - 240) * 64 + (byte_at(index + 1) - 128)) * 64 + (byte_at(index + 2) - 128)) * 64 + (byte_at(index + 3) - 128)
+    }
+
+    func slice(from int64, until int64) string {
+        local var part uint8[] = []
+        local var index int64 = from
+        while index < until {
+            part.add(bytes[index])
+            index = index + 1
+        }
+        return part.to_text()
+    }
+
+    ## The first index in from..until that is not whitespace.
+    func trim_start_index(from int64, until int64) int64 {
+        local var index int64 = from
+        while index < until and is_whitespace(char_at(index)) {
+            index = index + char_width(bytes[index])
+        }
+        return index
+    }
+
+    ## The index after the last character in from..until that is not whitespace.
+    func trim_end_index(from int64, until int64) int64 {
+        local var index int64 = until
+        while index > from {
+            local var character_start int64 = index - 1
+            while character_start > from and is_continuation(byte_at(character_start)) {
+                character_start = character_start - 1
+            }
+            if not is_whitespace(char_at(character_start)) {
+                break
+            }
+            index = character_start
+        }
+        return index
+    }
+
+    ## Whether the text in from..until, without surrounding whitespace, is text.
+    func trimmed_equals(from int64, until int64, text string) bool {
+        local const trimmed_start int64 = trim_start_index(from, until)
+        local const trimmed_end int64 = trim_end_index(trimmed_start, until)
+        if trimmed_end - trimmed_start != text.length {
+            return false
+        }
+        return slice(trimmed_start, trimmed_end) == text
+    }
+
+    func push(kind uint8) {
+        token_total = token_total + 1
+        kinds.add(kind)
+        starts.add(start)
+        ends.add(offset)
+    }
+
+    func push_value(kind uint8, value string) {
+        stored_values[token_total] = value
+        push(kind)
+    }
+
+    func error(message string) {
+        error_from(message, start)
+    }
+
+    func error_from(message string, from int64) {
+        diagnostics.add(Diagnostic.new(message: message start_byte: from end_byte: offset))
+    }
+
+    func single(kind uint8) {
+        offset = offset + 1
+        if kind == KIND_RIGHT_PAREN and external_header {
+            external_parameters_closed = true
+        }
+        push(kind)
+    }
+
+    func one_or_two(one uint8, two uint8) {
+        offset = offset + 1
+        if byte_at(offset) == 61 {
+            offset = offset + 1
+            push(two)
+        } else {
+            push(one)
+        }
+    }
+
+    ## Moves to the next newline, or the end of the source.
+    func skip_line() {
+        local var index int64 = offset
+        while index < size and bytes[index] != 10 {
+            index = index + 1
+        }
+        offset = index
+    }
+
+    func skip_newline() {
+        if byte_at(offset) == 10 {
+            offset = offset + 1
+        }
+    }
+
+    func external_body() {
+        start = offset
+        while offset < size {
+            local const line_start int64 = offset
+            skip_line()
+            if trimmed_equals(line_start, offset, "end external") {
+                local const body string = slice(start, line_start)
+                skip_newline()
+                push_value(KIND_EXTERNAL_BODY, body)
+                external_header = false
+                external_parameters_closed = false
+                return
+            }
+            skip_newline()
+        }
+        error("unclosed external function; add 'end external' on its own line")
+        external_header = false
+        external_parameters_closed = false
+    }
+
+    func comment() {
+        local var hashes int64 = 0
+        while byte_at(offset + hashes) == 35 {
+            hashes = hashes + 1
+        }
+        if hashes == 1 {
+            skip_line()
+        } else if hashes == 2 {
+            local const value string = comment_line_value(2)
+            push_value(KIND_DOC_COMMENT, value)
+        } else if hashes == 3 {
+            multiline_comment()
+        } else {
+            local const value string = comment_line_value(4)
+            if seen_code {
+                error("file documentation comments must appear before all declarations")
+            } else {
+                push_value(KIND_FILE_COMMENT, value)
+            }
+        }
+    }
+
+    func comment_line_value(hashes int64) string {
+        offset = offset + hashes
+        local const content_start int64 = offset
+        skip_line()
+        local const trimmed_start int64 = trim_start_index(content_start, offset)
+        return slice(trimmed_start, trim_end_index(trimmed_start, offset))
+    }
+
+    func multiline_comment() {
+        offset = offset + 3
+        while offset < size {
+            local const current int64 = bytes[offset]
+            if current == 10 {
+                break
+            }
+            if not is_whitespace(char_at(offset)) {
+                error("multiline comment opening '###' must appear on its own line")
+                skip_line()
+                return
+            }
+            offset = offset + char_width(current)
+        }
+        skip_newline()
+
+        while offset < size {
+            local const line_start int64 = offset
+            skip_line()
+            if trimmed_equals(line_start, offset, "###") {
+                skip_newline()
+                return
+            }
+            skip_newline()
+        }
+        error("unclosed multiline comment. Add '###' on its own line to close it")
+    }
+
+    func identifier() {
+        local var index int64 = offset + 1
+        while is_identifier_continue(byte_at(index)) {
+            index = index + 1
+        }
+        offset = index
+        local const kind uint8 = keyword_kind(start, offset)
+        if kind == KIND_EXTERNAL and not plain_externals {
+            external_header = true
+        }
+        push(kind)
+    }
+
+    ## The keyword kind of the identifier in from..until, or KIND_IDENTIFIER.
+    func keyword_kind(from int64, until int64) uint8 {
+        local const length int64 = until - from
+        if length < 2 or length > 8 {
+            return KIND_IDENTIFIER
+        }
+        local const first int64 = bytes[from]
+        for keyword, position in KEYWORD_BYTES {
+            if keyword.length == length and keyword[0] == first {
+                local var index int64 = 1
+                while index < length and keyword[index] == bytes[from + index] {
+                    index = index + 1
+                }
+                if index == length {
+                    return KEYWORD_KINDS[position]
+                }
+            }
+        }
+        return KIND_IDENTIFIER
+    }
+
+    func hexadecimal() {
+        offset = offset + 2
+        local const digits_start int64 = offset
+        while is_hex_digit(byte_at(offset)) {
+            offset = offset + 1
+        }
+        if digits_start == offset {
+            error("expected hexadecimal digits after '0x'")
+            return
+        }
+        local var first_significant int64 = digits_start
+        while first_significant < offset and bytes[first_significant] == 48 {
+            first_significant = first_significant + 1
+        }
+        if offset - first_significant > 32 {
+            error("hexadecimal literal is too large")
+            return
+        }
+        push_value(KIND_INTEGER, hex_to_decimal(first_significant, offset))
+    }
+
+    ## Decimal text of the hexadecimal digits in from..until, which hold at most 32 digits.
+    func hex_to_decimal(from int64, until int64) string {
+        # Little-endian decimal digits.
+        local var digits int32[] = [0]
+        local var index int64 = from
+        while index < until {
+            local var carry int32 = hex_value(bytes[index])
+            local var position int64 = 0
+            while position < digits.length {
+                local const product int32 = digits[position] * 16 + carry
+                digits[position] = product % 10
+                carry = product / 10
+                position = position + 1
+            }
+            while carry > 0 {
+                digits.add(carry % 10)
+                carry = carry / 10
+            }
+            index = index + 1
+        }
+        local var text TextBuilder = TextBuilder.new()
+        local var position int64 = digits.length - 1
+        while position >= 0 {
+            text.add("" + digits[position])
+            position = position - 1
+        }
+        return text.build()
+    }
+
+    func integer() {
+        if bytes[offset] == 48 and byte_at(offset + 1) == 120 {
+            hexadecimal()
+            return
+        }
+        skip_digits()
+
+        if byte_at(offset) == 58 and is_digit(byte_at(offset + 1)) {
+            while byte_at(offset) == 58 {
+                offset = offset + 1
+                local const component_start int64 = offset
+                skip_digits()
+                if component_start == offset {
+                    error("expected digits after ':' in duration literal")
+                    return
+                }
+            }
+            push(KIND_DURATION)
+            return
+        }
+
+        if byte_at(offset) == 46 and is_digit(byte_at(offset + 1)) {
+            offset = offset + 1
+            skip_digits()
+            push(KIND_FLOAT)
+            return
+        }
+
+        push(KIND_INTEGER)
+    }
+
+    func skip_digits() {
+        local var index int64 = offset
+        while is_digit(byte_at(index)) {
+            index = index + 1
+        }
+        offset = index
+    }
+
+    ## A string's value is its source text unless it contains an escape. Then the
+    ## decoded bytes are collected from the first backslash on and stored.
+    func string_literal() {
+        offset = offset + 1
+        local const content_start int64 = offset
+        local var decoded uint8[] = []
+        local var escaped bool = false
+        local var valid bool = true
+
+        while offset < size {
+            local const current int64 = bytes[offset]
+            if current == 34 {
+                offset = offset + 1
+                if valid and escaped {
+                    push_value(KIND_STRING, decoded.to_text())
+                } else if valid {
+                    push(KIND_STRING)
+                }
+                return
+            }
+            if current == 10 {
+                break
+            }
+            if current == 92 {
+                if not escaped {
+                    local var index int64 = content_start
+                    while index < offset {
+                        decoded.add(bytes[index])
+                        index = index + 1
+                    }
+                    escaped = true
+                }
+                local const escape_start int64 = offset
+                offset = offset + 1
+                local const next int64 = byte_at(offset)
+                local var replacement uint8 = 0
+                if next == 110 {
+                    replacement = 10
+                } else if next == 116 {
+                    replacement = 9
+                } else if next == 114 {
+                    replacement = 13
+                } else if next == 92 {
+                    replacement = 92
+                } else if next == 34 {
+                    replacement = 34
+                } else if next == 10 or next < 0 {
+                    break
+                } else {
+                    local const other_start int64 = offset
+                    offset = offset + char_width(next)
+                    valid = false
+                    error_from(
+                        "unknown escape sequence '\\" + slice(other_start, offset) + "' in string literal; write '\\\\' for a backslash",
+                        escape_start
+                    )
+                    continue
+                }
+                offset = offset + 1
+                decoded.add(replacement)
+                continue
+            }
+            if escaped {
+                local const width int64 = char_width(current)
+                local var index int64 = offset
+                while index < offset + width {
+                    decoded.add(bytes[index])
+                    index = index + 1
+                }
+                offset = offset + width
+            } else {
+                offset = offset + 1
+            }
+        }
+
+        error("unterminated string literal")
+    }
+
+    ## Counts lines and columns up to target: a column counts
+    ## characters, and a newline starts the next line at column 1. Walking forward from
+    ## the last target is cheap; walking backward starts again from the beginning.
+    func walk_to(target int64) {
+        if target < walk_byte {
+            walk_byte = 0
+            walk_line = 1
+            walk_column = 1
+        }
+        local var index int64 = walk_byte
+        local var line int64 = walk_line
+        local var column int64 = walk_column
+        while index < target {
+            local const current int64 = bytes[index]
+            if current == 10 {
+                line = line + 1
+                column = 1
+            } else if current < 128 or current >= 192 {
+                column = column + 1
+            }
+            index = index + 1
+        }
+        walk_byte = index
+        walk_line = line
+        walk_column = column
+    }
+
+    func position_line(target int64) int64 {
+        walk_to(target)
+        return walk_line
+    }
+
+    func position_column(target int64) int64 {
+        walk_to(target)
+        return walk_column
+    }
+}
+
+func char_width(first int64) int64 {
+    if first < 128 {
+        return 1
+    }
+    if first < 224 {
+        return 2
+    }
+    if first < 240 {
+        return 3
+    }
+    return 4
+}
+
+func is_continuation(value int64) bool {
+    return value >= 128 and value < 192
+}
+
+## Unicode's White_Space.
+func is_whitespace(character int64) bool {
+    if character < 0 {
+        return false
+    }
+    if character < 128 {
+        return character == 32 or (character >= 9 and character <= 13)
+    }
+    if character == 133 or character == 160 or character == 5760 {
+        return true
+    }
+    if character >= 8192 and character <= 8202 {
+        return true
+    }
+    return character == 8232 or character == 8233 or character == 8239 or character == 8287 or character == 12288
+}
+
+func is_digit(value int64) bool {
+    return value >= 48 and value <= 57
+}
+
+func is_hex_digit(value int64) bool {
+    return is_digit(value) or (value >= 65 and value <= 70) or (value >= 97 and value <= 102)
+}
+
+func hex_value(value int32) int32 {
+    if value <= 57 {
+        return value - 48
+    }
+    if value <= 70 {
+        return value - 55
+    }
+    return value - 87
+}
+
+func is_identifier_start(value int64) bool {
+    return value == 95 or (value >= 65 and value <= 90) or (value >= 97 and value <= 122)
+}
+
+func is_identifier_continue(value int64) bool {
+    return is_identifier_start(value) or is_digit(value)
+}

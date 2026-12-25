@@ -1,0 +1,1 @@
+error 28:32:574-28:51:593 cannot move a value out of a collection; use '.duplicate()' to make a copy

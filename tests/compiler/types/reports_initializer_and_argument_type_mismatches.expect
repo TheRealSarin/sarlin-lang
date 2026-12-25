@@ -1,0 +1,4 @@
+test: reports_initializer_and_argument_type_mismatches
+check: fails
+message: expected 'int32', found 'string'
+message: expected 'int16', found 'string'

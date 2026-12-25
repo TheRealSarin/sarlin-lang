@@ -1,0 +1,7 @@
+func double(number int32) int32 {
+    return number * 2
+}
+
+func main() {
+    local var action Missing = double
+}

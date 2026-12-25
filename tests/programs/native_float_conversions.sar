@@ -1,0 +1,32 @@
+#### Float to integer conversions must respect the destination range at every width.
+
+func value(number float64) float64 {
+    return number
+}
+
+func narrow(number float64) uint8 {
+    local var result uint8 = number
+    return result
+}
+
+func signed_narrow(number float64) int8 {
+    local var result int8 = number
+    return result
+}
+
+func wide(number float64) int64 {
+    local var result int64 = number
+    return result
+}
+
+func main() {
+    print(narrow(value(200.7)))
+    print(narrow(value(255.9)))
+    print(narrow(value(0.0)))
+    print(signed_narrow(value(-100.9)))
+    print(signed_narrow(value(-128.0)))
+    print(signed_narrow(value(127.0)))
+    print(wide(value(9000000000000000000.0)))
+    print(wide(value(-9000000000000000000.0)))
+    print(wide(value(-9223372036854775808.0)))
+}

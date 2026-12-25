@@ -1,0 +1,3 @@
+test: program_global_dictionary_const_invalid
+build: fails
+error: 4:5: error: cannot change read-only collection 'scores'

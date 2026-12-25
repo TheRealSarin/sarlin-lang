@@ -1,0 +1,32 @@
+#### Compound dictionary updates must survive an operand that inserts into the same dictionary.
+
+func flood(counts dictionary[string, int64]) int64 {
+    local var key string = "k"
+    local var index int32 = 0
+    while index < 200 {
+        key = key + "x"
+        counts[key] = 9
+        index = index + 1
+    }
+    return 1
+}
+
+func update(counts dictionary[string, int64], name string) {
+    counts[name] = counts[name] + flood(counts)
+}
+
+func bump(counts dictionary[string, int64], name string, step int64) {
+    counts[name] = counts[name] + step * 2
+}
+
+func main() {
+    local var counts dictionary[string, int64] = ["a": 1]
+    update(counts, "a")
+    print(counts["a"])
+    print(counts.length)
+
+    local var totals dictionary[string, int64] = ["a": 1]
+    bump(totals, "a", 3)
+    print(totals["a"])
+    print(totals.length)
+}

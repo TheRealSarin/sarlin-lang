@@ -1,0 +1,21 @@
+#### A call that returns nothing cannot be used as a value, called on or printed.
+
+class Box {
+    var size int32 = 0
+
+    func grow() {
+        size = size + 1
+    }
+}
+
+func take_box(value Box) {
+    print(value.size)
+}
+
+func main() {
+    local var box Box = Box.new()
+    box.grow().grow()
+    take_box(box.grow())
+    local var x int32 = box.grow()
+    print(box.grow())
+}

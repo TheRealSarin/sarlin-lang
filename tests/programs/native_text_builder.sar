@@ -1,0 +1,93 @@
+#### TextBuilder appends text in place, hands its buffer to build() and starts empty again.
+
+class Report {
+    var body TextBuilder = TextBuilder.new()
+    var lines int32 = 0
+
+    func line(text string) {
+        body.add_line(text)
+        lines = lines + 1
+    }
+}
+
+func fill(output TextBuilder, count int64) {
+    local var index int64 = 0
+    while index < count {
+        output.add("ab")
+        index = index + 1
+    }
+}
+
+func main() {
+    local var empty TextBuilder = TextBuilder.new()
+    print(empty.build().length)
+    empty.add("")
+    print(empty.build() == "")
+
+    local var output TextBuilder = TextBuilder.new(capacity: 4)
+    fill(output, 10000)
+    output.reserve(0)
+    output.reserve(100000)
+    local var big string = output.build()
+    print(big.length)
+    print(big.starts_with("abab") and big.ends_with("abab"))
+
+    output.add("after")
+    local var second string = output.build()
+    print(second)
+    print(big.length)
+    print(output.build().length)
+
+    local var text TextBuilder = TextBuilder.new(capacity: 0)
+    text.add("héllo ")
+    text.add("✓𝄞")
+    text.add_line("")
+    local var unicode string = text.build()
+    print(unicode.length)
+    write(unicode)
+
+    local var zeros uint8[] = [97, 0, 98]
+    local var with_zero TextBuilder = TextBuilder.new()
+    with_zero.add(zeros.to_text())
+    with_zero.add(zeros.to_text())
+    print(with_zero.build().to_bytes())
+
+    local var report Report = Report.new()
+    report.line("first")
+    report.line("second")
+    write(report.body.build())
+    print(report.lines)
+
+    local var moved TextBuilder = TextBuilder.new()
+    moved.add("kept")
+    local var owner TextBuilder = moved
+    owner.add(" moved")
+    print(owner.build())
+
+    local var parts TextBuilder = TextBuilder.new()
+    for word in "a,b,c".split(",") {
+        parts.add(word)
+        parts.add(";")
+    }
+    print(parts.build())
+
+    local var single TextBuilder = TextBuilder.new(capacity: 2)
+    local var count int32 = 0
+    while count < 40 {
+        single.add("x")
+        single.add("é")
+        count = count + 1
+    }
+    local var repeated string = single.build()
+    print(repeated.length)
+    print(repeated.starts_with("xéxé"))
+
+    local var original Report = Report.new()
+    original.body.add("shared")
+    local var copy Report = original.duplicate()
+    copy.body.add("!")
+    original.body.add("?")
+    write(copy.body.build())
+    write("\n")
+    print(original.body.build())
+}

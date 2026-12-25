@@ -1,0 +1,698 @@
+## C types, read from how clang spells them.
+##
+## Each type is a number in the table CTYPES, and each distinct type is stored once, so
+## two types are equal exactly when their numbers are.
+
+const CTYPE_VOID uint8 = 0
+const CTYPE_BOOL uint8 = 1
+const CTYPE_CHAR uint8 = 2
+const CTYPE_INTEGER uint8 = 3
+const CTYPE_FLOAT uint8 = 4
+const CTYPE_POINTER uint8 = 5
+const CTYPE_ARRAY uint8 = 6
+const CTYPE_FUNCTION uint8 = 7
+const CTYPE_RECORD uint8 = 8
+const CTYPE_ENUM uint8 = 9
+const CTYPE_NAMED uint8 = 10
+const CTYPE_VA_LIST uint8 = 11
+
+## Pointers are 64 bits on every system the compiler is released for, and 32 bits on
+## WebAssembly.
+func c_pointer_bits() int64 {
+    return target_pointer_bytes() * 8
+}
+
+## long is 32 bits on Windows and WebAssembly, and 64 bits on 64-bit Linux and macOS.
+func c_long_bits() int64 {
+    if target_system() == "windows" or targets_wasi() {
+        return 32
+    }
+    return 64
+}
+
+class CTypeTable {
+    var kinds uint8[] = []
+    var bits int64[] = []
+    var signed bool[] = []
+    ## A pointer's constant flag, a record's union flag, a function's variadic flag.
+    var flags bool[] = []
+    var names string[] = []
+    ## A pointer's target, an array's element or a function's result.
+    var targets int32[] = []
+    ## An array's length, or -1 when it has none.
+    var lengths int64[] = []
+    var parameters int32[][] = []
+    var numbers dictionary[string, int32] = []
+
+    func intern(key string, kind uint8, bit_count int64, is_signed bool, flag bool, name string, target int32, length int64, parameter_list int32[]) int32 {
+        if numbers.contains(key) {
+            return numbers[key]
+        }
+        local const id int32 = kinds.length
+        kinds.add(kind)
+        bits.add(bit_count)
+        signed.add(is_signed)
+        flags.add(flag)
+        names.add(name)
+        targets.add(target)
+        lengths.add(length)
+        parameters.add(parameter_list.duplicate())
+        numbers[key] = id
+        return id
+    }
+}
+
+var CTYPES CTypeTable = CTypeTable.new()
+
+func ctype_simple(kind uint8) int32 {
+    return CTYPES.intern("" + kind, kind, 0, false, false, "", -1, -1, [])
+}
+
+func ctype_void() int32 {
+    return ctype_simple(CTYPE_VOID)
+}
+
+func ctype_bool() int32 {
+    return ctype_simple(CTYPE_BOOL)
+}
+
+func ctype_char() int32 {
+    return ctype_simple(CTYPE_CHAR)
+}
+
+func ctype_va_list() int32 {
+    return ctype_simple(CTYPE_VA_LIST)
+}
+
+func ctype_integer(bit_count int64, is_signed bool) int32 {
+    return CTYPES.intern("I" + bit_count + ":" + is_signed, CTYPE_INTEGER, bit_count, is_signed, false, "", -1, -1, [])
+}
+
+func ctype_float(bit_count int64) int32 {
+    return CTYPES.intern("F" + bit_count, CTYPE_FLOAT, bit_count, false, false, "", -1, -1, [])
+}
+
+func ctype_pointer(target int32, constant bool) int32 {
+    return CTYPES.intern("P" + target + ":" + constant, CTYPE_POINTER, 0, false, constant, "", target, -1, [])
+}
+
+func ctype_array(element int32, length int64) int32 {
+    return CTYPES.intern("A" + element + ":" + length, CTYPE_ARRAY, 0, false, false, "", element, length, [])
+}
+
+func ctype_function(result int32, parameter_list int32[], variadic bool) int32 {
+    local var key TextBuilder = TextBuilder.new()
+    key.add("U" + result + ":" + variadic + "(")
+    for parameter in parameter_list {
+        key.add("" + parameter + ",")
+    }
+    key.add(")")
+    return CTYPES.intern(key.build(), CTYPE_FUNCTION, 0, false, variadic, "", result, -1, parameter_list)
+}
+
+func ctype_record(is_union bool, name string) int32 {
+    return CTYPES.intern("R" + is_union + ":" + name, CTYPE_RECORD, 0, false, is_union, name, -1, -1, [])
+}
+
+func ctype_enum(name string) int32 {
+    return CTYPES.intern("E" + name, CTYPE_ENUM, 0, false, false, name, -1, -1, [])
+}
+
+func ctype_named(name string) int32 {
+    return CTYPES.intern("N" + name, CTYPE_NAMED, 0, false, false, name, -1, -1, [])
+}
+
+## A type written out part by part, for messages and tests.
+func ctype_debug(id int32) string {
+    local const kind uint8 = CTYPES.kinds[id]
+    if kind == CTYPE_VOID {
+        return "Void"
+    } else if kind == CTYPE_BOOL {
+        return "Bool"
+    } else if kind == CTYPE_CHAR {
+        return "Char"
+    } else if kind == CTYPE_VA_LIST {
+        return "VaList"
+    } else if kind == CTYPE_INTEGER {
+        return "Integer { bits: " + CTYPES.bits[id] + ", signed: " + CTYPES.signed[id] + " }"
+    } else if kind == CTYPE_FLOAT {
+        return "Float { bits: " + CTYPES.bits[id] + " }"
+    } else if kind == CTYPE_POINTER {
+        return "Pointer { target: " + ctype_debug(CTYPES.targets[id]) + ", constant: " + CTYPES.flags[id] + " }"
+    } else if kind == CTYPE_ARRAY {
+        local var length string = "None"
+        if CTYPES.lengths[id] >= 0 {
+            length = "Some(" + CTYPES.lengths[id] + ")"
+        }
+        return "Array { element: " + ctype_debug(CTYPES.targets[id]) + ", length: " + length + " }"
+    } else if kind == CTYPE_FUNCTION {
+        local var parameters string[] = []
+        for parameter in CTYPES.parameters[id] {
+            parameters.add(ctype_debug(parameter))
+        }
+        return "Function(CFunctionType { result: " + ctype_debug(CTYPES.targets[id]) + ", parameters: [" + joined(parameters, ", ") + "], variadic: " + CTYPES.flags[id] + " })"
+    } else if kind == CTYPE_RECORD {
+        return "Record { union: " + CTYPES.flags[id] + ", name: " + debug_text(CTYPES.names[id]) + " }"
+    } else if kind == CTYPE_ENUM {
+        return "Enum { name: " + debug_text(CTYPES.names[id]) + " }"
+    }
+    return "Named(" + debug_text(CTYPES.names[id]) + ")"
+}
+
+## A text in quotes, with what needs it escaped.
+func debug_text(text string) string {
+    local var out uint8[] = [34]
+    for byte in text.to_bytes() {
+        if byte == 34 or byte == 92 {
+            out.add(92)
+            out.add(byte)
+        } else if byte == 10 {
+            out.add(92)
+            out.add(110)
+        } else if byte == 9 {
+            out.add(92)
+            out.add(116)
+        } else if byte == 13 {
+            out.add(92)
+            out.add(114)
+        } else {
+            out.add(byte)
+        }
+    }
+    out.add(34)
+    return out.to_text()
+}
+
+const CTOKEN_WORD uint8 = 0
+const CTOKEN_NUMBER uint8 = 1
+const CTOKEN_STAR uint8 = 2
+const CTOKEN_OPEN uint8 = 3
+const CTOKEN_CLOSE uint8 = 4
+const CTOKEN_OPEN_BRACKET uint8 = 5
+const CTOKEN_CLOSE_BRACKET uint8 = 6
+const CTOKEN_COMMA uint8 = 7
+const CTOKEN_ELLIPSIS uint8 = 8
+const CTOKEN_UNNAMED uint8 = 9
+
+var C_QUALIFIERS string[] = ["const", "volatile", "restrict", "__restrict", "__restrict__", "_Nonnull", "_Nullable", "_Null_unspecified", "__unaligned", "_Atomic"]
+
+## Reads one C type. The type is -1 when it cannot be read, and failure says why.
+class CTypeParser {
+    var text string = ""
+    var kinds uint8[] = []
+    var words string[] = []
+    var numbers int64[] = []
+    var position int64 = 0
+    var end int64 = 0
+    var failure string = ""
+    ## Whether the specifiers read last were const.
+    var specifiers_constant bool = false
+
+    func fail(message string) int32 {
+        if failure.length == 0 {
+            failure = message
+        }
+        return -1
+    }
+
+    func unsupported() int32 {
+        return fail("unsupported C type '" + text + "'")
+    }
+
+    func add_token(kind uint8, word string, number int64) {
+        kinds.add(kind)
+        words.add(word)
+        numbers.add(number)
+    }
+
+    func tokenize() bool {
+        local const bytes uint8[] = text.to_bytes()
+        local var offset int64 = 0
+        while offset < bytes.length {
+            local const byte uint8 = bytes[offset]
+            if byte == 32 or byte == 9 or byte == 10 {
+                offset = offset + 1
+            } else if byte == 42 {
+                add_token(CTOKEN_STAR, "", 0)
+                offset = offset + 1
+            } else if byte == 40 {
+                local var prefix int64 = 0
+                if starts_with_at(bytes, offset + 1, "unnamed ") {
+                    prefix = 8
+                } else if starts_with_at(bytes, offset + 1, "anonymous ") {
+                    prefix = 10
+                }
+                if prefix > 0 {
+                    local const start int64 = offset + 1
+                    local var close int64 = start + prefix
+                    while close < bytes.length and bytes[close] != 41 {
+                        close = close + 1
+                    }
+                    if close >= bytes.length {
+                        fail("unterminated anonymous type in '" + text + "'")
+                        return false
+                    }
+                    add_token(CTOKEN_UNNAMED, slice_bytes(bytes, start, close).to_text(), 0)
+                    offset = close + 1
+                } else {
+                    add_token(CTOKEN_OPEN, "", 0)
+                    offset = offset + 1
+                }
+            } else if byte == 41 {
+                add_token(CTOKEN_CLOSE, "", 0)
+                offset = offset + 1
+            } else if byte == 91 {
+                add_token(CTOKEN_OPEN_BRACKET, "", 0)
+                offset = offset + 1
+            } else if byte == 93 {
+                add_token(CTOKEN_CLOSE_BRACKET, "", 0)
+                offset = offset + 1
+            } else if byte == 44 {
+                add_token(CTOKEN_COMMA, "", 0)
+                offset = offset + 1
+            } else if byte == 58 and offset + 1 < bytes.length and bytes[offset + 1] == 58 {
+                if not kinds.is_empty() and kinds[kinds.length - 1] == CTOKEN_WORD {
+                    kinds.remove_at(kinds.length - 1)
+                    words.remove_at(words.length - 1)
+                    numbers.remove_at(numbers.length - 1)
+                }
+                offset = offset + 2
+            } else if byte == 46 and starts_with_at(bytes, offset, "...") {
+                add_token(CTOKEN_ELLIPSIS, "", 0)
+                offset = offset + 3
+            } else if byte >= 48 and byte <= 57 {
+                local const start int64 = offset
+                while offset < bytes.length and is_alphanumeric_byte(bytes[offset]) {
+                    offset = offset + 1
+                }
+                local var digits_end int64 = offset
+                while digits_end > start and (bytes[digits_end - 1] == 117 or bytes[digits_end - 1] == 85 or bytes[digits_end - 1] == 108 or bytes[digits_end - 1] == 76) {
+                    digits_end = digits_end - 1
+                }
+                local const value int64 = c_number(bytes, start, digits_end)
+                if value < 0 {
+                    fail("invalid array length in C type '" + text + "'")
+                    return false
+                }
+                add_token(CTOKEN_NUMBER, "", value)
+            } else if byte == 95 or (byte >= 97 and byte <= 122) or (byte >= 65 and byte <= 90) {
+                local const start int64 = offset
+                while offset < bytes.length and (bytes[offset] == 95 or is_alphanumeric_byte(bytes[offset])) {
+                    offset = offset + 1
+                }
+                local const word string = slice_bytes(bytes, start, offset).to_text()
+                if word == "__attribute__" {
+                    offset = skip_balanced(bytes, offset)
+                    if offset < 0 {
+                        return false
+                    }
+                    continue
+                }
+                add_token(CTOKEN_WORD, word, 0)
+            } else {
+                fail("unexpected character in C type '" + text + "'")
+                return false
+            }
+        }
+        return true
+    }
+
+    ## Steps past a parenthesized group after a word, or gives -1 when it does not close.
+    func skip_balanced(bytes uint8[], from int64) int64 {
+        local var offset int64 = from
+        while offset < bytes.length and bytes[offset] == 32 {
+            offset = offset + 1
+        }
+        if offset >= bytes.length or bytes[offset] != 40 {
+            return offset
+        }
+        local var depth int64 = 0
+        while offset < bytes.length {
+            if bytes[offset] == 40 {
+                depth = depth + 1
+            } else if bytes[offset] == 41 {
+                depth = depth - 1
+                if depth == 0 {
+                    return offset + 1
+                }
+            }
+            offset = offset + 1
+        }
+        fail("unbalanced attribute in C type '" + text + "'")
+        return -1
+    }
+
+    func peek_kind() int64 {
+        if position < end {
+            return kinds[position]
+        }
+        return -1
+    }
+
+    func peek_is_word(word string) bool {
+        return position < end and kinds[position] == CTOKEN_WORD and words[position] == word
+    }
+
+    func type_name() int32 {
+        local const base int32 = specifiers()
+        if base < 0 {
+            return -1
+        }
+        return declarator(base, specifiers_constant)
+    }
+
+    func specifiers() int32 {
+        local var constant bool = false
+        local var signed_given bool = false
+        local var is_signed bool = true
+        local var short bool = false
+        local var longs int64 = 0
+        local var base int32 = -1
+        local var saw_integer_word bool = false
+        while position < end {
+            local const kind uint8 = kinds[position]
+            if kind == CTOKEN_UNNAMED and base < 0 {
+                base = ctype_named("(" + words[position] + ")")
+                position = position + 1
+                continue
+            }
+            if kind != CTOKEN_WORD {
+                break
+            }
+            local const word string = words[position]
+            if C_QUALIFIERS.contains(word) {
+                if word == "const" {
+                    constant = true
+                }
+                position = position + 1
+                continue
+            }
+            if word == "signed" or word == "__signed" or word == "__signed__" {
+                signed_given = true
+                is_signed = true
+                saw_integer_word = true
+            } else if word == "unsigned" {
+                signed_given = true
+                is_signed = false
+                saw_integer_word = true
+            } else if word == "short" {
+                short = true
+                saw_integer_word = true
+            } else if word == "long" {
+                longs = longs + 1
+                saw_integer_word = true
+            } else if word == "int" {
+                saw_integer_word = true
+            } else if (word == "struct" or word == "union" or word == "enum") and base < 0 {
+                position = position + 1
+                local var name string = ""
+                if position < end and kinds[position] == CTOKEN_WORD {
+                    name = words[position]
+                } else if position < end and kinds[position] == CTOKEN_UNNAMED {
+                    name = "(" + words[position] + ")"
+                } else {
+                    return unsupported()
+                }
+                if word == "enum" {
+                    base = ctype_enum(name)
+                } else {
+                    base = ctype_record(word == "union", name)
+                }
+            } else if word == "void" {
+                base = ctype_void()
+            } else if word == "_Bool" or word == "bool" {
+                base = ctype_bool()
+            } else if word == "char" {
+                base = ctype_char()
+            } else if word == "float" {
+                base = ctype_float(32)
+            } else if word == "double" {
+                base = ctype_float(64)
+            } else if word == "_Float16" or word == "__fp16" {
+                base = ctype_float(16)
+            } else if word == "__float128" or word == "_Float128" {
+                base = ctype_float(128)
+            } else if word == "__int128" or word == "__int128_t" {
+                base = ctype_integer(128, true)
+            } else if word == "__uint128_t" {
+                base = ctype_integer(128, false)
+            } else if word == "__builtin_va_list" or word == "__va_list_tag" {
+                base = ctype_va_list()
+            } else if word == "__size_t" or word == "__uintptr_t" {
+                base = ctype_integer(c_pointer_bits(), false)
+            } else if word == "__ptrdiff_t" or word == "__intptr_t" {
+                base = ctype_integer(c_pointer_bits(), true)
+            } else if word == "__wchar_t" {
+                # wchar_t holds a UTF-16 unit on Windows and a code point elsewhere.
+                if target_system() == "windows" {
+                    base = ctype_integer(16, false)
+                } else {
+                    base = ctype_integer(32, true)
+                }
+            } else if base >= 0 or saw_integer_word {
+                break
+            } else {
+                base = ctype_named(word)
+            }
+            position = position + 1
+        }
+        specifiers_constant = constant
+        if base >= 0 and CTYPES.kinds[base] == CTYPE_CHAR {
+            if signed_given {
+                return ctype_integer(8, is_signed)
+            }
+            return base
+        }
+        if base >= 0 and CTYPES.kinds[base] == CTYPE_INTEGER and CTYPES.bits[base] == 128 {
+            if signed_given {
+                return ctype_integer(128, is_signed)
+            }
+            return base
+        }
+        if base >= 0 and CTYPES.kinds[base] == CTYPE_FLOAT and CTYPES.bits[base] == 64 and longs > 0 {
+            return ctype_float(80)
+        }
+        if base >= 0 and not saw_integer_word {
+            return base
+        }
+        if base < 0 and saw_integer_word {
+            local var bit_count int64 = 32
+            if short {
+                bit_count = 16
+            } else if longs >= 2 {
+                bit_count = 64
+            } else if longs == 1 {
+                bit_count = c_long_bits()
+            }
+            return ctype_integer(bit_count, is_signed)
+        }
+        return unsupported()
+    }
+
+    func qualifiers() bool {
+        local var constant bool = false
+        while position < end and kinds[position] == CTOKEN_WORD and C_QUALIFIERS.contains(words[position]) {
+            if words[position] == "const" {
+                constant = true
+            }
+            position = position + 1
+        }
+        return constant
+    }
+
+    func declarator(base int32, base_constant bool) int32 {
+        local var current int32 = base
+        local var pointee_constant bool = base_constant
+        while peek_kind() == CTOKEN_STAR {
+            position = position + 1
+            current = ctype_pointer(current, pointee_constant)
+            pointee_constant = qualifiers()
+        }
+        if peek_kind() == CTOKEN_OPEN and position + 1 < end and (kinds[position + 1] == CTOKEN_STAR or kinds[position + 1] == CTOKEN_OPEN or kinds[position + 1] == CTOKEN_OPEN_BRACKET) {
+            local const nested_start int64 = position + 1
+            local const nested_end int64 = matching_close(position)
+            if nested_end < 0 {
+                return -1
+            }
+            position = nested_end + 1
+            local const outer int32 = suffixes(current)
+            if outer < 0 {
+                return -1
+            }
+            local const after int64 = position
+            local const saved_end int64 = end
+            position = nested_start
+            end = nested_end
+            local const result int32 = declarator(outer, false)
+            local const finished bool = position == nested_end
+            end = saved_end
+            position = after
+            if result < 0 {
+                return -1
+            }
+            if not finished {
+                return unsupported()
+            }
+            return result
+        }
+        return suffixes(current)
+    }
+
+    func matching_close(open int64) int64 {
+        local var depth int64 = 0
+        local var index int64 = open
+        while index < end {
+            if kinds[index] == CTOKEN_OPEN {
+                depth = depth + 1
+            } else if kinds[index] == CTOKEN_CLOSE {
+                depth = depth - 1
+                if depth == 0 {
+                    return index
+                }
+            }
+            index = index + 1
+        }
+        unsupported()
+        return -1
+    }
+
+    func suffixes(base int32) int32 {
+        local const kind int64 = peek_kind()
+        if kind == CTOKEN_OPEN_BRACKET {
+            position = position + 1
+            local var length int64 = -1
+            if peek_kind() == CTOKEN_NUMBER {
+                length = numbers[position]
+                position = position + 1
+            }
+            if peek_kind() != CTOKEN_CLOSE_BRACKET {
+                return unsupported()
+            }
+            position = position + 1
+            local const element int32 = suffixes(base)
+            if element < 0 {
+                return -1
+            }
+            return ctype_array(element, length)
+        }
+        if kind == CTOKEN_OPEN {
+            position = position + 1
+            local var parameters int32[] = []
+            local var variadic bool = false
+            while true {
+                local const next int64 = peek_kind()
+                if next == CTOKEN_CLOSE {
+                    position = position + 1
+                    break
+                } else if next == CTOKEN_ELLIPSIS {
+                    position = position + 1
+                    variadic = true
+                } else if next == CTOKEN_COMMA {
+                    position = position + 1
+                } else if next >= 0 {
+                    local const parameter int32 = type_name()
+                    if parameter < 0 {
+                        return -1
+                    }
+                    parameters.add(parameter)
+                } else {
+                    return unsupported()
+                }
+            }
+            if parameters.length == 1 and parameters[0] == ctype_void() {
+                parameters = []
+            }
+            local var adjusted int32[] = []
+            for parameter in parameters {
+                adjusted.add(adjust_parameter(parameter))
+            }
+            return ctype_function(base, adjusted, variadic)
+        }
+        return base
+    }
+}
+
+## An array parameter is a pointer to its element, and a function parameter a pointer
+## to the function.
+func adjust_parameter(parameter int32) int32 {
+    local const kind uint8 = CTYPES.kinds[parameter]
+    if kind == CTYPE_ARRAY {
+        return ctype_pointer(CTYPES.targets[parameter], false)
+    }
+    if kind == CTYPE_FUNCTION {
+        return ctype_pointer(parameter, false)
+    }
+    return parameter
+}
+
+## Whether bytes at an offset start with a text.
+func starts_with_at(bytes uint8[], at int64, prefix string) bool {
+    local const wanted uint8[] = prefix.to_bytes()
+    if at + wanted.length > bytes.length {
+        return false
+    }
+    local var index int64 = 0
+    while index < wanted.length {
+        if bytes[at + index] != wanted[index] {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+## A decimal number, or a hexadecimal one after "0x", or -1 when it is neither or does
+## not fit.
+func c_number(bytes uint8[], start int64, end int64) int64 {
+    local var index int64 = start
+    local var base int64 = 10
+    if end - start >= 2 and bytes[start] == 48 and bytes[start + 1] == 120 {
+        base = 16
+        index = start + 2
+    }
+    if index >= end {
+        return -1
+    }
+    local var value int64 = 0
+    while index < end {
+        local const byte int64 = bytes[index]
+        local var digit int64 = -1
+        if byte >= 48 and byte <= 57 {
+            digit = byte - 48
+        } else if base == 16 and byte >= 97 and byte <= 102 {
+            digit = byte - 87
+        } else if base == 16 and byte >= 65 and byte <= 70 {
+            digit = byte - 55
+        }
+        if digit < 0 or value > (9223372036854775807 - digit) / base {
+            return -1
+        }
+        value = value * base + digit
+        index = index + 1
+    }
+    return value
+}
+
+## Why parse_ctype failed last, or "".
+var CTYPE_FAILURE string = ""
+
+## Reads a C type, or gives -1 with CTYPE_FAILURE saying why.
+func parse_ctype(text string) int32 {
+    local var parser CTypeParser = CTypeParser.new(text: text)
+    CTYPE_FAILURE = ""
+    if not parser.tokenize() {
+        CTYPE_FAILURE = parser.failure
+        return -1
+    }
+    parser.end = parser.kinds.length
+    local const result int32 = parser.type_name()
+    if result < 0 {
+        CTYPE_FAILURE = parser.failure
+        return -1
+    }
+    if parser.position != parser.kinds.length {
+        CTYPE_FAILURE = "unexpected text in C type '" + text + "'"
+        return -1
+    }
+    return result
+}

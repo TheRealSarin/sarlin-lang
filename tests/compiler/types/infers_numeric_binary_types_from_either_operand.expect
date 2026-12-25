@@ -1,0 +1,2 @@
+test: infers_numeric_binary_types_from_either_operand
+check: ok

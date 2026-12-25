@@ -1,0 +1,26 @@
+#### A variable, global or field named like a standard namespace hides the namespace.
+
+var directory string[] = ["home"]
+
+class Route {
+    var path string[] = []
+    func visit(place string) {
+        path.add(place)
+    }
+}
+
+func main() {
+    local var path string[] = []
+    path.add("a")
+    path.add("b")
+    print(path.length)
+    local var file int32[] = [1]
+    file.add(2)
+    print(file.length)
+    directory.add("work")
+    print(directory.length)
+    local var route Route = Route.new()
+    route.visit("x")
+    print(route.path.length)
+    print(path.contains("b"))
+}

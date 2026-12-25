@@ -1,0 +1,7 @@
+## Doc
+func main() {
+    print("x")
+}
+###
+block
+###

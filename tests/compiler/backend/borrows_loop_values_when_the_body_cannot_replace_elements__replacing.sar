@@ -1,0 +1,1 @@
+class Item { var size int64 = 1 } func swap(values Item[]) { values[0] = Item.new() } func main() { local var items Item[] = [Item.new()] for item in items { swap(items) print(item.size) } }

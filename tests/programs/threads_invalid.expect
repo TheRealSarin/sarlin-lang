@@ -1,0 +1,9 @@
+test: thread_code_cannot_share_state
+build: fails
+error: 'data' was moved on line 27 and can no longer be used
+error: 'shared' is used by more than one 'run' in this 'together' block; give each thread its own data
+error: 'a' receives more than one result in this 'together' block
+error: a job can only be kept in a local variable or a local array of jobs
+error: 'work' runs on a thread and cannot use the signal 'changed'
+error: 'work' runs on a thread and cannot use the global 'limits'
+error: 'helper' runs on a thread (started as 'work') and cannot use the global 'score'

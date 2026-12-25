@@ -1,0 +1,6 @@
+#### Only uint8[] values can be converted to text.
+
+func main() {
+    local var numbers int32[] = [104, 105]
+    print(numbers.to_text())
+}

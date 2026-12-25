@@ -1,0 +1,6 @@
+external C "stdlib.h"
+
+func main() {
+    local var big int64 = 3000000000
+    print(abs(big))
+}

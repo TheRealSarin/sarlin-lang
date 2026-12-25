@@ -1,0 +1,6 @@
+test: text_builder_misuse_does_not_compile
+build: fails
+error: 4:52: error: TextBuilder.new has no option named 'size'; use 'capacity'
+error: 5:11: error: TextBuilder cannot be printed directly; print the result of '.build()'
+error: 6:12: error: TextBuilder has no member named 'clear'
+error: 7:35: error: TextBuilder.new takes its starting size as 'capacity: <bytes>'

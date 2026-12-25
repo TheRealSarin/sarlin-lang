@@ -1,0 +1,553 @@
+## The declarations of C headers, read from what clang writes about them.
+
+## A C function: its type and the names its parameters are given.
+class CFunction {
+    var signature int32 = -1
+    var parameter_names string[] = []
+}
+
+## A struct or union: each field's name ("" with has_name false for none) and type, and
+## how C spells the type.
+class CRecord {
+    var field_names string[] = []
+    var field_named bool[] = []
+    var field_types int32[] = []
+    var spelling string = ""
+}
+
+class CConstant {
+    var value int64 = 0
+    var ctype int32 = -1
+}
+
+class Declarations {
+    var functions dictionary[string, CFunction] = []
+    var variables dictionary[string, int32] = []
+    var typedefs dictionary[string, int32] = []
+    var records dictionary[string, CRecord] = []
+    var enums dictionary[string, int32] = []
+    var constants dictionary[string, CConstant] = []
+    var failure string = ""
+}
+
+## What clang wrote and how it ended.
+class ClangRun {
+    var status int32 = 0
+    var output uint8[] = []
+    var errors string = ""
+}
+
+## The #include lines for the headers.
+func header_includes(headers string[]) string {
+    local var text TextBuilder = TextBuilder.new()
+    for header in headers {
+        text.add("#include \"" + header + "\"\n")
+    }
+    return text.build()
+}
+
+## Runs clang on C source with the arguments, giving it the source on its input.
+func run_clang_with(arguments string, source string, include_directories string[]) ClangRun {
+    local const identity string = "" + system.process_id()
+    local const folder string = directory.temporary()
+    local const input string = path_join(folder, "sarlin-clang-" + identity + ".c")
+    local const output string = path_join(folder, "sarlin-clang-" + identity + ".out")
+    local const errors string = path_join(folder, "sarlin-clang-" + identity + ".err")
+    file.write(input, source)
+    local var command TextBuilder = TextBuilder.new()
+    command.add("clang" + target_clang_flags() + " " + arguments)
+    for folder_name in include_directories {
+        command.add(" -I " + shell_quoted(folder_name))
+    }
+    command.add(" - < " + shell_quoted(input) + " > " + shell_quoted(output) + " 2> " + shell_quoted(errors))
+    local var clang_run ClangRun = ClangRun.new()
+    clang_run.status = system.run(command.build())
+    if file.exists(output) {
+        clang_run.output = file.read_bytes(output)
+        remove_temporary(output)
+    }
+    if file.exists(errors) {
+        clang_run.errors = file.read(errors)
+        remove_temporary(errors)
+    }
+    remove_temporary(input)
+    return clang_run
+}
+
+func run_clang_json(source string, include_directories string[]) ClangRun {
+    # -fno-spell-checking: otherwise clang reads an unknown name such as calls as the
+    # calloc it suggests, and the probe takes a program's own name for C's.
+    return run_clang_with("-x c -fsyntax-only -ferror-limit=0 -fno-spell-checking -Xclang -ast-dump=json", source, include_directories)
+}
+
+## Why reading clang's output failed, or "".
+var CLANG_OUTPUT_FAILURE string = ""
+
+func parse_clang_output(output uint8[]) Json {
+    CLANG_OUTPUT_FAILURE = ""
+    local var tree Json = parse_json(output.duplicate())
+    if tree.failure.length > 0 {
+        CLANG_OUTPUT_FAILURE = "could not read clang output: " + tree.failure
+    }
+    return tree
+}
+
+## The header named in clang's "file not found" error, or "".
+func missing_header(errors string) string {
+    for line in text_lines(errors) {
+        if line.ends_with("file not found") {
+            local const bytes uint8[] = line.to_bytes()
+            local const start int64 = index_of_byte(bytes, 39)
+            if start < 0 {
+                return ""
+            }
+            local var end int64 = start + 1
+            while end < bytes.length and bytes[end] != 39 {
+                end = end + 1
+            }
+            if end >= bytes.length {
+                return ""
+            }
+            return slice_bytes(bytes, start + 1, end).to_text()
+        }
+    }
+    return ""
+}
+
+func read_headers(headers string[], include_directories string[]) Declarations {
+    local var declarations Declarations = Declarations.new()
+    local var clang_run ClangRun = run_clang_json(header_includes(headers), include_directories)
+    if clang_run.status != 0 and current_platform() == "wasi" {
+        # WASI cannot start programs.
+        declarations.failure = "could not start clang to read C headers (operation not supported on this platform); install clang"
+        return declarations
+    }
+    if clang_run.status != 0 {
+        local const missing string = missing_header(clang_run.errors)
+        if missing.length > 0 {
+            declarations.failure = "C header '" + missing + "' was not found in the project folder or the system include folders"
+        } else {
+            declarations.failure = "clang could not read the C headers:\n" + trim_end_text(clang_run.errors)
+        }
+        return declarations
+    }
+    local var tree Json = parse_clang_output(clang_run.output)
+    if CLANG_OUTPUT_FAILURE.length > 0 {
+        declarations.failure = CLANG_OUTPUT_FAILURE
+        return declarations
+    }
+    collect_declarations(tree, declarations)
+    return declarations
+}
+
+func json_kind_is(tree Json, node int32, kind string) bool {
+    return tree.text_is(node, "kind", kind)
+}
+
+## The type text clang gives a declaration, or "" when it has none.
+func qual_type(tree Json, node int32) string {
+    return tree.text(tree.get(node, "type"), "qualType")
+}
+
+## A declaration's type, read from its spelling or else its desugared spelling, or -1.
+func declaration_type(tree Json, node int32) int32 {
+    local const type_node int32 = tree.get(node, "type")
+    if not tree.has_text(type_node, "qualType") {
+        CTYPE_FAILURE = "a C declaration has no type"
+        return -1
+    }
+    local const first int32 = parse_ctype(tree.text(type_node, "qualType"))
+    if first >= 0 {
+        return first
+    }
+    if tree.has_text(type_node, "desugaredQualType") {
+        return parse_ctype(tree.text(type_node, "desugaredQualType"))
+    }
+    return -1
+}
+
+func collect_declarations(tree Json, declarations Declarations) {
+    local const nodes int32[] = tree.items(0, "inner")
+    local var index int64 = 0
+    while index < nodes.length {
+        local const node int32 = nodes[index]
+        local const name string = tree.text(node, "name")
+        if json_kind_is(tree, node, "FunctionDecl") {
+            local const signature int32 = declaration_type(tree, node)
+            if signature >= 0 and CTYPES.kinds[signature] == CTYPE_FUNCTION {
+                local var parameter_names string[] = []
+                for child in tree.items(node, "inner") {
+                    if json_kind_is(tree, child, "ParmVarDecl") {
+                        parameter_names.add(tree.text(child, "name"))
+                    }
+                }
+                declarations.functions[name] = CFunction.new(signature: signature parameter_names: parameter_names)
+            }
+        } else if json_kind_is(tree, node, "VarDecl") and not tree.text_is(node, "storageClass", "static") {
+            local const value int32 = declaration_type(tree, node)
+            if value >= 0 {
+                declarations.variables[name] = value
+            }
+        } else if json_kind_is(tree, node, "TypedefDecl") {
+            local const value int32 = declaration_type(tree, node)
+            if value >= 0 {
+                declarations.typedefs[name] = name_anonymous(value, name)
+            }
+        } else if json_kind_is(tree, node, "RecordDecl") or json_kind_is(tree, node, "EnumDecl") {
+            local var tag string = name
+            if tag.length == 0 and index + 1 < nodes.length {
+                local const next int32 = nodes[index + 1]
+                if json_kind_is(tree, next, "TypedefDecl") and typedef_owns_tag(tree, next, node) {
+                    tag = tree.text(next, "name")
+                }
+            }
+            if tag.length > 0 {
+                if json_kind_is(tree, node, "RecordDecl") {
+                    if tree.flag(node, "completeDefinition") {
+                        local var spelling string = tag
+                        if name.length > 0 {
+                            spelling = tag_used(tree, node) + " " + tag
+                        }
+                        collect_record(tree, node, tag, spelling, declarations)
+                        if declarations.failure.length > 0 {
+                            return
+                        }
+                    }
+                } else {
+                    collect_enum(tree, node, tag, declarations)
+                }
+            }
+        }
+        index = index + 1
+    }
+}
+
+## The keyword a record is declared with, "struct" when clang does not say.
+func tag_used(tree Json, node int32) string {
+    if tree.has_text(node, "tagUsed") {
+        return tree.text(node, "tagUsed")
+    }
+    return "struct"
+}
+
+func refers_to(tree Json, node int32, id string) bool {
+    local const declaration int32 = tree.get(node, "decl")
+    if declaration >= 0 and tree.has_text(declaration, "id") and tree.text(declaration, "id") == id {
+        return true
+    }
+    for child in tree.items(node, "inner") {
+        if refers_to(tree, child, id) {
+            return true
+        }
+    }
+    return false
+}
+
+func typedef_owns_tag(tree Json, typedef int32, tag int32) bool {
+    for child in tree.items(typedef, "inner") {
+        if tree.flag(child, "isTagOwned") {
+            return true
+        }
+    }
+    if tree.has_text(tag, "id") and refers_to(tree, typedef, tree.text(tag, "id")) {
+        return true
+    }
+    return is_anonymous(qual_type(tree, typedef))
+}
+
+func is_anonymous(text string) bool {
+    return text.contains("(anonymous") or text.contains("(unnamed")
+}
+
+## An anonymous record or enum named after the typedef that names it.
+func name_anonymous(value int32, tag string) int32 {
+    local const kind uint8 = CTYPES.kinds[value]
+    if kind == CTYPE_RECORD and is_anonymous(CTYPES.names[value]) {
+        return ctype_record(CTYPES.flags[value], tag)
+    }
+    if kind == CTYPE_ENUM and is_anonymous(CTYPES.names[value]) {
+        return ctype_enum(tag)
+    }
+    return value
+}
+
+## The type with its anonymous record, behind pointers and arrays, given a name.
+func rename_anonymous(value int32, name string) int32 {
+    local const kind uint8 = CTYPES.kinds[value]
+    if kind == CTYPE_RECORD and is_anonymous(CTYPES.names[value]) {
+        return ctype_record(CTYPES.flags[value], name)
+    }
+    if kind == CTYPE_POINTER {
+        return ctype_pointer(rename_anonymous(CTYPES.targets[value], name), CTYPES.flags[value])
+    }
+    if kind == CTYPE_ARRAY {
+        return ctype_array(rename_anonymous(CTYPES.targets[value], name), CTYPES.lengths[value])
+    }
+    return value
+}
+
+func collect_record(tree Json, node int32, name string, spelling string, declarations Declarations) {
+    local var record CRecord = CRecord.new(spelling: spelling)
+    local var pending_anonymous int32 = -1
+    for child in tree.items(node, "inner") {
+        if json_kind_is(tree, child, "RecordDecl") and tree.text(child, "name").length == 0 {
+            pending_anonymous = child
+        } else if json_kind_is(tree, child, "RecordDecl") {
+            if tree.flag(child, "completeDefinition") {
+                local const tag string = tree.text(child, "name")
+                collect_record(tree, child, tag, tag_used(tree, child) + " " + tag, declarations)
+                if declarations.failure.length > 0 {
+                    return
+                }
+            }
+        } else if json_kind_is(tree, child, "EnumDecl") {
+            local const tag string = tree.text(child, "name")
+            if tag.length > 0 {
+                collect_enum(tree, child, tag, declarations)
+            }
+        } else if json_kind_is(tree, child, "FieldDecl") {
+            local const text string = qual_type(tree, child)
+            local const named bool = tree.has_text(child, "name")
+            local const field_name string = tree.text(child, "name")
+            local var field_type int32 = parse_ctype(text)
+            if field_type < 0 {
+                declarations.failure = CTYPE_FAILURE
+                return
+            }
+            if is_anonymous(text) and pending_anonymous >= 0 {
+                local const anonymous int32 = pending_anonymous
+                pending_anonymous = -1
+                local var anonymous_name string = name + "_anonymous_" + record.field_types.length
+                local var anonymous_spelling string = ""
+                if named {
+                    anonymous_name = name + "_" + field_name
+                    anonymous_spelling = "__typeof__(((" + spelling + " *)0)->" + field_name + ")"
+                }
+                collect_record(tree, anonymous, anonymous_name, anonymous_spelling, declarations)
+                if declarations.failure.length > 0 {
+                    return
+                }
+                field_type = rename_anonymous(field_type, anonymous_name)
+            }
+            record.field_names.add(field_name)
+            record.field_named.add(named)
+            record.field_types.add(field_type)
+        }
+    }
+    declarations.records[name] = record
+}
+
+func collect_enum(tree Json, node int32, name string, declarations Declarations) {
+    local var next int64 = 0
+    local var underlying int32 = -1
+    local const fixed int32 = tree.get(node, "fixedUnderlyingType")
+    if tree.has_text(fixed, "qualType") {
+        underlying = parse_ctype(tree.text(fixed, "qualType"))
+    }
+    for child in tree.items(node, "inner") {
+        if not json_kind_is(tree, child, "EnumConstantDecl") {
+            continue
+        }
+        local var value int64 = next
+        if constant_value_found(tree, child) {
+            value = CONSTANT_VALUE
+        }
+        next = value + 1
+        local var ctype int32 = declaration_type(tree, child)
+        if ctype < 0 {
+            ctype = ctype_integer(32, true)
+        }
+        if underlying < 0 {
+            underlying = ctype
+        } else if CTYPES.kinds[underlying] == CTYPE_INTEGER and CTYPES.kinds[ctype] == CTYPE_INTEGER and CTYPES.bits[ctype] > CTYPES.bits[underlying] {
+            underlying = ctype_integer(CTYPES.bits[ctype], CTYPES.signed[ctype])
+        }
+        if tree.has_text(child, "name") {
+            declarations.constants[tree.text(child, "name")] = CConstant.new(value: value ctype: ctype)
+        }
+    }
+    if underlying < 0 {
+        underlying = ctype_integer(32, true)
+    }
+    declarations.enums[name] = underlying
+}
+
+## The value constant_value_found found last.
+var CONSTANT_VALUE int64 = 0
+
+## Whether a constant expression under the node gives a value, kept in CONSTANT_VALUE.
+func constant_value_found(tree Json, node int32) bool {
+    for child in tree.items(node, "inner") {
+        if json_kind_is(tree, child, "ConstantExpr") and tree.has_text(child, "value") {
+            local const text string = tree.text(child, "value")
+            if is_decimal_integer(text) {
+                CONSTANT_VALUE = text.to_int64()
+                return true
+            }
+            return false
+        }
+        if constant_value_found(tree, child) {
+            return true
+        }
+    }
+    return false
+}
+
+## Whether a text is a whole number that int64 holds.
+func is_decimal_integer(text string) bool {
+    local const bytes uint8[] = text.to_bytes()
+    local var index int64 = 0
+    if index < bytes.length and (bytes[index] == 45 or bytes[index] == 43) {
+        index = index + 1
+    }
+    if index >= bytes.length or bytes.length - index > 18 {
+        return false
+    }
+    while index < bytes.length {
+        if bytes[index] < 48 or bytes[index] > 57 {
+            return false
+        }
+        index = index + 1
+    }
+    return true
+}
+
+## How many parameters a function-like macro takes, and whether it takes more.
+class MacroShape {
+    var parameters int64 = 0
+    var variadic bool = false
+}
+
+## The function-like macros the headers define, by name.
+func function_macros(headers string[], include_directories string[]) dictionary[string, MacroShape] {
+    local var macros dictionary[string, MacroShape] = []
+    local var clang_run ClangRun = run_clang_with("-x c -E -dM", header_includes(headers), include_directories)
+    local const text string = clang_run.output.to_text()
+    for line in text_lines(text) {
+        if not line.starts_with("#define ") {
+            continue
+        }
+        local const rest uint8[] = slice_bytes(line.to_bytes(), 8, line.length)
+        local const open int64 = index_of_byte(rest, 40)
+        if open < 0 {
+            continue
+        }
+        local const name string = slice_bytes(rest, 0, open).to_text()
+        if name.length == 0 or not only_name_bytes(name, "_") {
+            continue
+        }
+        local var close int64 = open
+        while close < rest.length and rest[close] != 41 {
+            close = close + 1
+        }
+        if close >= rest.length {
+            continue
+        }
+        local const list string = slice_bytes(rest, open + 1, close).to_text().trim()
+        local var names string[] = []
+        if list.length > 0 {
+            for part in list.split(",") {
+                names.add(part.trim())
+            }
+        }
+        local const variadic bool = not names.is_empty() and names[names.length - 1].ends_with("...")
+        local var count int64 = names.length
+        if variadic {
+            count = count - 1
+        }
+        macros[name] = MacroShape.new(parameters: count variadic: variadic)
+    }
+    return macros
+}
+
+## The types of names the headers give values to, such as #define constants, found by
+## asking clang for the type of each name as an expression. A name clang cannot read is
+## left out. On failure PROBE_FAILURE says why.
+var PROBE_FAILURE string = ""
+
+func probe_values(headers string[], include_directories string[], names string[]) dictionary[string, int32] {
+    PROBE_FAILURE = ""
+    local var found dictionary[string, int32] = []
+    if names.is_empty() {
+        return found
+    }
+    local var source TextBuilder = TextBuilder.new()
+    source.add(header_includes(headers))
+    source.add("void sarlin_probe(void) {\n")
+    for name in names {
+        source.add("    __auto_type sarlin_probe_" + name + " = (" + name + ");\n")
+    }
+    source.add("}\n")
+    local var clang_run ClangRun = run_clang_json(source.build(), include_directories)
+    local var tree Json = parse_clang_output(clang_run.output)
+    if CLANG_OUTPUT_FAILURE.length > 0 {
+        PROBE_FAILURE = CLANG_OUTPUT_FAILURE
+        return found
+    }
+    for node in tree.items(0, "inner") {
+        if json_kind_is(tree, node, "FunctionDecl") and tree.text_is(node, "name", "sarlin_probe") {
+            collect_probes(tree, node, found)
+            break
+        }
+    }
+    return found
+}
+
+func collect_probes(tree Json, node int32, found dictionary[string, int32]) {
+    for child in tree.items(node, "inner") {
+        if json_kind_is(tree, child, "VarDecl") and not tree.flag(child, "isInvalid") {
+            local const name string = tree.text(child, "name")
+            if name.starts_with("sarlin_probe_") {
+                local const value int32 = declaration_type(tree, child)
+                if value >= 0 {
+                    found[slice_bytes(name.to_bytes(), 13, name.length).to_text()] = value
+                }
+            }
+        }
+        collect_probes(tree, child, found)
+    }
+}
+
+## The declarations of headers, as the tests read them.
+func describe_headers(headers string[], include_directories string[]) string {
+    local var declarations Declarations = read_headers(headers, include_directories)
+    if declarations.failure.length > 0 {
+        return "error: " + declarations.failure + "\n"
+    }
+    local var text TextBuilder = TextBuilder.new()
+    for name in sorted_unique_texts(declarations.functions.keys()) {
+        local const function CFunction = declarations.functions[name].duplicate()
+        text.add("function " + name + " " + ctype_debug(function.signature) + " [" + joined(function.parameter_names, ", ") + "]\n")
+    }
+    for name in sorted_unique_texts(declarations.variables.keys()) {
+        text.add("variable " + name + " " + ctype_debug(declarations.variables[name]) + "\n")
+    }
+    for name in sorted_unique_texts(declarations.typedefs.keys()) {
+        text.add("typedef " + name + " " + ctype_debug(declarations.typedefs[name]) + "\n")
+    }
+    for name in sorted_unique_texts(declarations.records.keys()) {
+        local const record CRecord = declarations.records[name].duplicate()
+        text.add("record " + name + " " + debug_text(record.spelling) + "\n")
+        local var index int64 = 0
+        while index < record.field_types.length {
+            local var field_name string = "-"
+            if record.field_named[index] {
+                field_name = record.field_names[index]
+            }
+            text.add("  field " + field_name + " " + ctype_debug(record.field_types[index]) + "\n")
+            index = index + 1
+        }
+    }
+    for name in sorted_unique_texts(declarations.enums.keys()) {
+        text.add("enum " + name + " " + ctype_debug(declarations.enums[name]) + "\n")
+    }
+    for name in sorted_unique_texts(declarations.constants.keys()) {
+        local const constant CConstant = declarations.constants[name].duplicate()
+        text.add("constant " + name + " " + constant.value + " " + ctype_debug(constant.ctype) + "\n")
+    }
+    local var macros dictionary[string, MacroShape] = function_macros(headers, include_directories)
+    for name in sorted_unique_texts(macros.keys()) {
+        text.add("macro " + name + " " + macros[name].parameters + " " + macros[name].variadic + "\n")
+    }
+    return text.build()
+}

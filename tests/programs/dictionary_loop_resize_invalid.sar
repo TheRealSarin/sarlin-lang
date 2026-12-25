@@ -1,0 +1,12 @@
+func grow(scores dictionary[string, int32]) {
+    scores["Alice"] = 80
+}
+
+func main() {
+    local var scores dictionary[string, int32] = ["Bob": 100]
+
+    for score, name in scores {
+        print(name + ": " + score)
+        grow(scores)
+    }
+}

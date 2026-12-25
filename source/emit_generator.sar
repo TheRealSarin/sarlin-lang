@@ -1,0 +1,506 @@
+## The state kept while one function is emitted, and the
+## memory helpers: retaining and releasing managed values,
+## element and field addresses, temporaries and labels.
+##
+## The rest of the backend is free functions that take the Generator they write with,
+## in the emit_ files.
+
+const ARRAY_LENGTH_ACCESS int64 = 24
+const ARRAY_DATA_ACCESS int64 = 25
+const OBJECT_HEADER_SIZE int64 = 16
+
+## A value an expression gives: its LLVM operand and its type.
+class Value {
+    var operand string = ""
+    var value_type int32 = NO_NATIVE
+}
+
+## Where a variable is kept and its type.
+class Storage {
+    var address string = ""
+    var value_type int32 = NO_NATIVE
+}
+
+class Generator {
+    var allocations TextBuilder = TextBuilder.new()
+    var instructions TextBuilder = TextBuilder.new()
+    var literal_definitions TextBuilder = TextBuilder.new()
+    var local_addresses dictionary[string, string] = []
+    var local_types dictionary[string, int32] = []
+    ## The class or define whose function is emitted, or "".
+    var owner string = ""
+    var return_type int32 = NO_NATIVE
+    var next_temporary int64 = 0
+    var next_label int64 = 0
+    ## The loops being emitted, innermost last: where 'continue' and 'break' jump, how
+    ## many managed locals to release, and the collection a loop guards, or "".
+    var loop_conditions string[] = []
+    var loop_ends string[] = []
+    var loop_cleanup_depths int64[] = []
+    var loop_guards string[] = []
+    var loop_guard_dictionaries bool[] = []
+    var is_main bool = false
+    var terminated bool = false
+    ## The managed locals to release when they go out of scope, in order.
+    var managed_addresses string[] = []
+    var managed_types int32[] = []
+    var function_prefix string = ""
+    var next_string int64 = 0
+    var next_type_descriptor int64 = 0
+    var pending_operands string[] = []
+    var pending_types int32[] = []
+    var wrapping_depth int64 = 0
+    var callable_aliases dictionary[string, string] = []
+    var expression_depth int64 = 0
+    var borrowed_operands dictionary[string, bool] = []
+    ## The addresses into objects and arrays, all temporaries, by their number.
+    var data_addresses bool[] = []
+    var data_address_count int64 = 0
+
+    ## Adds instructions, tagging the loads and stores through addresses into objects
+    ## and arrays as they come. Every address is made before it is used, so this tags
+    ## the same lines as tagging the whole function at its end.
+    func put(text string) {
+        if data_address_count > 0 and text.contains(", ptr %") and (text.contains("store ") or text.contains(" = load ")) {
+            instructions.add(tag_data_accesses(text, data_addresses))
+        } else {
+            instructions.add(text)
+        }
+    }
+
+    func allocate(text string) {
+        allocations.add(text)
+    }
+
+    ## Records a temporary as an address into an object or an array.
+    func mark_data_address(address string) {
+        local const number int64 = slice_bytes(address.to_bytes(), 10, address.length).to_text().to_int64()
+        while data_addresses.length <= number {
+            data_addresses.add(false)
+        }
+        data_addresses[number] = true
+        data_address_count = data_address_count + 1
+    }
+
+    func temporary() string {
+        local const name string = "%temporary" + next_temporary
+        next_temporary = next_temporary + 1
+        return name
+    }
+
+    func label(prefix string) string {
+        local const name string = prefix + "." + next_label
+        next_label = next_label + 1
+        return name
+    }
+
+    func store(value Value, address string) {
+        put("  store " + NATIVE.llvm(value.value_type) + " " + value.operand + ", ptr " + address + "\n")
+    }
+
+    ## Whether a value is a define reached through its owner, which is never released.
+    func is_component(value_type int32) bool {
+        if not NATIVE.is_object(value_type) {
+            return false
+        }
+        local const name string = NATIVE.objects[value_type]
+        return BACKEND.has_layout(name) and BACKEND.layout_is_define[name]
+    }
+
+    func defer_release(value Value) {
+        if is_component(value.value_type) or not NATIVE.is_managed(value.value_type) {
+            return
+        }
+        pending_operands.add(value.operand)
+        pending_types.add(value.value_type)
+    }
+
+    func release_value(value Value) {
+        release_operand(value.operand, value.value_type)
+    }
+
+    func release_operand(operand string, value_type int32) {
+        if is_component(value_type) or borrowed_operands.contains(operand) {
+            return
+        }
+        local const symbol string = NATIVE.release_symbol(value_type)
+        if symbol.length > 0 {
+            put("  call void @" + symbol + "(ptr " + operand + ")\n")
+        }
+    }
+
+    func retain_operand(operand string, value_type int32) {
+        if is_component(value_type) {
+            return
+        }
+        local const symbol string = retain_symbol(value_type)
+        if symbol.length > 0 {
+            put("  call void @" + symbol + "(ptr " + operand + ")\n")
+        }
+    }
+
+    func release_storage(address string, value_type int32) {
+        local const value string = temporary()
+        put("  " + value + " = load ptr, ptr " + address + "\n")
+        release_operand(value, value_type)
+    }
+
+    ## Releases the managed locals from depth on, last first, and forgets them.
+    func cleanup_from(depth int64) {
+        local var index int64 = managed_addresses.length - 1
+        while index >= depth {
+            release_storage(managed_addresses[index], managed_types[index])
+            index = index - 1
+        }
+        while managed_addresses.length > depth {
+            managed_addresses.remove_at(managed_addresses.length - 1)
+            managed_types.remove_at(managed_types.length - 1)
+        }
+    }
+
+    func add_managed_local(address string, value_type int32) {
+        managed_addresses.add(address)
+        managed_types.add(value_type)
+    }
+
+    func set_local(name string, address string, value_type int32) {
+        local_addresses[name] = address
+        local_types[name] = value_type
+    }
+
+    ## Whether a name is a local, a global or a field of the class being emitted.
+    func names_a_value(name string) bool {
+        return local_addresses.contains(name) or BACKEND.global_addresses.contains(name) or (owner.length > 0 and BACKEND.field_offsets.contains(owner + "." + name))
+    }
+
+    ## Where a variable is kept, or a failure when it is not found.
+    func storage(name string) Storage {
+        local const found Storage = find_storage(name)
+        if found.address.length == 0 {
+            BACKEND.fail("native storage for '" + name + "' was not found")
+            return Storage.new(address: "null" value_type: NATIVE.from_name("int32"))
+        }
+        return found
+    }
+
+    ## Where a variable is kept, or a Storage with no address when it is not found.
+    func find_storage(name string) Storage {
+        if local_addresses.contains(name) {
+            return Storage.new(address: local_addresses[name] value_type: local_types[name])
+        }
+        if BACKEND.global_addresses.contains(name) {
+            return Storage.new(address: BACKEND.global_addresses[name] value_type: BACKEND.global_types[name])
+        }
+        if owner.length > 0 and BACKEND.field_offsets.contains(owner + "." + name) {
+            local const key string = owner + "." + name
+            local const address string = self_address(BACKEND.field_offsets[key])
+            return Storage.new(address: address value_type: BACKEND.field_types[key])
+        }
+        return Storage.new()
+    }
+
+    func payload_address(base string, offset int64, base_is_payload bool) string {
+        local var delta int64 = OBJECT_HEADER_SIZE + offset
+        if base_is_payload {
+            delta = offset
+        }
+        local const address string = temporary()
+        put("  " + address + " = getelementptr inbounds i8, ptr " + base + ", i64 " + delta + "\n")
+        mark_data_address(address)
+        return address
+    }
+
+    func object_payload_address(object string, offset int64) string {
+        return payload_address(object, offset, false)
+    }
+
+    func self_address(offset int64) string {
+        local const base_is_payload bool = owner.length > 0 and BACKEND.has_layout(owner) and BACKEND.layout_is_define[owner]
+        return payload_address("%self", offset, base_is_payload)
+    }
+
+    func element_address(array string, position string, element_type int32, checked bool) string {
+        local const data_slot string = temporary()
+        local const data string = temporary()
+        local const address string = temporary()
+        local const size int64 = NATIVE.storage_size(element_type)
+        if not checked {
+            put("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 16\n  " + data + " = load ptr, ptr " + data_slot + ", !nonnull !1, !tbaa !" + ARRAY_DATA_ACCESS + "\n  " + address + " = getelementptr inbounds [" + size + " x i8], ptr " + data + ", i64 " + position + "\n")
+            mark_data_address(address)
+            return address
+        }
+        local const length_slot string = temporary()
+        local const length string = temporary()
+        local const negative string = temporary()
+        local const wrapped string = temporary()
+        local const index string = temporary()
+        local const inside string = temporary()
+        local const failed string = label("index.failed")
+        local const passed string = label("index.passed")
+        local var text TextBuilder = TextBuilder.new()
+        text.add("  " + length_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 8\n")
+        text.add("  " + length + " = load i64, ptr " + length_slot + ", !tbaa !" + ARRAY_LENGTH_ACCESS + "\n")
+        text.add("  " + negative + " = icmp slt i64 " + position + ", 0\n")
+        text.add("  " + wrapped + " = add i64 " + position + ", " + length + "\n")
+        text.add("  " + index + " = select i1 " + negative + ", i64 " + wrapped + ", i64 " + position + "\n")
+        text.add("  " + inside + " = icmp ult i64 " + index + ", " + length + "\n")
+        text.add("  br i1 " + inside + ", label %" + passed + ", label %" + failed + ", !prof !2\n")
+        text.add(failed + ":\n")
+        text.add("  call void @sarlin_array_index_error(i64 " + position + ", i64 " + length + ")\n")
+        text.add("  unreachable\n")
+        text.add(passed + ":\n")
+        text.add("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 16\n")
+        text.add("  " + data + " = load ptr, ptr " + data_slot + ", !nonnull !1, !tbaa !" + ARRAY_DATA_ACCESS + "\n")
+        text.add("  " + address + " = getelementptr inbounds [" + size + " x i8], ptr " + data + ", i64 " + index + "\n")
+        put(text.build())
+        mark_data_address(address)
+        return address
+    }
+
+    ## Stops the program with a message when a value that may be null is null.
+    func require_operand(operand string, value_type int32, action int64, member string) {
+        if is_component(value_type) {
+            return
+        }
+        local const id string = function_prefix + "." + next_string
+        next_string = next_string + 1
+        literal_definitions.add("@.member." + id + " = private constant [" + (member.length + 1) + " x i8] c\"" + escape_bytes(member.to_bytes()) + "\\00\"\n")
+        local const is_null string = temporary()
+        local const failed string = label("null.failed")
+        local const passed string = label("null.passed")
+        put("  " + is_null + " = icmp eq ptr " + operand + ", null\n  br i1 " + is_null + ", label %" + failed + ", label %" + passed + ", !prof !0\n" + failed + ":\n  call void @sarlin_null_error(i8 " + action + ", ptr @.member." + id + ")\n  unreachable\n" + passed + ":\n")
+    }
+
+    func require_object(value Value, action int64, member string) {
+        require_operand(value.operand, value.value_type, action, member)
+    }
+
+    ## Releases what the expression just finished deferred.
+    func flush_pending_releases() {
+        local const operands string[] = pending_operands.duplicate()
+        local const value_types int32[] = pending_types.duplicate()
+        pending_operands = []
+        pending_types = []
+        local var index int64 = 0
+        while index < operands.length {
+            release_operand(operands[index], value_types[index])
+            index = index + 1
+        }
+    }
+
+    ## The value a call that returns nothing gives.
+    func void_value() Value {
+        return Value.new(operand: "0" value_type: NATIVE.from_name("int32"))
+    }
+}
+
+## The runtime function that retains a value of this type, or "".
+func retain_symbol(value_type int32) string {
+    return NATIVE.retain_symbol(value_type)
+}
+
+## The TBAA tag of a load or store whose LLVM type is bytes[from, until), or -1.
+func access_tag(bytes uint8[], from int64, until int64) int64 {
+    local const length int64 = until - from
+    if length == 5 and bytes[from] == 102 and bytes[from + 1] == 108 and bytes[from + 2] == 111 and bytes[from + 3] == 97 and bytes[from + 4] == 116 {
+        return 22
+    }
+    if length == 6 and bytes[from] == 100 and bytes[from + 1] == 111 and bytes[from + 2] == 117 and bytes[from + 3] == 98 and bytes[from + 4] == 108 and bytes[from + 5] == 101 {
+        return 22
+    }
+    if length == 3 and bytes[from] == 112 and bytes[from + 1] == 116 and bytes[from + 2] == 114 {
+        return 23
+    }
+    if length < 2 or length > 6 or bytes[from] != 105 {
+        return -1
+    }
+    local var width int64 = 0
+    local var at int64 = from + 1
+    while at < until {
+        if bytes[at] < 48 or bytes[at] > 57 {
+            return -1
+        }
+        width = width * 10 + bytes[at] - 48
+        at = at + 1
+    }
+    if width > 65535 {
+        return -1
+    }
+    return 21
+}
+
+## Where pattern first occurs in bytes[from, until), or -1.
+func find_bytes(bytes uint8[], from int64, until int64, pattern uint8[]) int64 {
+    local var at int64 = from
+    local const last int64 = until - pattern.length
+    while at <= last {
+        if bytes[at] == pattern[0] {
+            local var matched int64 = 1
+            while matched < pattern.length and bytes[at + matched] == pattern[matched] {
+                matched = matched + 1
+            }
+            if matched == pattern.length {
+                return at
+            }
+        }
+        at = at + 1
+    }
+    return -1
+}
+
+## Where pattern last occurs in bytes[from, until), or -1.
+func find_last_bytes(bytes uint8[], from int64, until int64, pattern uint8[]) int64 {
+    local var at int64 = until - pattern.length
+    while at >= from {
+        local var matched int64 = 0
+        while matched < pattern.length and bytes[at + matched] == pattern[matched] {
+            matched = matched + 1
+        }
+        if matched == pattern.length {
+            return at
+        }
+        at = at - 1
+    }
+    return -1
+}
+
+## The texts tag_data_accesses looks for, as bytes.
+class AccessPatterns {
+    var store uint8[] = "store ".to_bytes()
+    var load uint8[] = " = load ".to_bytes()
+    var pointer uint8[] = ", ptr ".to_bytes()
+    var tbaa uint8[] = "!tbaa".to_bytes()
+    var temporary uint8[] = "%temporary".to_bytes()
+}
+
+var ACCESS_PATTERNS AccessPatterns = AccessPatterns.new()
+
+## Tags the loads and stores of the addresses into objects and arrays,
+## so LLVM knows they cannot overlap the runtime's own fields. The text is copied in runs between the
+## lines that get a tag, so a line costs nothing unless it is a load or a store.
+func tag_data_accesses(instructions string, data_addresses bool[]) string {
+    if data_addresses.length == 0 {
+        return instructions
+    }
+    local const bytes uint8[] = instructions.to_bytes()
+    local const size int64 = bytes.length
+    local var tagged TextBuilder = TextBuilder.new()
+    local var pending int64 = 0
+    local var start int64 = 0
+    while start < size {
+        local var end int64 = start
+        while end < size and bytes[end] != 10 {
+            end = end + 1
+        }
+        local const tag int64 = line_tag(bytes, start, end, data_addresses, ACCESS_PATTERNS)
+        if tag >= 0 and find_bytes(bytes, start, end, ACCESS_PATTERNS.tbaa) < 0 {
+            tagged.add(slice_bytes(bytes, pending, end).to_text())
+            if end < size {
+                tagged.add(", !tbaa !" + tag + "\n")
+                pending = end + 1
+            } else {
+                tagged.add(", !tbaa !" + tag)
+                pending = size
+            }
+        }
+        start = end + 1
+    }
+    if pending == 0 {
+        return instructions
+    }
+    if pending < size {
+        tagged.add(slice_bytes(bytes, pending, size).to_text())
+    }
+    return tagged.build()
+}
+
+## Whether bytes[start, end) is "%temporary" and the number of a data address, written
+## as temporary() writes it.
+func is_data_address(bytes uint8[], start int64, end int64, data_addresses bool[]) bool {
+    if end - start < 11 or find_bytes(bytes, start, start + 10, ACCESS_PATTERNS.temporary) != start {
+        return false
+    }
+    if bytes[start + 10] == 48 and end - start > 11 {
+        return false
+    }
+    local var number int64 = 0
+    local var at int64 = start + 10
+    while at < end {
+        local const byte uint8 = bytes[at]
+        if byte < 48 or byte > 57 or number >= data_addresses.length {
+            return false
+        }
+        number = number * 10 + (byte - 48)
+        at = at + 1
+    }
+    return number < data_addresses.length and data_addresses[number]
+}
+
+func is_space(byte uint8) bool {
+    return byte == 32 or byte == 9 or byte == 13
+}
+
+## The tag a line gets when it loads or stores through a data address, or -1.
+func line_tag(bytes uint8[], start int64, end int64, data_addresses bool[], patterns AccessPatterns) int64 {
+    local var at int64 = start
+    while at < end and is_space(bytes[at]) {
+        at = at + 1
+    }
+    local var type_start int64 = 0
+    local var type_end int64 = 0
+    local var address_start int64 = 0
+    local var address_end int64 = end
+    if end - at >= 6 and bytes[at] == 115 and find_bytes(bytes, at, at + 6, patterns.store) == at {
+        type_start = at + 6
+        type_end = type_start
+        while type_end < end and bytes[type_end] != 32 {
+            type_end = type_end + 1
+        }
+        if type_end >= end {
+            return -1
+        }
+        local const pointer int64 = find_last_bytes(bytes, type_end + 1, end, patterns.pointer)
+        if pointer < 0 {
+            return -1
+        }
+        address_start = pointer + 6
+    } else {
+        # The backend writes every load as "%name = load ...", so only such a line can
+        # be one.
+        if at >= end or bytes[at] != 37 {
+            return -1
+        }
+        local var load int64 = at
+        while load < end and bytes[load] != 32 {
+            load = load + 1
+        }
+        if find_bytes(bytes, load, load + 8, patterns.load) != load {
+            return -1
+        }
+        type_start = load + 8
+        local const pointer int64 = find_bytes(bytes, type_start, end, patterns.pointer)
+        if pointer < 0 {
+            return -1
+        }
+        type_end = pointer
+        address_start = pointer + 6
+        local var comma int64 = address_start
+        while comma < end and bytes[comma] != 44 {
+            comma = comma + 1
+        }
+        address_end = comma
+    }
+    while address_start < address_end and is_space(bytes[address_start]) {
+        address_start = address_start + 1
+    }
+    while address_end > address_start and is_space(bytes[address_end - 1]) {
+        address_end = address_end - 1
+    }
+    if address_end - address_start < 2 or bytes[address_start] != 37 {
+        return -1
+    }
+    if not is_data_address(bytes, address_start, address_end, data_addresses) {
+        return -1
+    }
+    return access_tag(bytes, type_start, type_end)
+}

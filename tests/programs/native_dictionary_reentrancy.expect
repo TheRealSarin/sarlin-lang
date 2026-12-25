@@ -1,0 +1,8 @@
+test: compound_dictionary_updates_survive_reentrant_operands
+build: ok
+exit: 0
+stdout:
+|2
+|201
+|7
+|1

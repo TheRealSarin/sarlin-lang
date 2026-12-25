@@ -1,0 +1,6 @@
+test: time_values_live_in_fields_and_arrays
+build: ok
+exit: 0
+stdout:
+|true
+|1

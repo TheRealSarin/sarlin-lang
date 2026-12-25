@@ -1,0 +1,332 @@
+## LLVM IR for what a program imports from C headers: calls
+## through the wrappers the import made, a wrapper for each set of types a variadic
+## function or macro is called with, and classes whose fields C keeps.
+
+## The variadic wrappers calls asked for, by symbol, in order, with the function each
+## wraps and the types it takes and gives.
+class VariadicCalls {
+    var symbols string[] = []
+    var callees dictionary[string, string] = []
+    var parameters dictionary[string, int32[]] = []
+    var extras dictionary[string, int32[]] = []
+    var returns dictionary[string, int32] = []
+}
+
+var VARIADIC VariadicCalls = VariadicCalls.new()
+
+## The name a value of a type is passed to C under: what macro_result is asked about.
+func native_type_name(value int32) string {
+    if NATIVE.string[value] {
+        return "string"
+    } else if NATIVE.objects[value].length > 0 {
+        return NATIVE.objects[value]
+    } else if NATIVE.boolean[value] {
+        return "bool"
+    } else if NATIVE.floating[value] {
+        return "float" + NATIVE.bits[value]
+    } else if NATIVE.signed[value] {
+        return "int" + NATIVE.bits[value]
+    }
+    return "uint" + NATIVE.bits[value]
+}
+
+## The wrapper a variadic function is called through for the types after its own
+## parameters.
+func variadic_symbol(name string, extras int32[]) string {
+    local var symbol TextBuilder = TextBuilder.new()
+    symbol.add("sarlin_c_" + name + "_v")
+    for value in extras {
+        symbol.add("_")
+        if NATIVE.string[value] {
+            symbol.add("s")
+        } else if NATIVE.is_object(value) {
+            symbol.add("o")
+        } else if NATIVE.boolean[value] {
+            symbol.add("b")
+        } else if NATIVE.floating[value] {
+            symbol.add("f" + NATIVE.bits[value])
+        } else if NATIVE.signed[value] {
+            symbol.add("i" + NATIVE.bits[value])
+        } else {
+            symbol.add("u" + NATIVE.bits[value])
+        }
+    }
+    return symbol.build()
+}
+
+## The C type a variadic wrapper takes the value at index as.
+func variadic_c_type(value int32) string {
+    if NATIVE.string[value] or NATIVE.is_managed(value) {
+        return "void *"
+    } else if NATIVE.boolean[value] {
+        return "bool"
+    } else if NATIVE.floating[value] {
+        if NATIVE.bits[value] == 32 {
+            return "float"
+        }
+        return "double"
+    } else if NATIVE.signed[value] {
+        return "int" + NATIVE.bits[value] + "_t"
+    }
+    return "uint" + NATIVE.bits[value] + "_t"
+}
+
+## How a variadic wrapper passes the value at index on to C.
+func variadic_c_value(value int32, index int64) string {
+    if NATIVE.string[value] {
+        return "sarlin_c_text(v" + index + ")"
+    } else if NATIVE.is_managed(value) {
+        return "sarlin_c_address(v" + index + ")"
+    }
+    return "v" + index
+}
+
+## A call of a variadic C function or macro: its own parameters, then the rest as each
+## value's own type, through the wrapper for those types.
+func emit_variadic_call(g Generator, parser Parser, name string, arguments int32[]) Value {
+    local const parameters int32[] = BACKEND.signature_parameters[name].duplicate()
+    local var return_type int32 = BACKEND.signature_returns[name]
+    local var passed string[] = []
+    local var values Value[] = []
+    local var extras int32[] = []
+    local var index int64 = 0
+    while index < arguments.length {
+        if index < parameters.length {
+            local const value Value = emit_expression(g, parser, arguments[index], parameters[index])
+            passed.add(NATIVE.llvm(parameters[index]) + " " + value.operand)
+            values.add(value)
+        } else {
+            local var expected int32 = NO_NATIVE
+            local const literal int32 = variadic_literal_type(parser, arguments[index])
+            if literal != NO_TYPE {
+                expected = NATIVE.from_name(TYPES.describe(literal))
+            }
+            local const value Value = emit_expression(g, parser, arguments[index], expected)
+            passed.add(NATIVE.llvm(value.value_type) + " " + extension_attribute(value.value_type) + value.operand)
+            extras.add(value.value_type)
+            values.add(value)
+        }
+        index = index + 1
+    }
+    if is_macro_import(name) {
+        local var names string[] = []
+        for value in extras {
+            names.add(native_type_name(value))
+        }
+        local const result string = macro_result(name, names)
+        if MACRO_FAILURE.length > 0 {
+            BACKEND.fail(MACRO_FAILURE)
+            return g.void_value()
+        }
+        return_type = NO_NATIVE
+        if result.length > 0 {
+            return_type = NATIVE.from_name(result)
+        }
+    }
+    local const symbol string = variadic_symbol(name, extras)
+    if not VARIADIC.callees.contains(symbol) {
+        add_sorted(VARIADIC.symbols, symbol)
+    }
+    VARIADIC.callees[symbol] = name
+    VARIADIC.parameters[symbol] = parameters.duplicate()
+    VARIADIC.extras[symbol] = extras.duplicate()
+    VARIADIC.returns[symbol] = return_type
+    local var result Value = g.void_value()
+    if return_type != NO_NATIVE {
+        local const operand string = g.temporary()
+        g.put("  " + operand + " = call " + NATIVE.llvm(return_type) + " @" + symbol + "(" + joined(passed, ", ") + ")\n")
+        result = Value.new(operand: operand value_type: return_type)
+    } else {
+        g.put("  call void @" + symbol + "(" + joined(passed, ", ") + ")\n")
+    }
+    for value in values {
+        g.release_value(value)
+    }
+    return result
+}
+
+## The declarations of the variadic wrappers the program calls.
+func variadic_declarations() string {
+    local var text TextBuilder = TextBuilder.new()
+    for symbol in VARIADIC.symbols {
+        local const return_type int32 = VARIADIC.returns[symbol]
+        local var result string = "void"
+        if return_type != NO_NATIVE {
+            result = extension_attribute(return_type) + NATIVE.llvm(return_type)
+        }
+        local var parameters string[] = []
+        for parameter in VARIADIC.parameters[symbol].duplicate() {
+            parameters.add(trim_end_spaces(NATIVE.llvm(parameter) + " " + extension_attribute(parameter)))
+        }
+        for parameter in VARIADIC.extras[symbol].duplicate() {
+            parameters.add(trim_end_spaces(NATIVE.llvm(parameter) + " " + extension_attribute(parameter)))
+        }
+        text.add("declare " + result + " @" + symbol + "(" + joined(parameters, ", ") + ")\n")
+    }
+    return text.build()
+}
+
+## The C wrappers of a variadic function or macro for each set of types it is called
+## with.
+func variadic_wrappers(name string) string {
+    local const template ImportedFunction = IMPORTS.functions[name].duplicate()
+    local var text TextBuilder = TextBuilder.new()
+    for symbol in VARIADIC.symbols {
+        if VARIADIC.callees[symbol] != name {
+            continue
+        }
+        local var parameters string[] = template.parameters.duplicate()
+        local var arguments string[] = template.arguments.duplicate()
+        local var index int64 = 0
+        for value in VARIADIC.extras[symbol].duplicate() {
+            parameters.add(variadic_c_type(value) + " v" + index)
+            arguments.add(variadic_c_value(value, index))
+            index = index + 1
+        }
+        local const call string = template.c_name + "(" + joined(arguments, ", ") + ")"
+        local var return_c string = template.return_c
+        local var has_result bool = template.has_result
+        local var result string = template.result
+        if template.is_macro {
+            local const return_type int32 = VARIADIC.returns[symbol]
+            if return_type == NO_NATIVE {
+                return_c = "void"
+                has_result = false
+            } else {
+                return_c = variadic_c_type(return_type)
+                has_result = true
+                result = "result"
+                if NATIVE.string[return_type] {
+                    result = "sarlin_c_string(result)"
+                }
+            }
+        }
+        local var body string = template.before + "    " + call + ";\n" + template.after
+        if has_result {
+            body = template.before + "    __typeof__(" + call + ") result = " + call + ";\n" + template.after + "    return " + result + ";\n"
+        }
+        local var parameter_text string = "void"
+        if not parameters.is_empty() {
+            parameter_text = joined(parameters, ", ")
+        }
+        text.add(return_c + " " + symbol + "(" + parameter_text + ") {\n" + body + "}\n\n")
+    }
+    return text.build()
+}
+
+## The constructor, getters and setters C defines for a class made from a C struct.
+func imported_class_declarations(parser Parser, class_node int32) string {
+    local const class_name string = parser.name_of(class_node)
+    local var text TextBuilder = TextBuilder.new()
+    text.add("declare ptr @" + constructor_symbol(class_name) + "()\n")
+    for field in parser.children(class_node) {
+        if parser.kinds[field] != NODE_VAR and parser.kinds[field] != NODE_CONST {
+            continue
+        }
+        local const name string = parser.declared_name(field)
+        local const value_type int32 = BACKEND.field_types[class_name + "." + name]
+        local const extension string = extension_attribute(value_type)
+        local const llvm string = NATIVE.llvm(value_type)
+        text.add("declare " + extension + llvm + " @" + getter_symbol(class_name, name) + "(ptr)\ndeclare void @" + setter_symbol(class_name, name) + "(ptr, " + llvm + " " + extension + ")\n")
+    }
+    return text.build()
+}
+
+## The fields a constructor argument names, joined with '.'.
+func named_path(parser Parser, path int32) string {
+    local var segments string[] = []
+    local var node int32 = path
+    while parser.kinds[node] == NODE_MEMBER {
+        segments.insert(0, parser.name_of(node))
+        node = parser.children(node)[0]
+    }
+    segments.insert(0, parser.token_text(parser.first_tokens[node]))
+    return joined(segments, ".")
+}
+
+## A constructor of a class made from a C struct: C makes the object and each named
+## argument goes through its field's setter.
+func imported_constructor(g Generator, parser Parser, class_name string, parts int32[]) Value {
+    local const result string = g.temporary()
+    g.put("  " + result + " = call ptr @" + constructor_symbol(class_name) + "()\n")
+    for argument in parts {
+        if parser.kinds[argument] != NODE_NAMED {
+            continue
+        }
+        local const pair int32[] = parser.children(argument)
+        if constructor_offset(parser, class_name, pair[0]) < 0 {
+            return g.void_value()
+        }
+        local const value_type int32 = BACKEND.constructor_type
+        local const value Value = emit_expression(g, parser, pair[1], value_type)
+        g.put("  call void @" + setter_symbol(class_name, named_path(parser, pair[0])) + "(ptr " + result + ", " + NATIVE.llvm(value_type) + " " + value.operand + ")\n")
+        g.release_value(value)
+    }
+    return Value.new(operand: result value_type: NATIVE.from_name(class_name))
+}
+
+## An assignment to an item of an array field of a class made from a C struct: the field
+## is read through its getter, changed and written back through its setter. Gives false
+## when the target is something else.
+func imported_item_assignment(g Generator, parser Parser, target int32, value_node int32) bool {
+    local var positions int32[] = []
+    local var root int32 = target
+    while parser.kinds[root] == NODE_INDEX {
+        local const parts int32[] = parser.children(root)
+        positions.insert(0, parts[1])
+        root = parts[0]
+    }
+    if parser.kinds[root] != NODE_MEMBER {
+        return false
+    }
+    local const object_node int32 = parser.children(root)[0]
+    local const object_type int32 = known_type(g, parser, object_node)
+    if object_type == NO_NATIVE {
+        return false
+    }
+    local const owner string = NATIVE.objects[object_type]
+    if owner.length == 0 or not is_imported_class(owner) {
+        return false
+    }
+    local const member string = parser.name_of(root)
+    local const key string = owner + "." + member
+    if not BACKEND.field_types.contains(key) {
+        return false
+    }
+    local const field_type int32 = BACKEND.field_types[key]
+    if not NATIVE.is_array(field_type) {
+        return false
+    }
+    local const object Value = emit_expression(g, parser, object_node, NO_NATIVE)
+    g.require_object(object, 1, member)
+    local const copy string = g.temporary()
+    g.put("  " + copy + " = call ptr @" + getter_symbol(owner, member) + "(ptr " + object.operand + ")\n")
+    local var current string = copy
+    local var current_type int32 = field_type
+    local var depth int64 = 0
+    while depth < positions.length {
+        local const element_type int32 = NATIVE.element(current_type)
+        local const position Value = emit_expression(g, parser, positions[depth], NO_NATIVE)
+        local const index string = integer_to_i64(g, position)
+        local const address string = g.element_address(current, index, element_type, true)
+        if depth + 1 < positions.length {
+            local const inner string = g.temporary()
+            g.put("  " + inner + " = load ptr, ptr " + address + "\n")
+            current = inner
+            current_type = element_type
+        } else {
+            local const value Value = emit_expression(g, parser, value_node, element_type)
+            if NATIVE.is_managed(element_type) {
+                local const old string = g.temporary()
+                g.put("  " + old + " = load ptr, ptr " + address + "\n")
+                g.release_operand(old, element_type)
+            }
+            g.store(value, address)
+        }
+        depth = depth + 1
+    }
+    g.put("  call void @" + setter_symbol(owner, member) + "(ptr " + object.operand + ", ptr " + copy + ")\n")
+    g.release_operand(copy, field_type)
+    g.release_value(object)
+    return true
+}

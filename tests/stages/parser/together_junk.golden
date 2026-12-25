@@ -1,0 +1,1 @@
+error 1:26:25-1:31:30 only 'run' lines are allowed inside 'together', such as 'total = run sum(values)'

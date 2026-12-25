@@ -1,0 +1,14 @@
+name: Get the compiler this run built
+description: Downloads the Linux x86-64 compiler from the build job and sets SARLIN to it.
+runs:
+  using: composite
+  steps:
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: package-linux-x86_64
+        path: build/package
+    - shell: bash
+      run: |
+        mkdir -p build/compiler
+        tar -xzf build/package/sarlin-linux-x86_64.tar.gz -C build/compiler
+        echo "SARLIN=$PWD/build/compiler/sarlin" >> "$GITHUB_ENV"

@@ -1,0 +1,2 @@
+test: checks_json_and_csv_standard_functions
+check: ok

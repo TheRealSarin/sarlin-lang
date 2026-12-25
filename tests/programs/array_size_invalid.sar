@@ -1,0 +1,3 @@
+func main() {
+    local var values int32[3] = [10, 20]
+}

@@ -1,0 +1,13 @@
+define Value {
+    var amount int32 = 0
+}
+
+class BrokenContainer [
+    Value {
+        amount = "wrong"
+    }
+] {
+}
+
+func main() {
+}

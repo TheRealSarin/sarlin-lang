@@ -1,0 +1,13 @@
+#### Calling a method on a null Connection must stop the program with a runtime error.
+
+func missing() Connection {
+    return Network.connect("127.0.0.1", 0)
+}
+
+func main() {
+    print("before")
+    local var link Connection = missing()
+    print(link == null)
+    link.send("hello")
+    print("unreachable")
+}

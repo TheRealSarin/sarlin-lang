@@ -1,0 +1,5 @@
+test: program_file_read_missing_invalid
+build: ok
+exit: nonzero
+error: runtime error: could not read 'build/this_file_must_not_exist.sarlin-test': No such file or directory
+stdout:

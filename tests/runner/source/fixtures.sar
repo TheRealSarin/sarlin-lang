@@ -1,0 +1,406 @@
+#### The C headers, C sources and project settings the C import tests need, written into
+#### each test's temporary folder when it runs.
+
+## Writes a line list as a file, with a line end after each line.
+func write_lines(path string, lines string[]) {
+    ensure_parent(path)
+    local var text TextBuilder = TextBuilder.new()
+    for line in lines {
+        text.add(line)
+        text.add("\n")
+    }
+    file.write(path, text.build())
+}
+
+## The names of the headers write_headers makes.
+func header_names() string[] {
+    return ["callbacks.h", "defines.h", "macros.h", "pointers.h", "scalars.h", "shapes.h", "unions.h", "variadic.h"]
+}
+
+## The headers the programs in tests/programs import.
+func write_headers(folder string) {
+    write_lines(join_path(folder, "c_headers/callbacks.h"), [
+        "#include <stdbool.h>",
+        "#include <stddef.h>",
+        "",
+        "typedef int (*Combine)(int left, int right);",
+        "static inline int fold(const int *values, int count, int start, Combine combine) {",
+        "    int total = start;",
+        "    for (int i = 0; i < count; i++) total = combine(total, values[i]);",
+        "    return total;",
+        "}",
+        "",
+        "typedef struct Event { int code; float strength; } Event;",
+        "typedef bool (*EventFilter)(void *userdata, const Event *event, const char *source);",
+        "static inline int count_accepted(EventFilter filter, void *userdata) {",
+        "    Event events[3] = {{1, 0.5f}, {2, 1.5f}, {3, 2.5f}};",
+        "    int accepted = 0;",
+        "    for (int i = 0; i < 3; i++) if (filter(userdata, &events[i], i == 1 ? \"mouse\" : \"keyboard\")) accepted++;",
+        "    return accepted;",
+        "}",
+        "",
+        "static inline double apply_twice(double (*operation)(double), double value) { return operation(operation(value)); }",
+        "",
+        "typedef const char *(*Namer)(int index);",
+        "static inline int total_name_length(Namer namer, int count) {",
+        "    int total = 0;",
+        "    for (int i = 0; i < count; i++) { const char *name = namer(i); while (*name++) total++; }",
+        "    return total;",
+        "}",
+        "",
+        "typedef struct Handlers { Combine on_combine; int scale; } Handlers;",
+        "static inline int run_handlers(Handlers handlers) { return handlers.on_combine(handlers.scale, 2); }"
+    ])
+    write_lines(join_path(folder, "c_headers/defines.h"), [
+        "typedef struct Color { unsigned char r, g, b, a; } Color;",
+        "",
+        "#define SCREEN_WIDTH 800",
+        "#define SCREEN_HEIGHT (SCREEN_WIDTH * 3 / 4)",
+        "#define FLAG_VIDEO 0x00000020u",
+        "#define HUGE_MASK (1ULL << 40)",
+        "#define OFFSET (-12)",
+        "#define GRAVITY 9.81f",
+        "#define TAU 6.283185307179586",
+        "#define GAME_TITLE \"Sarlin game\"",
+        "#define FIRST_LETTER 'S'",
+        "#define ENABLED 1",
+        "#define CLITERAL(type) (type)",
+        "#define RED CLITERAL(Color){ 230, 41, 55, 255 }",
+        "#define NOT_A_VALUE extern"
+    ])
+    write_lines(join_path(folder, "c_headers/macros.h"), [
+        "#define MAX(a, b) ((a) > (b) ? (a) : (b))",
+        "#define SQUARE(x) ((x) * (x))",
+        "#define BUTTON_MASK(button) (1u << ((button) - 1))",
+        "#define IS_EMPTY(text) ((text)[0] == '\\0')",
+        "#define PICK(flag, yes, no) ((flag) ? (yes) : (no))",
+        "#define COUNT(...) (sizeof((int[]){__VA_ARGS__}) / sizeof(int))",
+        "static int touched = 0;",
+        "#define TOUCH() ((void)(touched += 1))",
+        "#define TOUCHED() (touched)"
+    ])
+    write_lines(join_path(folder, "c_headers/pointers.h"), [
+        "#include <stdbool.h>",
+        "#include <stdlib.h>",
+        "#include <string.h>",
+        "",
+        "typedef struct Window Window;",
+        "struct WindowData { char title[32]; int id; };",
+        "",
+        "static inline Window *window_open(const char *title, int id) {",
+        "    struct WindowData *data = calloc(1, sizeof *data);",
+        "    strncpy(data->title, title, sizeof data->title - 1);",
+        "    data->id = id;",
+        "    return (Window *)data;",
+        "}",
+        "static inline const char *window_title(const Window *window) { return ((const struct WindowData *)window)->title; }",
+        "static inline int window_id(Window *window) { return window ? ((struct WindowData *)window)->id : -1; }",
+        "static inline void window_close(Window *window) { free(window); }",
+        "static inline void window_pair(Window **windows) {",
+        "    windows[0] = window_open(\"left\", 1);",
+        "    windows[1] = window_open(\"right\", 2);",
+        "}",
+        "",
+        "typedef struct Point { float x; float y; } Point;",
+        "static inline void point_move(Point *point, float amount) { point->x += amount; point->y -= amount; }",
+        "static inline Point *point_make(float x, float y) {",
+        "    Point *point = malloc(sizeof *point);",
+        "    point->x = x;",
+        "    point->y = y;",
+        "    return point;",
+        "}",
+        "static inline float point_sum(const Point *point) { return point->x + point->y; }",
+        "static inline void point_free(Point *point) { free(point); }",
+        "static inline Point *point_nothing(void) { return NULL; }",
+        "",
+        "static inline float sum_values(const float *values, int count) {",
+        "    float total = 0;",
+        "    for (int i = 0; i < count; i++) total += values[i];",
+        "    return total;",
+        "}",
+        "static inline void fill_values(int *out, int count, int start) {",
+        "    for (int i = 0; i < count; i++) out[i] = start + i;",
+        "}",
+        "static inline void window_size(int *width, int *height) {",
+        "    if (width) *width = 800;",
+        "    if (height) *height = 600;",
+        "}",
+        "static inline bool is_missing(const int *values) { return values == NULL; }",
+        "static inline void write_name(char *buffer, int size) { strncpy(buffer, \"sarlin\", (size_t)size); }",
+        "static inline int count_letters(const char **words, int count) {",
+        "    int total = 0;",
+        "    for (int i = 0; i < count; i++) total += (int)strlen(words[i]);",
+        "    return total;",
+        "}",
+        "static inline void name_slots(char **slots, int count) {",
+        "    static char first[] = \"alpha\";",
+        "    static char second[] = \"beta\";",
+        "    if (count > 0) slots[0] = first;",
+        "    if (count > 1) slots[1] = second;",
+        "}",
+        "static int stored_value = 42;",
+        "static inline void *user_data(void) { return &stored_value; }",
+        "static inline bool same_data(void *left, void *right) { return left == right; }",
+        "static inline const int *lookup_table(void) { static const int table[3] = {1, 2, 3}; return table; }",
+        "",
+        "typedef struct Shape {",
+        "    float weights[4];",
+        "    char name[8];",
+        "    Point corners[2];",
+        "    int grid[2][3];",
+        "    Window *owner;",
+        "} Shape;",
+        "static inline float shape_total(Shape shape) {",
+        "    float total = 0;",
+        "    for (int i = 0; i < 4; i++) total += shape.weights[i];",
+        "    for (int i = 0; i < 2; i++) total += shape.corners[i].x + shape.corners[i].y;",
+        "    for (int r = 0; r < 2; r++) for (int c = 0; c < 3; c++) total += (float)shape.grid[r][c];",
+        "    return total;",
+        "}",
+        "static inline Shape shape_named(const char *name) {",
+        "    Shape shape;",
+        "    memset(&shape, 0, sizeof shape);",
+        "    strncpy(shape.name, name, sizeof shape.name - 1);",
+        "    shape.weights[2] = 2.5f;",
+        "    shape.grid[1][2] = 7;",
+        "    return shape;",
+        "}",
+        "static inline int shape_owner_id(const Shape *shape) { return window_id(shape->owner); }"
+    ])
+    write_lines(join_path(folder, "c_headers/scalars.h"), [
+        "#include <stdbool.h>",
+        "#include <stdint.h>",
+        "#include <string.h>",
+        "",
+        "typedef enum { MODE_IDLE, MODE_RUN = 5, MODE_STOP, MODE_BACK = -3 } Mode;",
+        "enum Limits { LIMIT_LARGE = 4000000000u };",
+        "typedef int Score;",
+        "typedef Score Points;",
+        "",
+        "static inline int8_t negate_small(int8_t value) { return (int8_t)-value; }",
+        "static inline uint8_t wrap_byte(uint8_t value) { return (uint8_t)(value + 1); }",
+        "static inline short add_short(short left, short right) { return (short)(left + right); }",
+        "static inline unsigned short double_unsigned_short(unsigned short value) { return (unsigned short)(value * 2); }",
+        "static inline Points add_points(Points left, Score right) { return left + right; }",
+        "static inline unsigned int half_unsigned(unsigned int value) { return value / 2; }",
+        "static inline long long scale_long(long long value) { return value * 1000000; }",
+        "static inline unsigned long long top_bit(void) { return 1ULL << 63; }",
+        "static inline float scale_float(float value) { return value * 1.5f; }",
+        "static inline double divide(double left, double right) { return left / right; }",
+        "static inline long double widen(double value) { return (long double)value * 2.0L; }",
+        "static inline bool is_even(int value) { return value % 2 == 0; }",
+        "static inline bool invert(bool value) { return !value; }",
+        "static inline int mode_value(Mode mode) { return (int)mode * 10; }",
+        "static inline size_t text_length(const char *text) { return strlen(text); }",
+        "static inline const char *greeting(bool formal) { return formal ? \"Good day\" : \"Hi\"; }",
+        "static inline const char *nothing(void) { return 0; }",
+        "static inline char first_letter(const char *text) { return text[0]; }",
+        "static inline __int128 huge(int shift) { return (__int128)1 << shift; }"
+    ])
+    write_lines(join_path(folder, "c_headers/shapes.h"), [
+        "#include <stdbool.h>",
+        "",
+        "typedef struct Vector2 {",
+        "    float x;",
+        "    float y;",
+        "} Vector2;",
+        "",
+        "typedef struct {",
+        "    unsigned char r, g, b, a;",
+        "} Color;",
+        "",
+        "typedef struct Rectangle {",
+        "    Vector2 position;",
+        "    Vector2 size;",
+        "    Color tint;",
+        "    const char *label;",
+        "    bool visible;",
+        "    unsigned int layer : 4;",
+        "    unsigned int flags : 4;",
+        "    struct {",
+        "        int id;",
+        "        double weight;",
+        "    };",
+        "    struct {",
+        "        short depth;",
+        "    } extra;",
+        "} Rectangle;",
+        "",
+        "typedef Rectangle Box;",
+        "typedef struct Vector2 Point;",
+        "",
+        "static inline Vector2 vector_add(Vector2 left, Vector2 right) {",
+        "    Vector2 result = { left.x + right.x, left.y + right.y };",
+        "    return result;",
+        "}",
+        "",
+        "static inline Point point_scale(Point point, float factor) {",
+        "    Point result = { point.x * factor, point.y * factor };",
+        "    return result;",
+        "}",
+        "",
+        "static inline Color fade(Color color, float alpha) {",
+        "    Color result = color;",
+        "    result.a = (unsigned char)(255.0f * alpha);",
+        "    return result;",
+        "}",
+        "",
+        "static inline float area(Box box) {",
+        "    return box.visible ? box.size.x * box.size.y : 0.0f;",
+        "}",
+        "",
+        "static inline Rectangle grow(Rectangle box, float amount) {",
+        "    box.size.x += amount;",
+        "    box.size.y += amount;",
+        "    box.layer += 1;",
+        "    box.flags = 9;",
+        "    box.id += 100;",
+        "    box.weight *= 2.0;",
+        "    box.extra.depth -= 1;",
+        "    box.label = \"grown\";",
+        "    return box;",
+        "}",
+        "",
+        "static inline const char *describe(Rectangle box) {",
+        "    return box.label;",
+        "}"
+    ])
+    write_lines(join_path(folder, "c_headers/unions.h"), [
+        "#include <stdint.h>",
+        "",
+        "typedef union Value { int32_t whole; float real; uint8_t bytes[4]; } Value;",
+        "",
+        "typedef struct KeyEvent { uint32_t type; int key; } KeyEvent;",
+        "typedef struct MouseEvent { uint32_t type; float x; float y; } MouseEvent;",
+        "typedef union Event { uint32_t type; KeyEvent key; MouseEvent mouse; uint8_t padding[32]; } Event;",
+        "",
+        "typedef struct Tagged {",
+        "    int kind;",
+        "    union { int number; float decimal; };",
+        "} Tagged;",
+        "",
+        "static inline Value value_from_float(float real) { Value value; value.real = real; return value; }",
+        "static inline int poll_event(Event *event, int step) {",
+        "    if (step == 0) { event->key.type = 1; event->key.key = 65; return 1; }",
+        "    if (step == 1) { event->mouse.type = 2; event->mouse.x = 10.5f; event->mouse.y = 4.0f; return 1; }",
+        "    return 0;",
+        "}",
+        "static inline float tagged_sum(Tagged tagged) { return tagged.kind == 0 ? (float)tagged.number : tagged.decimal; }"
+    ])
+    write_lines(join_path(folder, "c_headers/variadic.h"), [
+        "#include <stdarg.h>",
+        "#include <stdio.h>",
+        "",
+        "typedef struct Tag { int id; } Tag;",
+        "",
+        "static inline int sum_ints(int count, ...) {",
+        "    va_list list;",
+        "    va_start(list, count);",
+        "    int total = 0;",
+        "    for (int i = 0; i < count; i++) total += va_arg(list, int);",
+        "    va_end(list);",
+        "    return total;",
+        "}",
+        "",
+        "static inline double mean(int count, ...) {",
+        "    va_list list;",
+        "    va_start(list, count);",
+        "    double total = 0;",
+        "    for (int i = 0; i < count; i++) total += va_arg(list, double);",
+        "    va_end(list);",
+        "    return count == 0 ? 0 : total / count;",
+        "}",
+        "",
+        "static inline int tag_id(int count, ...) {",
+        "    va_list list;",
+        "    va_start(list, count);",
+        "    Tag *tag = va_arg(list, Tag *);",
+        "    va_end(list);",
+        "    return tag->id;",
+        "}"
+    ])
+}
+
+## A project that links an object file kept in the project.
+func write_linking_project(folder string) {
+    write_lines(join_path(folder, "native/include/counter.h"), [
+        "int counter_next(void);",
+        "const char *counter_name(void);"
+    ])
+    write_lines(join_path(folder, "native/src/counter.c"), [
+        "static int count = 0;",
+        "",
+        "int counter_next(void) {",
+        "    count += 1;",
+        "    return count;",
+        "}",
+        "",
+        "const char *counter_name(void) {",
+        "    return \"linked counter\";",
+        "}"
+    ])
+    write_lines(join_path(folder, "sarlin.project"), [
+        "name: C Linking",
+        "entry: source/main.sar",
+        "include: native/include",
+        "link: native/counter.o"
+    ])
+    write_lines(join_path(folder, "source/main.sar"), [
+        "external C \"counter.h\"",
+        "",
+        "func main() {",
+        "    counter_next()",
+        "    counter_next()",
+        "    print(counter_next())",
+        "    print(counter_name())",
+        "}"
+    ])
+}
+
+## A project whose C sources are built with it.
+func write_native_project(folder string) {
+    write_lines(join_path(folder, "native/include/counter.h"), [
+        "int counter_next(void);",
+        "const char *counter_name(void);"
+    ])
+    write_lines(join_path(folder, "native/include/settings.h"), [
+        "#define COUNTER_STEP 1"
+    ])
+    write_lines(join_path(folder, "native/src/counter.c"), [
+        "#include \"counter.h\"",
+        "#include \"settings.h\"",
+        "",
+        "static int count = COUNTER_START;",
+        "",
+        "int counter_next(void) {",
+        "    count += COUNTER_STEP;",
+        "    return count;",
+        "}"
+    ])
+    write_lines(join_path(folder, "native/src/name.c"), [
+        "#include \"counter.h\"",
+        "",
+        "#define TEXT(value) #value",
+        "#define NAME(value) TEXT(value)",
+        "",
+        "const char *counter_name(void) {",
+        "    return NAME(COUNTER_NAME);",
+        "}"
+    ])
+    write_lines(join_path(folder, "sarlin.project"), [
+        "name: C Source Build",
+        "entry: source/main.sar",
+        "include: native/include",
+        "native: native/src/*.c",
+        "macro: COUNTER_START=40 COUNTER_NAME=built"
+    ])
+    write_lines(join_path(folder, "source/main.sar"), [
+        "external C \"counter.h\"",
+        "",
+        "func main() {",
+        "    counter_next()",
+        "    print(counter_next())",
+        "    print(counter_name())",
+        "}"
+    ])
+}

@@ -1,0 +1,4 @@
+error 15:11:304-15:16:309 'spare' was moved on line 11 and can no longer be used
+error 16:11:328-16:17:334 'values' was moved on line 9 and can no longer be used
+error 26:18:587-26:23:592 'spare' was moved on line 11 and can no longer be used
+error 31:11:664-31:16:669 'spare' was moved on line 11 and can no longer be used

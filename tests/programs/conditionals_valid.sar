@@ -1,0 +1,15 @@
+func can_continue(health int32, alive bool) bool {
+    if alive and health > 0 {
+        return true
+    } else if health == 0 {
+        return false
+    } else {
+        return not alive
+    }
+}
+
+func main() {
+    local var health int32 = 100
+    local var alive bool = true
+    print(can_continue(health, alive))
+}

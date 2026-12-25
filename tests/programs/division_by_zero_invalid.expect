@@ -1,0 +1,5 @@
+test: program_division_by_zero_invalid
+build: ok
+exit: nonzero
+error: error: an integer cannot be divided by zero
+stdout:

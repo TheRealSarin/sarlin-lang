@@ -1,0 +1,5 @@
+test: program_fixed_dictionary_add_invalid
+build: ok
+exit: nonzero
+error: runtime error: cannot add a key to a fixed dictionary because its size cannot change
+stdout:

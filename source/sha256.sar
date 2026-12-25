@@ -1,0 +1,151 @@
+## SHA-256. The native build cache is keyed by it, and upgrades are checked with it.
+
+var SHA256_ROUND_CONSTANTS uint32[] = [
+    1116352408, 1899447441, 3049323471, 3921009573, 961987163, 1508970993, 2453635748, 2870763221,
+    3624381080, 310598401, 607225278, 1426881987, 1925078388, 2162078206, 2614888103, 3248222580,
+    3835390401, 4022224774, 264347078, 604807628, 770255983, 1249150122, 1555081692, 1996064986,
+    2554220882, 2821834349, 2952996808, 3210313671, 3336571891, 3584528711, 113926993, 338241895,
+    666307205, 773529912, 1294757372, 1396182291, 1695183700, 1986661051, 2177026350, 2456956037,
+    2730485921, 2820302411, 3259730800, 3345764771, 3516065817, 3600352804, 4094571909, 275423344,
+    430227734, 506948616, 659060556, 883997877, 958139571, 1322822218, 1537002063, 1747873779,
+    1955562222, 2024104815, 2227730452, 2361852424, 2428436474, 2756734187, 3204031479, 3329325298
+]
+
+var SHA256_INITIAL_STATE uint32[] = [1779033703, 3144134277, 1013904242, 2773480762, 1359893119, 2600822924, 528734635, 1541459225]
+
+## A word rotated right by count places.
+func rotate_right(value uint32, count int64) uint32 {
+    return bit_or(shift_right(value, count), shift_left(value, 32 - count))
+}
+
+class Sha256 {
+    var state uint32[] = []
+    var block uint8[] = []
+    var total int64 = 0
+    var schedule uint32[] = []
+
+    func start() {
+        state = SHA256_INITIAL_STATE.duplicate()
+        local var index int64 = 0
+        while index < 64 {
+            schedule.add(0)
+            index = index + 1
+        }
+    }
+
+    func update(data uint8[]) {
+        total = total + data.length
+        for byte in data {
+            block.add(byte)
+            if block.length == 64 {
+                compress()
+                block = []
+            }
+        }
+    }
+
+    ## The 32 bytes of the hash. The hasher cannot be updated after this.
+    func finish() uint8[] {
+        local const bit_length int64 = total * 8
+        local var padding_length int64 = 120 - block.length
+        if block.length < 56 {
+            padding_length = 56 - block.length
+        }
+        local var padding uint8[] = [128]
+        local var index int64 = 1
+        while index < padding_length {
+            padding.add(0)
+            index = index + 1
+        }
+        local var shift int64 = 72057594037927936
+        while shift >= 1 {
+            padding.add((bit_length / shift) % 256)
+            shift = shift / 256
+        }
+        update(padding)
+        local var output uint8[] = []
+        for word in state {
+            output.add(word / 16777216)
+            output.add((word / 65536) % 256)
+            output.add((word / 256) % 256)
+            output.add(word % 256)
+        }
+        return output
+    }
+
+    func compress() {
+        local var index int64 = 0
+        while index < 16 {
+            local const at int64 = index * 4
+            local const word int64 = ((block[at] * 256 + block[at + 1]) * 256 + block[at + 2]) * 256 + block[at + 3]
+            schedule[index] = word
+            index = index + 1
+        }
+        while index < 64 {
+            local const first uint32 = schedule[index - 15]
+            local const second uint32 = schedule[index - 2]
+            local const small0 uint32 = bit_xor(bit_xor(rotate_right(first, 7), rotate_right(first, 18)), shift_right(first, 3))
+            local const small1 uint32 = bit_xor(bit_xor(rotate_right(second, 17), rotate_right(second, 19)), shift_right(second, 10))
+            schedule[index] = wrapping(schedule[index - 16] + small0 + schedule[index - 7] + small1)
+            index = index + 1
+        }
+        local var a uint32 = state[0]
+        local var b uint32 = state[1]
+        local var c uint32 = state[2]
+        local var d uint32 = state[3]
+        local var e uint32 = state[4]
+        local var f uint32 = state[5]
+        local var g uint32 = state[6]
+        local var h uint32 = state[7]
+        index = 0
+        while index < 64 {
+            local const big1 uint32 = bit_xor(bit_xor(rotate_right(e, 6), rotate_right(e, 11)), rotate_right(e, 25))
+            local const choose uint32 = bit_xor(bit_and(e, f), bit_and(bit_not(e), g))
+            local const first uint32 = wrapping(h + big1 + choose + SHA256_ROUND_CONSTANTS[index] + schedule[index])
+            local const big0 uint32 = bit_xor(bit_xor(rotate_right(a, 2), rotate_right(a, 13)), rotate_right(a, 22))
+            local const majority uint32 = bit_xor(bit_xor(bit_and(a, b), bit_and(a, c)), bit_and(b, c))
+            local const second uint32 = wrapping(big0 + majority)
+            h = g
+            g = f
+            f = e
+            e = wrapping(d + first)
+            d = c
+            c = b
+            b = a
+            a = wrapping(first + second)
+            index = index + 1
+        }
+        state[0] = wrapping(state[0] + a)
+        state[1] = wrapping(state[1] + b)
+        state[2] = wrapping(state[2] + c)
+        state[3] = wrapping(state[3] + d)
+        state[4] = wrapping(state[4] + e)
+        state[5] = wrapping(state[5] + f)
+        state[6] = wrapping(state[6] + g)
+        state[7] = wrapping(state[7] + h)
+    }
+}
+
+func new_sha256() Sha256 {
+    local var hasher Sha256 = Sha256.new()
+    hasher.start()
+    return hasher
+}
+
+## Bytes as lower-case hexadecimal.
+func to_hex(bytes uint8[]) string {
+    local const digits string = "0123456789abcdef"
+    local const digit_bytes uint8[] = digits.to_bytes()
+    local var text uint8[] = []
+    for byte in bytes {
+        text.add(digit_bytes[byte / 16])
+        text.add(digit_bytes[byte % 16])
+    }
+    return text.to_text()
+}
+
+func sha256_hex(data uint8[]) string {
+    local var hasher Sha256 = new_sha256()
+    hasher.update(data)
+    return to_hex(hasher.finish())
+}

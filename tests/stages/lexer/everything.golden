@@ -1,0 +1,148 @@
+1:1:0 1:17:16 FileComment File docs
+2:1:17 2:8:24 FileComment 
+3:1:25 3:17:41 DocComment Doc for main
+4:1:42 4:5:46 Func
+4:6:47 4:10:51 Identifier main
+4:10:51 4:11:52 LeftParen
+4:11:52 4:12:53 RightParen
+4:13:54 4:14:55 LeftBrace
+5:5:60 5:10:65 Local
+5:11:66 5:14:69 Var
+5:15:70 5:16:71 Identifier x
+5:17:72 5:22:77 Identifier int32
+5:23:78 5:24:79 Equal
+5:25:80 5:33:88 Integer 16746496
+5:34:89 5:35:90 Plus
+5:36:91 5:40:95 Integer 255
+5:41:96 5:42:97 Plus
+5:43:98 5:46:101 Integer 0
+5:47:102 5:48:103 Plus
+5:49:104 5:90:145 Integer 1
+6:5:150 6:10:155 Local
+6:11:156 6:14:159 Var
+6:15:160 6:18:163 Identifier big
+6:19:164 6:25:170 Identifier uint64
+6:26:171 6:27:172 Equal
+6:28:173 6:62:207 Integer 340282366920938463463374607431768211455
+7:5:212 7:10:217 Local
+7:11:218 7:14:221 Var
+7:15:222 7:16:223 Identifier f
+7:17:224 7:24:231 Identifier float64
+7:25:232 7:26:233 Equal
+7:27:234 7:30:237 Float 5.5
+7:31:238 7:32:239 Star
+7:33:240 7:35:242 Integer 10
+7:36:243 7:37:244 Slash
+7:38:245 7:39:246 Integer 3
+7:40:247 7:41:248 Percent
+7:42:249 7:43:250 Integer 2
+7:44:251 7:45:252 Minus
+7:46:253 7:47:254 Integer 1
+8:5:259 8:10:264 Local
+8:11:265 8:14:268 Var
+8:15:269 8:16:270 Identifier t
+8:17:271 8:21:275 Identifier Time
+8:22:276 8:23:277 Equal
+8:24:278 8:28:282 Identifier Time
+8:28:282 8:29:283 Dot
+8:29:283 8:38:292 Identifier countdown
+8:38:292 8:39:293 LeftParen
+8:39:293 8:51:305 Duration 01:30:00:000
+8:51:305 8:52:306 RightParen
+9:5:311 9:10:316 Local
+9:11:317 9:14:320 Var
+9:15:321 9:16:322 Identifier d
+9:17:323 9:27:333 Identifier dictionary
+9:27:333 9:28:334 LeftBracket
+9:28:334 9:33:339 Identifier int32
+9:33:339 9:34:340 Comma
+9:35:341 9:41:347 Identifier string
+9:41:347 9:42:348 RightBracket
+9:43:349 9:44:350 Equal
+9:45:351 9:46:352 LeftBracket
+9:46:352 9:47:353 Integer 1
+9:47:353 9:48:354 Colon
+9:49:355 9:54:360 String one
+9:55:361 9:56:362 Integer 2
+9:56:362 9:57:363 Colon
+9:57:363 9:62:368 String two
+9:62:368 9:63:369 RightBracket
+10:5:374 10:7:376 If
+10:8:377 10:9:378 Identifier a
+10:10:379 10:12:381 EqualEqual
+10:13:382 10:14:383 Identifier b
+10:15:384 10:18:387 And
+10:19:388 10:20:389 Identifier a
+10:21:390 10:23:392 BangEqual
+10:24:393 10:25:394 Integer 0
+10:26:395 10:28:397 Or
+10:29:398 10:32:401 Not
+10:33:402 10:38:407 False
+10:39:408 10:40:409 LeftBrace
+10:41:410 10:42:411 RightBrace
+10:43:412 10:47:416 Else
+10:48:417 10:50:419 If
+10:51:420 10:52:421 Identifier a
+10:53:422 10:55:424 GreaterEqual
+10:56:425 10:57:426 Identifier b
+10:58:427 10:60:429 Or
+10:61:430 10:62:431 Identifier a
+10:63:432 10:65:434 LessEqual
+10:66:435 10:67:436 Identifier b
+10:68:437 10:70:439 Or
+10:71:440 10:72:441 Identifier a
+10:73:442 10:74:443 Greater
+10:75:444 10:76:445 Identifier b
+10:77:446 10:79:448 Or
+10:80:449 10:81:450 Identifier a
+10:82:451 10:83:452 Less
+10:84:453 10:85:454 Identifier b
+10:86:455 10:87:456 LeftBrace
+10:88:457 10:89:458 RightBrace
+11:5:463 11:10:468 While
+11:11:469 11:15:473 True
+11:16:474 11:17:475 LeftBrace
+11:18:476 11:26:484 Continue
+11:27:485 11:32:490 Break
+11:33:491 11:34:492 RightBrace
+12:5:497 12:8:500 For
+12:9:501 12:10:502 Identifier i
+12:11:503 12:13:505 In
+12:14:506 12:15:507 Integer 1
+12:16:508 12:18:510 To
+12:19:511 12:20:512 Integer 3
+12:21:513 12:22:514 LeftBrace
+12:23:515 12:24:516 RightBrace
+13:5:521 13:10:526 Identifier print
+13:10:526 13:11:527 LeftParen
+13:11:527 13:29:545 String a\nb\tc\rd\\e"f
+13:30:546 13:31:547 Plus
+13:32:548 13:34:550 String 
+13:35:551 13:36:552 Plus
+13:37:553 13:49:573 String héllo 世界 😀
+13:49:573 13:50:574 RightParen
+14:5:579 14:8:582 Run
+14:9:583 14:17:591 Together
+14:18:592 14:22:596 Take
+14:23:597 14:27:601 SelfValue
+14:28:602 14:32:606 Null
+14:33:607 14:37:611 Emit
+14:38:612 14:44:618 Signal
+14:45:619 14:53:627 Callable
+14:54:628 14:56:630 As
+14:57:631 14:63:637 Define
+14:64:638 14:69:643 Class
+14:70:644 14:75:649 Const
+14:76:650 14:82:656 Return
+15:5:661 15:6:662 Identifier x
+15:6:662 15:7:663 Dot
+15:7:663 15:8:664 Identifier y
+15:8:664 15:9:665 LeftBracket
+15:9:665 15:10:666 Integer 0
+15:10:666 15:11:667 RightBracket
+15:12:668 15:13:669 Equal
+15:14:670 15:15:671 LeftParen
+15:15:671 15:16:672 Integer 1
+15:16:672 15:17:673 RightParen
+16:1:674 16:2:675 RightBrace
+21:1:725 21:1:725 EndOfFile

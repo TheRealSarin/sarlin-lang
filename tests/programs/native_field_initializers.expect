@@ -1,0 +1,11 @@
+test: field_initializers_emit_their_allocations
+build: ok
+exit: 0
+stdout:
+|1
+|true
+|1
+|new
+|start
+|1
+|2

@@ -1,0 +1,38 @@
+var counter int64 = 0
+const limits int64[] = [1, 2]
+const plain int64 = 5
+signal changed(value int64)
+
+define Tally {
+    var total int64 = counter
+    func bump() {
+        counter = counter + 1
+        emit changed(counter)
+    }
+}
+
+class Box [Tally] {
+    var size int64 = limits[0]
+    func grow() int64 {
+        tally.bump()
+        return size + plain
+    }
+    func twice() int64 {
+        return grow() + grow()
+    }
+}
+
+func work(amount int64) int64 {
+    local var box Box = Box.new()
+    return box.twice() + amount
+}
+
+func quiet(amount int64) int64 {
+    return amount + plain
+}
+
+func main() {
+    local var first job[int64] = run work(1)
+    local var second job[int64] = run quiet(2)
+    print(first.wait() + second.wait())
+}

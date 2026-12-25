@@ -1,0 +1,673 @@
+## The package commands: add,
+## remove, update, package-search, package-info, package-list and collisions.
+
+## The project a package command works on: its folder, sarlin.project and requires.
+class PackageProject {
+    var root string = ""
+    var text string = ""
+    var requires Require[] = []
+}
+
+func run_package_command(command string, arguments string[]) int32 {
+    PACKAGE_FAILURE = ""
+    local var succeeded bool = false
+    if command == "add" {
+        succeeded = package_add(arguments)
+    } else if command == "remove" {
+        succeeded = package_remove(arguments)
+    } else if command == "package-search" {
+        succeeded = package_search(arguments)
+    } else if command == "package-info" {
+        succeeded = package_info(arguments)
+    } else if command == "package-list" {
+        succeeded = package_list(arguments)
+    } else {
+        succeeded = package_update(arguments)
+    }
+    if succeeded {
+        return 0
+    }
+    error_line("error: " + PACKAGE_FAILURE)
+    return 1
+}
+
+func run_collisions(arguments string[]) int32 {
+    PACKAGE_FAILURE = ""
+    if not split_arguments("collisions", arguments, "") {
+        error_line("error: " + PACKAGE_FAILURE)
+        return 1
+    }
+    local var files ProjectFile[] = []
+    if not project_files(SPLIT_PATH, files) {
+        error_line("error: " + PACKAGE_FAILURE)
+        return 1
+    }
+    local const report CollisionReport = analyze_collisions(files)
+    print_report(report)
+    if report.collisions.is_empty() and report.errors.is_empty() {
+        print("no collisions found")
+        return 0
+    }
+    return 1
+}
+
+func print_report(report CollisionReport) {
+    for line in report.collisions {
+        print(line)
+    }
+    for line in report.errors {
+        error_line(line)
+    }
+    if not report.collisions.is_empty() {
+        print(collision_summary(report.collisions.length))
+    }
+}
+
+func warn_about_collisions(root string) {
+    PACKAGE_FAILURE = ""
+    local var files ProjectFile[] = []
+    if project_files(root, files) {
+        print_report(analyze_collisions(files))
+    } else {
+        error_line("error: " + PACKAGE_FAILURE)
+    }
+}
+
+## The files of a project and its packages, with their paths inside the project or
+## package, or false with PACKAGE_FAILURE set.
+func project_files(input string, files ProjectFile[]) bool {
+    local const loaded LoadedSources = load_sources(input, false)
+    if loaded.failure.length > 0 {
+        return package_fail(loaded.failure)
+    }
+    for source in loaded.sources {
+        if source.package.length > 0 {
+            files.add(ProjectFile.new(package: source.package relative: source.relative text: source.text))
+        } else {
+            files.add(ProjectFile.new(relative: relative_path(loaded.output_basis, source.path) text: source.text))
+        }
+    }
+    return true
+}
+
+## A path inside a folder, written from that folder.
+func relative_path(root string, path string) string {
+    local const root_parts string[] = path_parts(root)
+    local const parts string[] = path_parts(path)
+    if parts.length < root_parts.length {
+        return path
+    }
+    local var index int64 = 0
+    while index < root_parts.length {
+        if root_parts[index] != parts[index] {
+            return path
+        }
+        index = index + 1
+    }
+    local var rest string[] = []
+    while index < parts.length {
+        rest.add(parts[index])
+        index = index + 1
+    }
+    return joined(rest, "/")
+}
+
+func reject_options(command string, arguments string[]) bool {
+    for argument in arguments {
+        if argument.starts_with("--") {
+            return package_fail("unknown " + command + " option '" + argument + "'")
+        }
+    }
+    return true
+}
+
+## What split_arguments found: the subject, if one was asked for, and the project path.
+var SPLIT_SUBJECT string = ""
+var SPLIT_PATH string = ""
+
+func split_arguments(command string, arguments string[], subject string) bool {
+    if not reject_options(command, arguments) {
+        return false
+    }
+    SPLIT_SUBJECT = ""
+    local var start int64 = 0
+    if subject.length > 0 {
+        if arguments.is_empty() {
+            return package_fail("expected " + subject + " after '" + command + "'")
+        }
+        SPLIT_SUBJECT = arguments[0]
+        start = 1
+    }
+    local const rest int64 = arguments.length - start
+    if rest == 0 {
+        SPLIT_PATH = "."
+    } else if rest == 1 {
+        SPLIT_PATH = arguments[start]
+    } else {
+        return package_fail(command + " expects at most one project path after its arguments")
+    }
+    return true
+}
+
+## The project at a path, or false with PACKAGE_FAILURE set.
+func open_project(path string, project PackageProject) bool {
+    local const found ProjectRoot = project_root(path)
+    if found.failure.length > 0 {
+        return package_fail(found.failure)
+    }
+    if not found.found {
+        return package_fail("'" + path + "' is not a Sarlin project: no sarlin.project was found")
+    }
+    local const manifest_path string = path_join(found.root, "sarlin.project")
+    if not file.exists(manifest_path) {
+        return package_fail("could not read '" + manifest_path + "': No such file or directory (os error 2)")
+    }
+    local const text string = file.read(manifest_path)
+    local const manifest ProjectManifest = parse_project_manifest(text)
+    if manifest.failure.length > 0 {
+        return package_fail(manifest.failure)
+    }
+    project.root = found.root
+    project.text = text
+    project.requires = manifest.requires.duplicate()
+    return true
+}
+
+## The newest version tag of a repository, or the one wanted, as a lock entry with no
+## name, or an empty entry with PACKAGE_FAILURE set.
+func newest_tag(repository string, wanted string) LockEntry {
+    local var tags Tags = Tags.new()
+    if not list_tags(repository, tags) {
+        return LockEntry.new()
+    }
+    local var chosen int64 = -1
+    local var index int64 = 0
+    while index < tags.versions.length {
+        if wanted.length > 0 {
+            if chosen < 0 and tags.versions[index] == wanted {
+                chosen = index
+            }
+        } else if chosen < 0 or version_key(tags.versions[index]) >= version_key(tags.versions[chosen]) {
+            chosen = index
+        }
+        index = index + 1
+    }
+    if chosen < 0 {
+        if wanted.length > 0 {
+            package_fail(repository + " has no tag v" + wanted)
+        } else {
+            package_fail(repository + " has no version tags such as v1.0.0")
+        }
+        return LockEntry.new()
+    }
+    return LockEntry.new(version: tags.versions[chosen] repository: repository commit: tags.commits[chosen])
+}
+
+func save_project(project PackageProject, text string, requires Require[], context PackageContext, known LockEntry[], existing LockFile) bool {
+    local var entries LockEntry[] = []
+    if not resolve(context, requires, known, entries) {
+        return false
+    }
+    if text != project.text {
+        file.write(path_join(project.root, "sarlin.project"), text)
+    }
+    write_lock(project.root, existing, entries)
+    return true
+}
+
+func invalid_name_message(name string) string {
+    return "invalid package name '" + name + "'; use 2 to 40 lower case letters, digits and underscores, starting with a letter"
+}
+
+func package_add(arguments string[]) bool {
+    if not split_arguments("add", arguments, "a package name") {
+        return false
+    }
+    local const spec string = SPLIT_SUBJECT
+    local var project PackageProject = PackageProject.new()
+    if not open_project(SPLIT_PATH, project) {
+        return false
+    }
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) {
+        return false
+    }
+    local var lock LockFile = read_lock(project.root)
+    if PACKAGE_FAILURE.length > 0 {
+        return false
+    }
+    local var target string = spec
+    local var wanted string = ""
+    local const at int64 = index_of_byte(spec.to_bytes(), 64)
+    if at >= 0 {
+        target = slice_bytes(spec.to_bytes(), 0, at).to_text()
+        wanted = slice_bytes(spec.to_bytes(), at + 1, spec.length).to_text()
+        if version_key(wanted) < 0 {
+            return package_fail("invalid version '" + wanted + "'; expected major.minor.patch such as 1.2.3")
+        }
+    }
+    local var require Require = Require.new()
+    local var seed LockEntry = LockEntry.new()
+    if target.starts_with("github.com/") {
+        local const repository string = github_repository(target)
+        if repository.length == 0 {
+            return package_fail("'" + target + "' is not a GitHub address; use github.com/<owner>/<repo>")
+        }
+        local const tag LockEntry = newest_tag(repository, wanted)
+        if tag.repository.length == 0 {
+            return false
+        }
+        local const temporary string = context.fetch_temporary(repository, tag.commit)
+        if temporary.length == 0 {
+            return false
+        }
+        local const label string = repository + " " + tag.version
+        local const manifest ProjectManifest = read_package_manifest(temporary, label)
+        if manifest.failure.length > 0 {
+            remove_tree(temporary)
+            return package_fail(manifest.failure)
+        }
+        local const name string = package_name_from_project(manifest.name)
+        if not valid_name(name) {
+            remove_tree(temporary)
+            return package_fail("the project name '" + manifest.name + "' in " + repository + " does not make a valid package name ('" + name + "'); use 2 to 40 lower case letters, digits and underscores, starting with a letter")
+        }
+        seed = LockEntry.new(name: name version: tag.version repository: repository commit: tag.commit)
+        if context.install(temporary, seed).length == 0 {
+            return false
+        }
+        require = Require.new(name: name version: tag.version repository: repository)
+    } else {
+        if not valid_name(target) {
+            return package_fail(invalid_name_message(target))
+        }
+        if not context.load() {
+            return false
+        }
+        seed = context.index.find(target, wanted)
+        if seed.name.length == 0 {
+            return false
+        }
+        require = Require.new(name: seed.name version: seed.version)
+    }
+    local var requires Require[] = project.requires.duplicate()
+    local var message string = "added " + require.name + " " + require.version
+    local var previous int64 = -1
+    local var index int64 = 0
+    while index < requires.length {
+        if previous < 0 and requires[index].name == require.name {
+            previous = index
+        }
+        index = index + 1
+    }
+    if previous >= 0 {
+        local const old Require = requires[previous].duplicate()
+        requires[previous] = require.duplicate()
+        if old.name == require.name and old.version == require.version and old.repository == require.repository {
+            message = require.name + " " + require.version + " is already required"
+        } else {
+            message = "changed " + require.name + " from " + old.version + " to " + require.version
+        }
+    } else {
+        requires.add(require.duplicate())
+    }
+    local var known LockEntry[] = lock.entries.duplicate()
+    known.insert(0, seed)
+    local const text string = set_require(project.text, require)
+    if not save_project(project, text, requires, context, known, lock) {
+        return false
+    }
+    print(message)
+    warn_about_collisions(project.root)
+    return true
+}
+
+func package_remove(arguments string[]) bool {
+    if not split_arguments("remove", arguments, "a package name") {
+        return false
+    }
+    local const name string = SPLIT_SUBJECT
+    local var project PackageProject = PackageProject.new()
+    if not open_project(SPLIT_PATH, project) {
+        return false
+    }
+    local var requires Require[] = []
+    for require in project.requires {
+        if require.name != name {
+            requires.add(require.duplicate())
+        }
+    }
+    if requires.length == project.requires.length {
+        return package_fail("'" + name + "' is not required by this project")
+    }
+    local const text string = remove_require(project.text, name)
+    if not REQUIRE_REMOVED {
+        return package_fail("'" + name + "' is not required by this project")
+    }
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) {
+        return false
+    }
+    local const lock LockFile = read_lock(project.root)
+    if PACKAGE_FAILURE.length > 0 {
+        return false
+    }
+    if not save_project(project, text, requires, context, lock.entries, lock) {
+        return false
+    }
+    print("removed " + name)
+    return true
+}
+
+## The newest release of a required package, or an empty entry with PACKAGE_FAILURE set.
+func newest_release(context PackageContext, require Require) LockEntry {
+    if require.repository.length > 0 {
+        local const tag LockEntry = newest_tag(require.repository, "")
+        if tag.repository.length == 0 {
+            return LockEntry.new()
+        }
+        return LockEntry.new(name: require.name version: tag.version repository: tag.repository commit: tag.commit)
+    }
+    if not context.load() {
+        return LockEntry.new()
+    }
+    local const versions LockEntry[] = context.index.versions(require.name)
+    if versions.is_empty() {
+        package_fail("package '" + require.name + "' is no longer in the Nook")
+        return LockEntry.new()
+    }
+    return versions[0].duplicate()
+}
+
+func package_update(arguments string[]) bool {
+    local var check bool = false
+    local var rest string[] = []
+    for argument in arguments {
+        if argument == "--check" {
+            check = true
+        } else if argument.starts_with("-") and argument.length > 1 {
+            return package_fail("unknown update option '" + argument + "'")
+        } else {
+            rest.add(argument)
+        }
+    }
+    if not split_arguments("update", rest, "") {
+        return false
+    }
+    local var project PackageProject = PackageProject.new()
+    if not open_project(SPLIT_PATH, project) {
+        return false
+    }
+    if project.requires.is_empty() {
+        print("this project requires no packages")
+        return true
+    }
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) {
+        return false
+    }
+    if check {
+        return report_updates(project, context)
+    }
+    local const lock LockFile = read_lock(project.root)
+    if PACKAGE_FAILURE.length > 0 {
+        return false
+    }
+    local var known LockEntry[] = lock.entries.duplicate()
+    local var requires Require[] = project.requires.duplicate()
+    local var text string = project.text
+    local var messages string[] = []
+    local var index int64 = 0
+    while index < requires.length {
+        local var require Require = requires[index].duplicate()
+        local const newest LockEntry = newest_release(context, require)
+        if newest.name.length == 0 {
+            return false
+        }
+        if version_key(newest.version) > version_key(require.version) {
+            messages.add("updated " + require.name + " from " + require.version + " to " + newest.version)
+            require.version = newest.version
+            known.insert(0, newest)
+            text = set_require(text, require)
+            requires[index] = require
+        }
+        index = index + 1
+    }
+    if not save_project(project, text, requires, context, known, lock) {
+        return false
+    }
+    if messages.is_empty() {
+        print("all required packages are up to date")
+    }
+    for message in messages {
+        print(message)
+    }
+    warn_about_collisions(project.root)
+    return true
+}
+
+func report_updates(project PackageProject, context PackageContext) bool {
+    local var messages string[] = []
+    for require in project.requires {
+        local const newest LockEntry = newest_release(context, require)
+        if newest.name.length == 0 {
+            return false
+        }
+        if version_key(newest.version) > version_key(require.version) {
+            messages.add(require.name + " " + require.version + " can be updated to " + newest.version)
+        }
+    }
+    if messages.is_empty() {
+        print("all required packages are up to date")
+        return true
+    }
+    for message in messages {
+        print(message)
+    }
+    local var noun string = "packages"
+    if messages.length == 1 {
+        noun = "package"
+    }
+    print(messages.length + " " + noun + " can be updated; run 'sarlin update' to apply")
+    return true
+}
+
+func package_count(count int64) string {
+    if count == 1 {
+        return count + " package"
+    }
+    return count + " packages"
+}
+
+## The number of characters in a text.
+func character_count(text string) int64 {
+    local var count int64 = 0
+    for byte in text.to_bytes() {
+        if byte < 128 or byte >= 192 {
+            count = count + 1
+        }
+    }
+    return count
+}
+
+## A text with spaces after it to fill a width counted in characters.
+func padded(text string, width int64) string {
+    local var result string = text
+    local var count int64 = character_count(text)
+    while count < width {
+        result = result + " "
+        count = count + 1
+    }
+    return result
+}
+
+func package_search(arguments string[]) bool {
+    if not reject_options("package-search", arguments) {
+        return false
+    }
+    if arguments.length > 1 {
+        return package_fail("package-search takes at most one search text")
+    }
+    local var text string = ""
+    if arguments.length == 1 {
+        text = clean_text(arguments[0])
+    }
+    local const needle string = text.to_lower()
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) or not context.load() {
+        return false
+    }
+    local var names string[] = []
+    local var versions string[] = []
+    local var descriptions string[] = []
+    for name in context.index.names() {
+        local const description string = context.index.description(name)
+        if text.length > 0 and not name.to_lower().contains(needle) and not (description.length > 0 and description.to_lower().contains(needle)) {
+            continue
+        }
+        local const found LockEntry[] = context.index.versions(name)
+        local var version string = ""
+        if not found.is_empty() {
+            version = found[0].version
+        }
+        names.add(name)
+        versions.add(version)
+        descriptions.add(description)
+    }
+    local var name_width int64 = 0
+    local var version_width int64 = 0
+    local var index int64 = 0
+    while index < names.length {
+        name_width = maximum(name_width, names[index].length)
+        version_width = maximum(version_width, versions[index].length)
+        index = index + 1
+    }
+    index = 0
+    while index < names.length {
+        print(trim_end_text(padded(names[index], name_width) + "  " + padded(versions[index], version_width) + "  " + descriptions[index]))
+        index = index + 1
+    }
+    if names.is_empty() and text.length > 0 {
+        print("no packages match '" + text + "'")
+    } else if names.is_empty() {
+        print("no packages are listed in the Nook yet")
+    } else {
+        print(package_count(names.length))
+    }
+    return true
+}
+
+func package_info(arguments string[]) bool {
+    if not split_arguments("package-info", arguments, "a package name") {
+        return false
+    }
+    local const name string = SPLIT_SUBJECT
+    if name.starts_with("github.com/") {
+        return package_fail("package-info only looks up packages in the Nook")
+    }
+    if not valid_name(name) {
+        return package_fail(invalid_name_message(name))
+    }
+    local var has_project bool = false
+    local var project PackageProject = PackageProject.new()
+    local const found ProjectRoot = project_root(SPLIT_PATH)
+    if found.failure.length == 0 and found.found {
+        if not open_project(SPLIT_PATH, project) {
+            return false
+        }
+        has_project = true
+    }
+    local var context PackageContext = PackageContext.new()
+    if not new_package_context(context) or not context.load() {
+        return false
+    }
+    local const newest LockEntry = context.index.find(name, "")
+    if newest.name.length == 0 {
+        return false
+    }
+    local var description string = "no description"
+    if context.index.descriptions.contains(name) {
+        description = context.index.descriptions[name]
+    }
+    local var license string = "not stated"
+    if context.index.licenses.contains(name) {
+        license = context.index.licenses[name]
+    }
+    local var versions string[] = []
+    for entry in context.index.versions(name) {
+        versions.add(entry.version)
+    }
+    print(name + " " + newest.version)
+    print(description)
+    print("license:     " + license)
+    print("repository:  " + newest.repository)
+    print("versions:    " + joined(versions, ", "))
+    if has_project {
+        for require in project.requires {
+            if require.name == name {
+                if version_key(newest.version) > version_key(require.version) {
+                    print("in this project: " + require.version + " (" + newest.version + " available)")
+                } else {
+                    print("in this project: " + require.version + " (up to date)")
+                }
+                break
+            }
+        }
+    }
+    return true
+}
+
+func package_list(arguments string[]) bool {
+    if not split_arguments("package-list", arguments, "") {
+        return false
+    }
+    local const path string = SPLIT_PATH
+    if directory.exists(path) and not file.exists(path_join(path, "sarlin.project")) {
+        return package_fail("no sarlin.project found in '" + path + "'; package-list shows the packages a project requires, use 'sarlin package-search' to browse the Nook")
+    }
+    local var project PackageProject = PackageProject.new()
+    if not open_project(path, project) {
+        return false
+    }
+    if project.requires.is_empty() {
+        print("this project requires no packages")
+        return true
+    }
+    local var context PackageContext = PackageContext.new()
+    local var indexed bool = new_package_context(context) and context.load()
+    if not indexed {
+        error_line("warning: could not read the Nook index (" + PACKAGE_FAILURE + "); showing names and versions only")
+    }
+    local var lefts string[] = []
+    local var rights string[] = []
+    for require in project.requires {
+        local var left string = require.name + " " + require.version
+        local var description string = ""
+        if require.repository.length > 0 {
+            left = left + " (from " + require.repository + ")"
+        } else if indexed {
+            local const versions LockEntry[] = context.index.versions(require.name)
+            if not versions.is_empty() and version_key(versions[0].version) > version_key(require.version) {
+                left = left + " (" + versions[0].version + " available)"
+            }
+            description = context.index.description(require.name)
+        }
+        lefts.add(left)
+        rights.add(description)
+    }
+    local var width int64 = 0
+    for left in lefts {
+        width = maximum(width, character_count(left))
+    }
+    local var index int64 = 0
+    while index < lefts.length {
+        if rights[index].length > 0 {
+            print(padded(lefts[index], width) + "  " + rights[index])
+        } else {
+            print(lefts[index])
+        }
+        index = index + 1
+    }
+    print(package_count(lefts.length))
+    return true
+}

@@ -1,0 +1,163 @@
+## Kinds of syntax tree nodes. A node's kind is a position in NODE_NAMES.
+##
+## The tree is stored in post-order: every node comes right after its children, and
+## records how many nodes its subtree holds, itself included. Each kind has a fixed
+## layout of children, given with the kind below; '?' marks a child that may be
+## absent and '*' one that may repeat. An absent child is simply not there: the
+## children that are present are always told apart by their kinds.
+## PROGRAM: top-level items in source order: DOC (file documentation), VAR, CONST, FUNCTION, EXTERNAL, IMPORT, CALLABLE, SHAPE, SIGNAL, DEFINE, CLASS
+const NODE_PROGRAM uint8 = 0
+## MISSING: stands in for a part that failed to parse; never in a finished tree
+const NODE_MISSING uint8 = 1
+## DOC: no children; the text is its token
+const NODE_DOC uint8 = 2
+## NAME: no children; the text is its token
+const NODE_NAME uint8 = 3
+## IMPORT: no children; the text is its last token, the header
+const NODE_IMPORT uint8 = 4
+## SHAPE: NAME, PARAMETER*, TYPE? (the return type)
+const NODE_SHAPE uint8 = 5
+## SIGNAL: NAME, PARAMETER*
+const NODE_SIGNAL uint8 = 6
+## DEFINE: DOC*, NAME, COMPOSITION*, then fields and functions in source order: VAR, CONST, FUNCTION
+const NODE_DEFINE uint8 = 7
+## CLASS: as DEFINE
+const NODE_CLASS uint8 = 8
+## CALLABLE: NAME (the callable), NAME (the function)
+const NODE_CALLABLE uint8 = 9
+## COMPOSITION: NAME, ALIAS?, CONFIGURE*
+const NODE_COMPOSITION uint8 = 10
+## ALIAS: no children; the text is its token
+const NODE_ALIAS uint8 = 11
+## CONFIGURE: NAME, expression
+const NODE_CONFIGURE uint8 = 12
+## EXTERNAL: DOC*, NAME, PARAMETER*, TYPE?, BODY; the text is the language, its second token
+const NODE_EXTERNAL uint8 = 13
+## BODY: no children; the text is its token
+const NODE_BODY uint8 = 14
+## FUNCTION: DOC*, NAME, PARAMETER*, TYPE?, BLOCK
+const NODE_FUNCTION uint8 = 15
+## PARAMETER: TYPE; the text is its first token
+const NODE_PARAMETER uint8 = 16
+## TAKE_PARAMETER: TYPE; the text is its second token
+const NODE_TAKE_PARAMETER uint8 = 17
+## TYPE: DICTIONARY_TYPE?, TYPE? (a job's result), then LENGTH or DYNAMIC for each array dimension
+const NODE_TYPE uint8 = 18
+## DICTIONARY_TYPE: TYPE (key), TYPE (value), LENGTH?
+const NODE_DICTIONARY_TYPE uint8 = 19
+## LENGTH: no children; the text is its token without leading zeros
+const NODE_LENGTH uint8 = 20
+## DYNAMIC: no children
+const NODE_DYNAMIC uint8 = 21
+## VAR: DOC*, TYPE, expression; the text is its second token
+const NODE_VAR uint8 = 22
+## CONST: as VAR
+const NODE_CONST uint8 = 23
+## BLOCK: statements; an expression kind here is an expression statement
+const NODE_BLOCK uint8 = 24
+## ASSIGN: NAME, expression
+const NODE_ASSIGN uint8 = 25
+## ASSIGN_MEMBER: MEMBER or INDEX, expression
+const NODE_ASSIGN_MEMBER uint8 = 26
+## IF: expression, BLOCK, then IF or BLOCK for an else branch?
+const NODE_IF uint8 = 27
+## WHILE: expression, BLOCK
+const NODE_WHILE uint8 = 28
+## FOR: NAME, NAME? (the position), expression, expression? (a range's end), BLOCK
+const NODE_FOR uint8 = 29
+const NODE_BREAK uint8 = 30
+const NODE_CONTINUE uint8 = 31
+## RETURN: expression?
+const NODE_RETURN uint8 = 32
+## EMIT: NAME, expression*
+const NODE_EMIT uint8 = 33
+## TOGETHER: RUN_LINE*
+const NODE_TOGETHER uint8 = 34
+## RUN_LINE: NAME? (the target), CALL
+const NODE_RUN_LINE uint8 = 35
+## CALL: callee expression, expression* (positional arguments), NAMED*
+const NODE_CALL uint8 = 36
+## NAMED: IDENTIFIER or MEMBER (the field path), expression
+const NODE_NAMED uint8 = 37
+## ARRAY: expression*
+const NODE_ARRAY uint8 = 38
+## DICTIONARY: ENTRY*
+const NODE_DICTIONARY uint8 = 39
+## ENTRY: expression (key), expression (value)
+const NODE_ENTRY uint8 = 40
+const NODE_ADD uint8 = 41
+const NODE_SUBTRACT uint8 = 42
+const NODE_MULTIPLY uint8 = 43
+const NODE_DIVIDE uint8 = 44
+const NODE_MODULO uint8 = 45
+const NODE_EQUAL uint8 = 46
+const NODE_NOT_EQUAL uint8 = 47
+const NODE_GREATER uint8 = 48
+const NODE_GREATER_EQUAL uint8 = 49
+const NODE_LESS uint8 = 50
+const NODE_LESS_EQUAL uint8 = 51
+const NODE_AND uint8 = 52
+const NODE_OR uint8 = 53
+const NODE_TRUE uint8 = 54
+const NODE_FALSE uint8 = 55
+const NODE_FLOAT uint8 = 56
+const NODE_IDENTIFIER uint8 = 57
+const NODE_INTEGER uint8 = 58
+## INDEX: expression (array), expression (index)
+const NODE_INDEX uint8 = 59
+## MEMBER: expression (object), NAME
+const NODE_MEMBER uint8 = 60
+const NODE_NULL uint8 = 61
+const NODE_SELF uint8 = 62
+const NODE_STRING uint8 = 63
+const NODE_NOT uint8 = 64
+const NODE_NEGATE uint8 = 65
+## RUN: CALL
+const NODE_RUN uint8 = 66
+
+## Binary operators (ADD to OR) have two children, unary ones (NOT, NEGATE) one. An
+## INTEGER or FLOAT whose first token is '-' is that number negated; an INTEGER made
+## from a duration keeps its value in milliseconds in Parser.texts.
+
+## The name a node is written with in a tree dump.
+var NODE_NAMES string[67] = [
+    "Program", "-", "Doc", "Name", "Import", "Shape",
+    "Signal", "Define", "Class", "Callable", "Composition", "Alias",
+    "Configure", "External", "Body", "Function", "Parameter", "TakeParameter",
+    "Type", "Dictionary", "Length", "Dynamic", "Var", "Const",
+    "Block", "Assign", "AssignMember", "If", "While", "For",
+    "Break", "Continue", "Return", "Emit", "Together", "RunLine",
+    "Call", "Named", "Array", "DictionaryLiteral", "Entry", "Binary",
+    "Binary", "Binary", "Binary", "Binary", "Binary", "Binary",
+    "Binary", "Binary", "Binary", "Binary", "Binary", "Binary",
+    "Boolean", "Boolean", "Float", "Identifier", "Integer", "Index",
+    "Member", "Null", "Self", "String", "Unary", "Unary",
+    "Run"
+]
+
+## The fixed text of a node, for operators and booleans; empty for the rest.
+var NODE_LABELS string[67] = [
+    "", "", "", "", "", "",
+    "", "", "", "", "", "",
+    "", "", "", "", "", "",
+    "", "", "", "", "", "",
+    "", "", "", "", "", "",
+    "", "", "", "", "", "",
+    "", "", "", "", "", "Add",
+    "Subtract", "Multiply", "Divide", "Modulo", "Equal", "NotEqual",
+    "Greater", "GreaterEqual", "Less", "LessEqual", "And", "Or",
+    "true", "false", "", "", "", "",
+    "", "", "", "", "Not", "Negate",
+    ""
+]
+
+## Whether a node of this kind covers a span of the source.
+var NODE_HAS_SPAN bool[67] = [
+    true, false, false, true, true, true, true, true, true, true,
+    true, false, true, true, false, true, true, true, true, false,
+    false, false, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true, true, true, true,
+    true, true, true, true, true, true, true
+]

@@ -1,0 +1,4 @@
+test: rejects_const_member_assignment_and_wrong_member_type
+check: fails
+message: cannot assign to constant 'name'
+message: expected 'int32', found 'string'

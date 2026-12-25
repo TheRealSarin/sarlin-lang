@@ -1,0 +1,8 @@
+callable Step(amount int32) int32
+callable Step(amount int32) int32
+define Health { var points int32 = 0 }
+define Health { var shield int32 = 0 }
+class Step { var size int32 = 0 }
+class Player { var name string = "" }
+class Player { var age int32 = 0 }
+func main() {}

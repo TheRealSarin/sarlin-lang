@@ -1,0 +1,1 @@
+func main() { local var j job = run a.b() }

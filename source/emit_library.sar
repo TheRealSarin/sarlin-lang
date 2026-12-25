@@ -1,0 +1,330 @@
+## The standard library: random numbers and the math
+## functions.
+
+func random_seed_call(g Generator, parser Parser, arguments int32[]) Value {
+    local var context int32 = NO_NATIVE
+    if parser.kinds[arguments[0]] == NODE_INTEGER {
+        context = NATIVE.from_name("int64")
+    }
+    local const seed Value = emit_expression(g, parser, arguments[0], context)
+    # A negative seed is used as the same 64 bits read without a sign.
+    local const wide Value = reinterpret_numeric(g, seed, NATIVE.from_name("uint64"))
+    g.put("  call void @sarlin_random_seed(i64 " + wide.operand + ")\n")
+    return g.void_value()
+}
+
+func random_call(g Generator, parser Parser, type_name string, arguments int32[]) Value {
+    local const value_type int32 = NATIVE.from_name(type_name)
+    local const bits int64 = NATIVE.bits[value_type]
+    local var low string = ""
+    local var high string = ""
+    if NATIVE.floating[value_type] {
+        local const wide int32 = NATIVE.from_name("float64")
+        if arguments.is_empty() {
+            # The bits of the largest float32 or float64, negated and not,
+            # in hexadecimal.
+            if bits == 32 {
+                low = "0xC7EFFFFFE0000000"
+                high = "0x47EFFFFFE0000000"
+            } else {
+                low = "0xFFEFFFFFFFFFFFFF"
+                high = "0x7FEFFFFFFFFFFFFF"
+            }
+        } else {
+            low = convert_numeric(g, emit_expression(g, parser, arguments[0], value_type), wide).operand
+            high = convert_numeric(g, emit_expression(g, parser, arguments[1], value_type), wide).operand
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = call double @sarlin_random_float(double " + low + ", double " + high + ", i32 " + bits + ")\n")
+        return convert_numeric(g, Value.new(operand: result value_type: wide), value_type)
+    }
+    local const signed_value bool = NATIVE.signed[value_type]
+    local const wide int32 = NATIVE.from_name(pick(signed_value, "int64", "uint64"))
+    if arguments.is_empty() {
+        if signed_value {
+            if bits == 8 {
+                low = "-128"
+                high = "127"
+            } else if bits == 16 {
+                low = "-32768"
+                high = "32767"
+            } else if bits == 32 {
+                low = "-2147483648"
+                high = "2147483647"
+            } else {
+                low = "-9223372036854775808"
+                high = "9223372036854775807"
+            }
+        } else {
+            low = "0"
+            if bits == 8 {
+                high = "255"
+            } else if bits == 16 {
+                high = "65535"
+            } else if bits == 32 {
+                high = "4294967295"
+            } else {
+                high = "-1"
+            }
+        }
+    } else {
+        low = convert_numeric(g, emit_expression(g, parser, arguments[0], value_type), wide).operand
+        high = convert_numeric(g, emit_expression(g, parser, arguments[1], value_type), wide).operand
+    }
+    local const result string = g.temporary()
+    g.put("  " + result + " = call i64 @sarlin_random_" + pick(signed_value, "signed", "unsigned") + "(i64 " + low + ", i64 " + high + ")\n")
+    # The runtime only returns values between low and high, which fit.
+    return reinterpret_numeric(g, Value.new(operand: result value_type: wide), value_type)
+}
+
+func is_math_function(name string) bool {
+    return name == "absolute" or name == "minimum" or name == "maximum" or name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power"
+}
+
+func math_call(g Generator, parser Parser, name string, arguments int32[], expected int32) Value {
+    local const float_only bool = name == "round" or name == "round_up" or name == "round_down" or name == "square_root" or name == "power"
+    local const integer_destination bool = float_only and expected != NO_NATIVE and NATIVE.is_numeric(expected) and not NATIVE.floating[expected]
+    local var value_type int32 = NO_NATIVE
+    if expected != NO_NATIVE and NATIVE.is_numeric(expected) and (not float_only or NATIVE.floating[expected]) {
+        value_type = expected
+    }
+    if value_type == NO_NATIVE and integer_destination {
+        local const known int32 = known_type(g, parser, arguments[0])
+        if known != NO_NATIVE and NATIVE.floating[known] {
+            value_type = known
+        } else {
+            value_type = NATIVE.from_name("float64")
+        }
+    }
+    if value_type == NO_NATIVE {
+        for argument in arguments {
+            if parser.kinds[argument] == NODE_FLOAT {
+                value_type = NATIVE.from_name("float32")
+            }
+        }
+    }
+    if value_type == NO_NATIVE {
+        value_type = known_type(g, parser, arguments[0])
+    }
+    if value_type == NO_NATIVE {
+        value_type = NATIVE.from_name("int32")
+    }
+    if float_only and not NATIVE.floating[value_type] {
+        value_type = NATIVE.from_name("float32")
+    }
+    local const llvm string = NATIVE.llvm(value_type)
+    local const bits int64 = NATIVE.bits[value_type]
+    local const left Value = emit_expression(g, parser, arguments[0], value_type)
+    if name == "absolute" {
+        local const result string = g.temporary()
+        if NATIVE.floating[value_type] {
+            g.put("  " + result + " = call " + llvm + " @llvm.fabs.f" + bits + "(" + llvm + " " + left.operand + ")\n")
+        } else {
+            local const intrinsic string = overflow_intrinsic(NODE_SUBTRACT, value_type)
+            if intrinsic.length == 0 {
+                BACKEND.fail("absolute requires a signed integer")
+                return g.void_value()
+            }
+            local const inverted string = checked_integer_arithmetic(g, intrinsic, Value.new(operand: "0" value_type: value_type), left)
+            local const negative string = g.temporary()
+            g.put("  " + negative + " = icmp slt " + llvm + " " + left.operand + ", 0\n  " + result + " = select i1 " + negative + ", " + llvm + " " + inverted + ", " + llvm + " " + left.operand + "\n")
+        }
+        return Value.new(operand: result value_type: value_type)
+    }
+    if name == "minimum" or name == "maximum" {
+        local const right Value = emit_expression(g, parser, arguments[1], value_type)
+        local const comparison string = g.temporary()
+        local const minimum bool = name == "minimum"
+        local var operation string = ""
+        if NATIVE.floating[value_type] {
+            operation = pick(minimum, "fcmp olt", "fcmp ogt")
+        } else if NATIVE.signed[value_type] {
+            operation = pick(minimum, "icmp slt", "icmp sgt")
+        } else {
+            operation = pick(minimum, "icmp ult", "icmp ugt")
+        }
+        local const result string = g.temporary()
+        g.put("  " + comparison + " = " + operation + " " + llvm + " " + left.operand + ", " + right.operand + "\n  " + result + " = select i1 " + comparison + ", " + llvm + " " + left.operand + ", " + llvm + " " + right.operand + "\n")
+        return Value.new(operand: result value_type: value_type)
+    }
+    if name == "power" {
+        local const right Value = emit_expression(g, parser, arguments[1], value_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call " + llvm + " @llvm.pow.f" + bits + "(" + llvm + " " + left.operand + ", " + llvm + " " + right.operand + ")\n")
+        return Value.new(operand: result value_type: value_type)
+    }
+    if name == "square_root" {
+        local const invalid string = g.temporary()
+        local const error_label string = g.label("sqrt.error")
+        local const continue_label string = g.label("sqrt.continue")
+        g.put("  " + invalid + " = fcmp olt " + llvm + " " + left.operand + ", 0.0\n  br i1 " + invalid + ", label %" + error_label + ", label %" + continue_label + "\n" + error_label + ":\n  call void @sarlin_math_square_root_error()\n  unreachable\n" + continue_label + ":\n")
+    }
+    local var intrinsic string = "sqrt"
+    if name == "round" {
+        intrinsic = "round"
+    } else if name == "round_up" {
+        intrinsic = "ceil"
+    } else if name == "round_down" {
+        intrinsic = "floor"
+    }
+    local const result string = g.temporary()
+    g.put("  " + result + " = call " + llvm + " @llvm." + intrinsic + ".f" + bits + "(" + llvm + " " + left.operand + ")\n")
+    return Value.new(operand: result value_type: value_type)
+}
+
+## A descriptor of a type that JSON.parse reads into, defined with the function.
+func type_descriptor(g Generator, value_type int32) string {
+    local var key string = "null"
+    local var value string = "null"
+    local var fixed string = "0"
+    local var length int64 = 0
+    if NATIVE.is_dictionary(value_type) {
+        key = type_descriptor(g, NATIVE.dictionary_keys[value_type])
+        value = type_descriptor(g, NATIVE.dictionary_values[value_type])
+        if NATIVE.dictionary_lengths[value_type] >= 0 {
+            fixed = "1"
+            length = NATIVE.dictionary_lengths[value_type]
+        }
+    } else if NATIVE.is_array(value_type) {
+        value = type_descriptor(g, NATIVE.element(value_type))
+    }
+    local const name string = "@.type." + g.function_prefix + "." + g.next_type_descriptor
+    g.next_type_descriptor = g.next_type_descriptor + 1
+    local var padding string = ""
+    if targets_wasi() {
+        padding = ", i32 0"
+    }
+    g.literal_definitions.add(name + " = private constant %SarlinTypeDescriptor { i8 " + NATIVE.kind(value_type) + ", i64 " + NATIVE.storage_size(value_type) + ", i8 " + fixed + ", i64 " + length + ", ptr " + key + padding + ", ptr " + value + padding + " }\n")
+    return name
+}
+
+## A function of file, directory, path or system.
+func standard_library_call(g Generator, parser Parser, namespace string, name string, arguments int32[]) Value {
+    local const key string = namespace + "." + name
+    local var values Value[] = []
+    local var operands string[] = []
+    for parameter, position in library_parameters(key) {
+        local const wanted int32 = library_native(parameter)
+        local var value Value = emit_expression(g, parser, arguments[position], wanted)
+        if NATIVE.is_numeric(wanted) and value.value_type != wanted {
+            value = convert_numeric(g, value, wanted)
+        }
+        operands.add(NATIVE.llvm(wanted) + " " + value.operand)
+        values.add(value)
+    }
+    local const call string = "@sarlin_" + namespace + "_" + name + "(" + joined(operands, ", ") + ")"
+    local const result_name string = library_result(key)
+    local var result Value = g.void_value()
+    if result_name == "bool" {
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 " + call + "\n")
+        result = truncated_bool(g, raw)
+    } else if result_name.length > 0 {
+        local const result_type int32 = library_native(result_name)
+        local const operand string = g.temporary()
+        g.put("  " + operand + " = call " + NATIVE.llvm(result_type) + " " + call + "\n")
+        result = Value.new(operand: operand value_type: result_type)
+    } else {
+        g.put("  call void " + call + "\n")
+    }
+    for value in values {
+        g.release_value(value)
+    }
+    return result
+}
+
+## The functions of JSON and CSV.
+func serialization_call(g Generator, parser Parser, namespace string, name string, arguments int32[], expected int32) Value {
+    local const string_type int32 = NATIVE.from_name("string")
+    local const rows_type int32 = NATIVE.with_depth(string_type, 2)
+    if namespace == "CSV" and name == "parse" {
+        local const text Value = emit_expression(g, parser, arguments[0], string_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_csv_parse(ptr " + text.operand + ")\n")
+        g.release_value(text)
+        return Value.new(operand: result value_type: rows_type)
+    }
+    if namespace == "CSV" and name == "stringify" {
+        local const rows Value = emit_expression(g, parser, arguments[0], rows_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_csv_stringify(ptr " + rows.operand + ")\n")
+        g.release_value(rows)
+        return Value.new(operand: result value_type: string_type)
+    }
+    if namespace == "JSON" and name == "stringify" {
+        local const value Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
+        local const address string = stack_slot(g, value)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_json_stringify(ptr " + address + ", i8 " + NATIVE.kind(value.value_type) + ")\n")
+        g.release_value(value)
+        return Value.new(operand: result value_type: string_type)
+    }
+    if namespace == "JSON" and name == "parse" {
+        if expected == NO_NATIVE {
+            BACKEND.fail("JSON.parse requires a native destination type")
+            return g.void_value()
+        }
+        local const text Value = emit_expression(g, parser, arguments[0], string_type)
+        local const descriptor string = type_descriptor(g, expected)
+        local const address string = g.temporary()
+        g.allocate("  " + address + " = alloca " + NATIVE.llvm(expected) + "\n")
+        g.put("  call void @sarlin_json_parse(ptr " + text.operand + ", ptr " + descriptor + ", ptr " + address + ")\n")
+        g.release_value(text)
+        return loaded_value(g, address, expected)
+    }
+    BACKEND.fail("internal compiler error: typed " + namespace + " function '" + name + "' has no LLVM implementation")
+    return g.void_value()
+}
+
+func time_static_call(g Generator, parser Parser, name string, arguments int32[]) Value {
+    if name == "get_local" {
+        local const format Value = emit_expression(g, parser, arguments[0], NATIVE.from_name("string"))
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_time_get_local(ptr " + format.operand + ")\n")
+        g.release_value(format)
+        return Value.new(operand: result value_type: NATIVE.from_name("string"))
+    }
+    local const duration Value = emit_expression(g, parser, arguments[0], NATIVE.from_name("uint64"))
+    local const result string = g.temporary()
+    g.put("  " + result + " = call ptr @sarlin_time_" + name + "(i64 " + duration.operand + ")\n")
+    return Value.new(operand: result value_type: NATIVE.from_name("Time"))
+}
+
+func network_static_call(g Generator, parser Parser, name string, arguments int32[]) Value {
+    local const port_type int32 = NATIVE.from_name("int32")
+    local const result string = g.temporary()
+    if name == "connect" {
+        local const host Value = emit_expression(g, parser, arguments[0], NATIVE.from_name("string"))
+        local const port Value = emit_expression(g, parser, arguments[1], port_type)
+        g.put("  " + result + " = call ptr @sarlin_network_connect(ptr " + host.operand + ", i32 " + port.operand + ")\n")
+        g.release_value(host)
+        return Value.new(operand: result value_type: NATIVE.from_name("Connection"))
+    }
+    local const port Value = emit_expression(g, parser, arguments[0], port_type)
+    g.put("  " + result + " = call ptr @sarlin_network_listen(i32 " + port.operand + ")\n")
+    return Value.new(operand: result value_type: NATIVE.from_name("Server"))
+}
+
+func network_method_call(g Generator, parser Parser, name string, arguments int32[], object Value) Value {
+    g.require_object(object, 2, name)
+    local var owner string = "connection"
+    if NATIVE.objects[object.value_type] == "Server" {
+        owner = "server"
+    }
+    local var result Value = g.void_value()
+    if name == "send" {
+        local const text Value = emit_expression(g, parser, arguments[0], NATIVE.from_name("string"))
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_connection_send(ptr " + object.operand + ", ptr " + text.operand + ")\n")
+        g.release_value(text)
+        result = truncated_bool(g, raw)
+    } else if name == "receive" or name == "accept" {
+        local const operand string = g.temporary()
+        g.put("  " + operand + " = call ptr @sarlin_" + owner + "_" + name + "(ptr " + object.operand + ")\n")
+        result = Value.new(operand: operand value_type: NATIVE.from_name(pick(name == "receive", "string", "Connection")))
+    } else {
+        g.put("  call void @sarlin_" + owner + "_" + name + "(ptr " + object.operand + ")\n")
+    }
+    g.release_value(object)
+    return result
+}

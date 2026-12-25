@@ -1,0 +1,30 @@
+#### Naive triple loop multiply, deliberately cache hostile on the right operand.
+
+func multiplied(left Matrix, right Matrix) Matrix {
+    local var result Matrix = blank(left.size)
+    local var row int64 = 0
+    local var column int64 = 0
+    local var step int64 = 0
+    local var total int64 = 0
+
+    while row < left.size {
+        column = 0
+
+        while column < right.size {
+            total = 0
+            step = 0
+
+            while step < left.size {
+                total = total + left.cells[row][step] * right.cells[step][column]
+                step = step + 1
+            }
+
+            result.cells[row][column] = total
+            column = column + 1
+        }
+
+        row = row + 1
+    }
+
+    return result
+}

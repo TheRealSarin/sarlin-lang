@@ -1,0 +1,11 @@
+test: tags_field_and_element_accesses_for_alias_analysis
+check: ok
+section: define i32 @main
+ir: store double
+ir: , !tbaa !22
+ir: store i64 2
+ir: , !tbaa !21
+ir: load i64, ptr
+ir: , !tbaa !24
+ir: , !nonnull !1, !tbaa !25
+no-line: .addr & !tbaa

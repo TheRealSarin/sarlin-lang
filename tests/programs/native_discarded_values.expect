@@ -1,0 +1,8 @@
+test: discarded_statement_values_are_released
+build: ok
+exit: 0
+stdout:
+|hello
+|[1, 2, 3]
+|["a": 1]
+|1

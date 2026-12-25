@@ -1,0 +1,10 @@
+#### Unary minus is rejected on bool, string and collection operands.
+
+func main() {
+    local var flag bool = true
+    local var name string = "Ada"
+    local var values int32[] = [1, 2]
+    print(-flag)
+    print(-name)
+    print(-values)
+}

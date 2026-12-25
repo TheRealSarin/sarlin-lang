@@ -1,0 +1,3 @@
+test: rejects_resizing_fixed_and_read_only_arrays
+check: fails
+first: cannot change read-only collection 'values'

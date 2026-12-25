@@ -1,0 +1,191 @@
+#### tests/transcripts: commands and everything they write, compared as a whole.
+####
+#### '# text' is a comment. 'write <file>' makes a file of the '> ' lines after it, and
+#### 'write-open <file>' one without a last line end. '$ <arguments>' runs the compiler and
+#### '% <program>' a program it built; their output follows as '| ' lines, their errors as
+#### '! ' lines and their exit code as '= '. '$- <arguments>' leaves the errors out, for
+#### those clang words differently in each version. 'object <source> <object>' compiles C,
+#### 'packages' fills a Nook, 'cache <name>' starts a cache of native objects, 'show <file>'
+#### and 'objects' write a file or the number of cached objects as '| ' lines.
+#### The test's own paths are written as {folder} and {sarlin}, and process ids as {id}.
+
+func run_transcript_test(setting Setting, name string, results Results) {
+    results.begin("transcript " + name)
+    if on_windows() {
+        return
+    }
+    local const path string = join_path(join_path(setting.tests, "transcripts"), name + ".txt")
+    local const lines string[] = lines_of(file.read(path))
+    local var fixture Fixture = new_fixture(setting)
+    local var cache string = ""
+    local var packages bool = false
+    local var found string[] = []
+    local var index int64 = 0
+    while index < lines.length {
+        local const line string = lines[index]
+        index = index + 1
+        if line.starts_with("| ") or line.starts_with("! ") or line.starts_with("= ") or line == "|" or line == "!" {
+            continue
+        }
+        found.add(line)
+        if line.starts_with("write ") or line.starts_with("write-open ") {
+            local var text string[] = []
+            while index < lines.length and lines[index].starts_with(">") {
+                text.add(after_prefix(lines[index], "> "))
+                found.add(lines[index])
+                index = index + 1
+            }
+            local var body string = join_lines(text)
+            if line.starts_with("write-open ") {
+                body = slice(body, 0, body.length - 1)
+            }
+            write_file(fixture.folder(line.split(" ")[1]), body)
+        } else if line == "$" or line.starts_with("$ ") or line.starts_with("$- ") {
+            local const marker string = line.split(" ")[0] + " "
+            local const arguments string[] = split_arguments(after_prefix(line, marker))
+            local var output Output = Output.new()
+            if packages {
+                output = fixture.sarlin_in(fixture.workspace.root, arguments)
+            } else {
+                output = fixture.workspace.capture(Command.new(program: setting.compiler arguments: arguments.duplicate() folder: fixture.workspace.root variables: ["SARLIN_NATIVE_CACHE", fixture.folder("native-" + cache)]))
+            }
+            describe(setting, fixture, output, marker == "$ ", found)
+        } else if line.starts_with("% ") {
+            local const output Output = fixture.workspace.capture(Command.new(program: "./" + after_prefix(line, "% ") folder: fixture.workspace.root))
+            describe(setting, fixture, output, true, found)
+        } else if line.starts_with("object ") {
+            local const words string[] = line.split(" ")
+            ensure_parent(fixture.folder(words[2]))
+            fixture.workspace.capture(Command.new(program: "clang" arguments: ["-c", words[1], "-o", words[2]] folder: fixture.workspace.root))
+        } else if line == "packages" {
+            packages = true
+            fill_transcript_nook(fixture)
+        } else if line.starts_with("cache ") {
+            cache = after_prefix(line, "cache ")
+        } else if line == "objects" {
+            found.add("| " + object_names(fixture.folder("native-" + cache)).length)
+        } else if line.starts_with("show ") {
+            for shown in lines_of(read_file(fixture.folder(after_prefix(line, "show ")))) {
+                found.add(marked("|", normal(setting, fixture, shown)))
+            }
+        } else if not line.starts_with("#") and line.length > 0 {
+            results.fail("unknown line: " + line)
+        }
+    }
+    if setting.record {
+        file.write(path, join_lines(found))
+        return
+    }
+    local var at int64 = 0
+    while at < lines.length or at < found.length {
+        local var expected string = "the end"
+        local var actual string = "the end"
+        if at < lines.length {
+            expected = lines[at]
+        }
+        if at < found.length {
+            actual = found[at]
+        }
+        if expected != actual {
+            results.fail("line " + (at + 1) + " expected\n" + expected + "\nbut found\n" + actual)
+            return
+        }
+        at = at + 1
+    }
+}
+
+func marked(mark string, line string) string {
+    if line.length == 0 {
+        return mark
+    }
+    return mark + " " + line
+}
+
+func describe(setting Setting, fixture Fixture, output Output, errors bool, found string[]) {
+    for line in lines_of(output.out) {
+        found.add(marked("|", normal(setting, fixture, line)))
+    }
+    if errors {
+        for line in lines_of(output.err) {
+            found.add(marked("!", normal(setting, fixture, line)))
+        }
+    }
+    found.add("= " + output.code)
+}
+
+## A line without what changes from run to run.
+func normal(setting Setting, fixture Fixture, line string) string {
+    # The help calls the compiler by the name of its file.
+    local const names string[] = setting.compiler.replace("\\", "/").split("/")
+    local const called string = names[names.length - 1]
+    local var text string = line.replace(fixture.workspace.root, "{folder}").replace(setting.compiler, "{sarlin}").replace(setting.version, "{version}")
+    local const places string[] = ["usage: ", "       ", "shorthand for '"]
+    for before in places {
+        text = text.replace(before + called + " ", before + "{sarlin} ")
+    }
+    if not text.contains("sarlin-") and not text.contains(".fetch-") {
+        return text
+    }
+    local const bytes uint8[] = text.to_bytes()
+    local var out uint8[] = []
+    local var index int64 = 0
+    while index < bytes.length {
+        # Digits between "-" and "." or "-" are a process id in a temporary file's name.
+        local var end int64 = index
+        while end < bytes.length and bytes[end] >= 48 and bytes[end] <= 57 {
+            end = end + 1
+        }
+        if end > index and index > 0 and bytes[index - 1] == 45 and end < bytes.length and (bytes[end] == 46 or bytes[end] == 45) {
+            for byte in "{id}".to_bytes() {
+                out.add(byte)
+            }
+            index = end
+        } else {
+            out.add(bytes[index])
+            index = index + 1
+        }
+    }
+    return out.to_text()
+}
+
+## Arguments separated by spaces; double quotes keep spaces inside one.
+func split_arguments(line string) string[] {
+    local var arguments string[] = []
+    local var current uint8[] = []
+    local var inside bool = false
+    local var started bool = false
+    for byte in line.to_bytes() {
+        if byte == 34 {
+            inside = not inside
+            started = true
+        } else if byte == 32 and not inside {
+            if started {
+                arguments.add(current.to_text())
+            }
+            current = []
+            started = false
+        } else {
+            current.add(byte)
+            started = true
+        }
+    }
+    if started {
+        arguments.add(current.to_text())
+    }
+    return arguments
+}
+
+func fill_transcript_nook(fixture Fixture) {
+    publish(fixture, "acras", "0.1.0", "class Player {\n    var name string = \"Unknown\"\n}\n", "")
+    publish(fixture, "acras", "0.2.0", "class Player {\n    var name string = \"Unknown\"\n    var score int32 = 0\n}\n", "")
+    publish(fixture, "lumen", "1.0.0", "func shine() int32 {\n    return 7\n}\n", "require: acras 0.2.0\n")
+    publish(fixture, "clash", "1.0.0", "class Player {\n}\nfunc main() {\n}\n", "")
+    local const escape uint8[] = [27]
+    fixture.catalogue("nook-catalogue 1\nacras\tMIT\tPlayers and " + escape.to_text() + "[31mscores\nlumen\t-\tLight\tand more\n")
+}
+
+func publish(fixture Fixture, name string, version string, body string, extra string) {
+    local const hash string = fixture.release(name, version, ["sarlin.project", "name: " + name + "\nentry: source/main.sar\nlanguage: 1\n" + extra, "source/main.sar", body], false)
+    fixture.entries.add(name + " " + version + " https://github.com/owner/" + name + " " + hash)
+    fixture.write_index()
+}

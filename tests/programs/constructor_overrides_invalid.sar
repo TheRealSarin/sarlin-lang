@@ -1,0 +1,13 @@
+class Player {
+    var name string = "Unknown"
+    var health int32 = 100
+}
+
+func main() {
+    local var player Player = Player.new(
+        name: "Bob"
+        name: "Alice"
+        missing: 10
+        health: "full"
+    )
+}

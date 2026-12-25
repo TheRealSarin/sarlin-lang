@@ -1,0 +1,2 @@
+test: checks_named_constructor_overrides
+check: ok

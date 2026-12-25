@@ -1,0 +1,19 @@
+#### Network values reject misuse at compile time.
+
+func main() {
+    local var server Server = Network.listen(0)
+    local var link Connection = Network.connect("127.0.0.1", 80)
+    server.send("text")
+    link.accept()
+    link.port = 5
+    server.port = 5
+    link.missing()
+    print(link)
+    print(server)
+    local var swapped Connection = server
+    local var number int32 = Network.listen(0)
+    local var text string = null
+    local var encoded string = JSON.stringify(link)
+    Network.connect("host")
+    Network.shutdown()
+}

@@ -1,0 +1,1 @@
+func main() { local var timer Time = Time.countdown(10) print(timer) }

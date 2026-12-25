@@ -1,0 +1,11 @@
+test: emits_string_standard_methods
+check: ok
+ir: @sarlin_string_length
+ir: @sarlin_string_contains
+ir: @sarlin_string_starts_with
+ir: @sarlin_string_ends_with
+ir: @sarlin_string_to_upper
+ir: @sarlin_string_to_lower
+ir: @sarlin_string_trim
+ir: @sarlin_string_replace
+ir: @sarlin_string_split

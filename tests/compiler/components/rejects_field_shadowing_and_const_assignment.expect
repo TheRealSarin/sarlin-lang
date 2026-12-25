@@ -1,0 +1,4 @@
+test: rejects_field_shadowing_and_const_assignment
+check: fails
+message: name 'minimum' is already declared in an outer scope
+message: cannot assign to constant 'minimum'

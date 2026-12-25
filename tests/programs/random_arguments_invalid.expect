@@ -1,0 +1,4 @@
+test: random_rejects_invalid_use
+build: fails
+error: function 'random_int8' expects 0 or 2 argument(s), but 1 were provided
+error: function 'random_seed' expects 1 argument(s), but 0 were provided

@@ -1,0 +1,4 @@
+test: write_sends_exact_text_and_bytes_without_a_newline
+build: ok
+exit: 0
+stdout-bytes: 97 98 newline 108 105 110 101 newline 0 1 255 0 10 195 169 226 156 147 newline

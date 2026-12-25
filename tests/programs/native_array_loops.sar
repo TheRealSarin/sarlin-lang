@@ -1,0 +1,24 @@
+func main() {
+    local var numbers int32[] = [10, 20, 30, 40]
+
+    for number in numbers {
+        print(number)
+    }
+
+    for number, position in numbers {
+        if position == 1 {
+            continue
+        }
+        numbers[position] = number * 2
+        if position == 2 {
+            break
+        }
+    }
+
+    print(numbers)
+
+    local var names string[] = ["Bob", "Alice"]
+    for name, position in names {
+        print("Name " + position + ": " + name)
+    }
+}

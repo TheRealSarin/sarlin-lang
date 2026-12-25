@@ -1,0 +1,125 @@
+#### Running programs: each command gets a folder and variables of its own, so tests can run
+#### at the same time.
+
+func quoted(text string) string {
+    if on_windows() {
+        return "\"" + text.replace("\"", "\\\"") + "\""
+    }
+    return "'" + text.replace("'", "'\\''") + "'"
+}
+
+func ensure_folder(path string) {
+    if not directory.exists(path) {
+        if on_windows() {
+            system.run("mkdir " + quoted(path) + " > NUL 2>&1")
+        } else {
+            directory.ensure(path)
+        }
+    }
+}
+
+func ensure_parent(place string) {
+    ensure_folder(path.parent(place.replace("\\", "/")))
+}
+
+func write_file(path string, text string) {
+    ensure_parent(path)
+    file.write_bytes(path, text.to_bytes())
+}
+
+func read_file(path string) string {
+    if not file.exists(path) {
+        return "<no file " + path + ">"
+    }
+    return readable(file.read_bytes(path))
+}
+
+func remove_folder(path string) {
+    if on_windows() {
+        system.run("rmdir /s /q " + quoted(path) + " > NUL 2>&1")
+    } else {
+        system.run("rm -rf " + quoted(path))
+    }
+}
+
+func copy_folder(source string, target string) {
+    ensure_folder(target)
+    for name in directory.list(source) {
+        local const item string = join_path(source, name)
+        if directory.exists(item) {
+            if name != "output" and name != ".git" {
+                copy_folder(item, join_path(target, name))
+            }
+        } else {
+            file.write_bytes(join_path(target, name), file.read_bytes(item))
+        }
+    }
+}
+
+## A program to run. Variables come in pairs, a name and then its value.
+class Command {
+    var program string = ""
+    var arguments string[] = []
+    var folder string = ""
+    var variables string[] = []
+    var removed string[] = []
+}
+
+class Output {
+    var code int32 = 0
+    var bytes uint8[] = []
+    var out string = ""
+    var err string = ""
+}
+
+## The temporary folder of one test, and the commands run in it.
+class Workspace {
+    var root string = ""
+    var captures string = ""
+    var count int64 = 0
+
+    func folder(name string) string {
+        return join_path(root, name)
+    }
+
+    func capture(command Command) Output {
+        count = count + 1
+        local const out_path string = join_path(captures, "" + count + ".out")
+        local const err_path string = join_path(captures, "" + count + ".err")
+        local var output Output = Output.new()
+        output.code = system.run(command_line(command) + " > " + quoted(out_path) + " 2> " + quoted(err_path))
+        output.bytes = file.read_bytes(out_path)
+        output.out = readable(output.bytes).replace("\r\n", "\n")
+        output.err = readable(file.read_bytes(err_path)).replace("\r\n", "\n")
+        return output
+    }
+}
+
+func command_line(command Command) string {
+    local var line TextBuilder = TextBuilder.new()
+    if on_windows() {
+        line.add("cd /d " + quoted(command.folder) + " && ")
+        for name in command.removed {
+            line.add("set \"" + name + "=\"&& ")
+        }
+    } else {
+        line.add("cd " + quoted(command.folder) + " && env")
+        for name in command.removed {
+            line.add(" -u " + name)
+        }
+    }
+    local var index int64 = 0
+    while index < command.variables.length {
+        if on_windows() {
+            line.add("set \"" + command.variables[index] + "=" + command.variables[index + 1] + "\"&& ")
+        } else {
+            line.add(" " + command.variables[index] + "=" + quoted(command.variables[index + 1]))
+        }
+        index = index + 2
+    }
+    line.add(" " + quoted(command.program))
+    for argument in command.arguments {
+        line.add(" " + quoted(argument))
+    }
+    return line.build()
+}

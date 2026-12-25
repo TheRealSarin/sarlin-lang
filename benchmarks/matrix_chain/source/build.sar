@@ -1,0 +1,42 @@
+#### Matrix construction kept at file scope so a Matrix can name its own type.
+
+func blank(count int64) Matrix {
+    local var result Matrix = Matrix.new(size: count)
+    local var row int64 = 0
+    local var column int64 = 0
+    local var line int64[] = []
+
+    while row < count {
+        line = []
+        column = 0
+
+        while column < count {
+            line.add(0)
+            column = column + 1
+        }
+
+        result.cells.add(line)
+        row = row + 1
+    }
+
+    return result
+}
+
+func filled(count int64, scale int64, offset int64) Matrix {
+    local var result Matrix = blank(count)
+    local var row int64 = 0
+    local var column int64 = 0
+
+    while row < count {
+        column = 0
+
+        while column < count {
+            result.cells[row][column] = (row * scale + column * offset) % 100
+            column = column + 1
+        }
+
+        row = row + 1
+    }
+
+    return result
+}

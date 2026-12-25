@@ -1,0 +1,53 @@
+#### Sarlin arrays and dictionaries benchmark.
+
+func update_count(counts dictionary[string, int64], name string) {
+    counts[name] = counts[name] + 1
+}
+
+func workload(rounds int64) int64 {
+    local var weights int64[] = [3, 7, 11, 17, 23, 31, 43, 59]
+    local var counts dictionary[string, int64] = [
+        "high": 0
+        "low": 0
+        "even_position": 0
+        "odd_position": 0
+    ]
+    local var round int64 = 0
+    local var state int64 = 17
+    local var checksum int64 = 0
+    local var position int64 = 0
+
+    while round < rounds {
+        position = 0
+
+        for weight in weights {
+            state = state + weight * (position + 1)
+
+            if state > 1000000 {
+                state = state / 3
+                update_count(counts, "high")
+            } else {
+                state = state + 7
+                update_count(counts, "low")
+            }
+
+            if position / 2 * 2 == position {
+                update_count(counts, "even_position")
+            } else {
+                update_count(counts, "odd_position")
+            }
+
+            checksum = checksum + state
+            position = position + 1
+        }
+
+        round = round + 1
+    }
+
+    print("high=" + counts["high"] + " low=" + counts["low"] + " even_position=" + counts["even_position"] + " odd_position=" + counts["odd_position"])
+    return checksum
+}
+
+func main() {
+    print(workload(7500000))
+}

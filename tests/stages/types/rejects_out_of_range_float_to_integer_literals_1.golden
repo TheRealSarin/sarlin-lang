@@ -1,0 +1,1 @@
+error 1:38:37-1:43:42 numeric literal '500.5' does not fit in 'int8'. int8 Range is -128 -> 127

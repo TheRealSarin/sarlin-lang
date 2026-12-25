@@ -1,0 +1,8 @@
+#### Tests native local storage, arithmetic, assignment, and printing.
+
+func main() {
+    local var health int32 = 100
+    local var damage int32 = 25
+    health = health - damage
+    print(health)
+}

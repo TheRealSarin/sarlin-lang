@@ -1,0 +1,12 @@
+test: assignments_evaluate_values_before_releasing_destinations
+build: ok
+exit: 0
+stdout:
+|abc
+|a
+|hello!
+|shared value
+|inner
+|hello!
+|["a!", "b", "added"]
+|[["a"], ["b"]]

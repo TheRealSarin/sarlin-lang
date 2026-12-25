@@ -1,0 +1,249 @@
+## What differs between the platforms the compiler runs on: which platform and machine
+## it is, how commands are written for the shell, where the home, temporary and null
+## files are and how paths are separated, and which system programs are built for.
+
+var CURRENT_PLATFORM string = system.platform()
+var CURRENT_MACHINE string = system.architecture()
+var RUNS_ON_WINDOWS bool = CURRENT_PLATFORM == "windows"
+
+## "linux", "macos", "windows" or "wasi".
+func current_platform() string {
+    return CURRENT_PLATFORM
+}
+
+func is_windows() bool {
+    return RUNS_ON_WINDOWS
+}
+
+## "x86_64", "aarch64" or "wasm32".
+func machine_name() string {
+    return CURRENT_MACHINE
+}
+
+## Where output that is not wanted goes.
+func null_device() string {
+    if is_windows() {
+        return "NUL"
+    }
+    return "/dev/null"
+}
+
+## The variable that names the user's home folder.
+func home_variable() string {
+    if is_windows() {
+        return "USERPROFILE"
+    }
+    return "HOME"
+}
+
+## What an executable's file name ends with.
+func executable_suffix() string {
+    if is_windows() {
+        return ".exe"
+    }
+    return ""
+}
+
+## The character between the folders of PATH.
+func path_list_separator() string {
+    if is_windows() {
+        return ";"
+    }
+    return ":"
+}
+
+## The character a path is joined with.
+func path_separator() string {
+    if is_windows() {
+        return "\\"
+    }
+    return "/"
+}
+
+## Whether a byte separates the parts of a path: '/', and on Windows also '\'.
+func is_path_separator(byte int64) bool {
+    return byte == 47 or (byte == 92 and is_windows())
+}
+
+## Removes a temporary file the compiler made. On Windows a virus scanner can still
+## hold a file just written, so removal is tried again for a moment; a file that still
+## cannot go is left in the temporary folder rather than stopping the compiler.
+func remove_temporary(path string) {
+    if not is_windows() {
+        if file.exists(path) {
+            file.remove(path)
+        }
+        return
+    }
+    local var attempt int64 = 0
+    while file.exists(path) and attempt < 20 {
+        if attempt > 0 {
+            system.sleep(50)
+        }
+        system.run("del /f /q " + shell_quoted(path) + " > NUL 2>&1")
+        attempt = attempt + 1
+    }
+}
+
+## A text quoted as one argument for the shell: in single quotes for a POSIX shell, and
+## in double quotes, as Windows programs read their command line, on Windows.
+func shell_quoted(text string) string {
+    if not is_windows() {
+        return "'" + text.replace("'", "'\\''") + "'"
+    }
+    local var quoted uint8[] = [34]
+    local var backslashes int64 = 0
+    for byte in text.to_bytes() {
+        if byte == 92 {
+            backslashes = backslashes + 1
+            continue
+        }
+        if byte == 34 {
+            # Backslashes before a quote are doubled, and the quote escaped.
+            backslashes = backslashes * 2 + 1
+        }
+        while backslashes > 0 {
+            quoted.add(92)
+            backslashes = backslashes - 1
+        }
+        quoted.add(byte)
+    }
+    # Backslashes before the closing quote are doubled so they do not escape it.
+    backslashes = backslashes * 2
+    while backslashes > 0 {
+        quoted.add(92)
+        backslashes = backslashes - 1
+    }
+    quoted.add(34)
+    return quoted.to_text()
+}
+
+## The system programs are built for: "" for the one the compiler runs on, or
+## "wasm32-wasi" when SARLIN_TARGET asks for WebAssembly with WASI. A compiler that runs
+## on WASI builds for WASI unless told otherwise. Everything else in this file describes
+## the system the compiler runs on; this names the one it builds for.
+func build_target() string {
+    local const requested string = system.environment("SARLIN_TARGET")
+    if requested.length == 0 and CURRENT_PLATFORM == "wasi" {
+        return "wasm32-wasi"
+    }
+    return requested
+}
+
+## 0 until the target is first asked for, then 1 for WASI and 2 for anything else.
+var TARGET_STATE int8 = 0
+
+## Whether programs are built for WebAssembly with WASI. The backend asks for every value
+## it stores, so the answer is kept after the first time.
+func targets_wasi() bool {
+    if TARGET_STATE == 0 {
+        if build_target() == "wasm32-wasi" {
+            TARGET_STATE = 1
+        } else {
+            TARGET_STATE = 2
+        }
+    }
+    return TARGET_STATE == 1
+}
+
+## The bytes in a pointer on the target: 8 on the 64-bit systems the compiler is released
+## for, and 4 on WebAssembly.
+func target_pointer_bytes() int64 {
+    if targets_wasi() {
+        return 4
+    }
+    return 8
+}
+
+## The clang arguments that build for the target, or none for the system the compiler
+## runs on. SARLIN_WASI_SYSROOT names the WASI headers and libraries, and
+## SARLIN_WASI_RESOURCES the clang resource folder with the WebAssembly builtins, for a
+## clang that does not have them itself.
+func target_clang_arguments() string[] {
+    local var arguments string[] = []
+    if not targets_wasi() {
+        if crosses_systems() {
+            arguments.add("--target=" + target_triple())
+        }
+        return arguments
+    }
+    arguments.add("--target=wasm32-wasip1")
+    local const sysroot string = system.environment("SARLIN_WASI_SYSROOT")
+    if sysroot.length > 0 {
+        arguments.add("--sysroot=" + sysroot)
+    }
+    local const resources string = system.environment("SARLIN_WASI_RESOURCES")
+    if resources.length > 0 {
+        arguments.add("-resource-dir=" + resources)
+    }
+    return arguments
+}
+
+## The same arguments, each quoted for the shell after a space.
+func target_clang_flags() string {
+    local var flags string = ""
+    for argument in target_clang_arguments() {
+        flags = flags + " " + shell_quoted(argument)
+    }
+    return flags
+}
+
+## Whether a program can be found in the folders of PATH.
+func command_exists(program string) bool {
+    if is_windows() {
+        return system.run("where " + program + " > NUL 2>&1") == 0
+    }
+    return system.run("command -v " + program + " > /dev/null 2>&1") == 0
+}
+
+## The systems programs can be built for, as SARLIN_TARGET names them.
+var BUILD_TARGETS string[] = ["linux-x86_64", "linux-aarch64", "macos-x86_64", "macos-aarch64", "windows-x86_64", "windows-aarch64", "wasm32-wasi"]
+var BUILD_TRIPLES string[] = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "x86_64-apple-macosx11.0.0", "arm64-apple-macosx11.0.0", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "wasm32-wasip1"]
+
+var TARGET_SYSTEM string = ""
+var TARGET_MACHINE string = ""
+
+func find_target() {
+    TARGET_SYSTEM = current_platform()
+    TARGET_MACHINE = machine_name()
+    if targets_wasi() {
+        TARGET_SYSTEM = "wasi"
+        TARGET_MACHINE = "wasm32"
+    } else if build_target().length > 0 {
+        local const parts string[] = build_target().split("-")
+        TARGET_SYSTEM = parts[0]
+        TARGET_MACHINE = parts[parts.length - 1]
+    }
+}
+
+## The system programs are built for: "linux", "macos", "windows" or "wasi".
+func target_system() string {
+    if TARGET_SYSTEM.length == 0 {
+        find_target()
+    }
+    return TARGET_SYSTEM
+}
+
+## The machine programs are built for: "x86_64", "aarch64" or "wasm32".
+func target_machine() string {
+    if TARGET_SYSTEM.length == 0 {
+        find_target()
+    }
+    return TARGET_MACHINE
+}
+
+## Whether programs are built for another system than the one the compiler runs on.
+func crosses_systems() bool {
+    return target_system() != current_platform() or target_machine() != machine_name()
+}
+
+## The name LLVM has for the target.
+func target_triple() string {
+    local const name string = target_system() + "-" + target_machine()
+    for known, index in BUILD_TARGETS {
+        if known == name {
+            return BUILD_TRIPLES[index]
+        }
+    }
+    return BUILD_TRIPLES[BUILD_TRIPLES.length - 1]
+}

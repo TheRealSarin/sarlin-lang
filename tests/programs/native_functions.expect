@@ -1,0 +1,5 @@
+test: program_native_functions
+build: ok
+exit: 0
+stdout:
+|42

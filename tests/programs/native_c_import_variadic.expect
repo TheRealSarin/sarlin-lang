@@ -1,0 +1,12 @@
+test: imported_c_variadic_functions_take_extra_arguments
+build: ok
+exit: 0
+stdout:
+|42
+|0
+|1.500000
+|0.500000
+|9
+|Sarlin has 3 lives and 99.5% health, ready=1
+|16
+|52

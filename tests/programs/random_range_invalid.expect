@@ -1,0 +1,5 @@
+test: reversed_random_range_stops_the_program
+build: ok
+exit: 1
+error: the lower bound of a random range is greater than its upper bound
+stdout:

@@ -1,0 +1,5 @@
+test: emits_signed_unsigned_and_float_modulo
+check: ok
+ir: srem i32
+ir: urem i16
+ir: frem float

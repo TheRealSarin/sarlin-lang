@@ -1,0 +1,1 @@
+func main() { emit (1) }

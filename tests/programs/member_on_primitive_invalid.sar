@@ -1,0 +1,10 @@
+func main() {
+    local var number int32 = 5
+    local var ratio float64 = 1.5
+    local var byte uint8 = 3
+    local var flag bool = true
+    print(number.foo())
+    print(ratio.length)
+    byte.value = 4
+    print(flag.flip())
+}

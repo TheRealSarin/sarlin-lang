@@ -1,0 +1,1 @@
+func divide(value int64, divisor int64) int64 { return value / divisor } func modulo(value int64, divisor int64) int64 { return value % divisor } func main() { print(divide(10, 2)) print(modulo(10, 3)) }

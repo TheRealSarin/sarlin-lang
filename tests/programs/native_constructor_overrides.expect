@@ -1,0 +1,10 @@
+test: program_native_constructor_overrides
+build: ok
+exit: 0
+stdout:
+|Bob
+|250
+|80
+|10
+|Unknown
+|100

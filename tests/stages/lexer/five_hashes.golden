@@ -1,0 +1,9 @@
+1:1:0 1:22:21 FileComment #   five hashes
+2:1:22 2:7:28 FileComment ##
+3:1:29 3:5:33 Func
+3:6:34 3:10:38 Identifier main
+3:10:38 3:11:39 LeftParen
+3:11:39 3:12:40 RightParen
+3:13:41 3:14:42 LeftBrace
+3:14:42 3:15:43 RightBrace
+4:1:44 4:1:44 EndOfFile

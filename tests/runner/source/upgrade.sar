@@ -1,0 +1,285 @@
+#### sarlin upgrade, against a small web server on this machine that stands in for the
+#### releases page. These tests need a POSIX system.
+
+func upgrade_tests() string[] {
+    return ["upgrades_the_installed_binary", "replaces_the_target_of_a_symlinked_installation", "check_reports_without_changing_anything", "a_bad_checksum_changes_nothing", "an_archive_with_a_traversal_member_is_rejected", "a_binary_reporting_the_wrong_version_is_not_installed", "an_archive_without_the_binary_is_rejected", "reports_when_already_up_to_date", "reports_when_newer_than_the_latest_release", "rejects_unknown_options_and_unreadable_tags", "a_read_only_install_directory_keeps_a_saved_copy"]
+}
+
+func new_release_program() string {
+    return "#!/bin/sh\necho 'sarlin 9.9.9'\n"
+}
+
+func asset_name() string {
+    return "sarlin-" + system.platform() + "-" + system.architecture() + ".tar.gz"
+}
+
+## A number in octal with zeros before it.
+func octal(value int64, digits int64) string {
+    local var text string = ""
+    local var rest int64 = value
+    while text.length < digits {
+        text = "" + rest % 8 + text
+        rest = rest / 8
+    }
+    return text
+}
+
+func put_text(bytes uint8[], at int64, text string) {
+    for byte, index in text.to_bytes() {
+        bytes[at + index] = byte
+    }
+}
+
+## A tar archive of files, given as a name and then a text. The archive is written byte by
+## byte because tar programs refuse to store a name such as ../evil as it is.
+func tar_archive(entries string[]) string {
+    local var archive uint8[] = []
+    local var index int64 = 0
+    while index < entries.length {
+        local const data uint8[] = entries[index + 1].to_bytes()
+        local var header uint8[] = []
+        while header.length < 512 {
+            header.add(0)
+        }
+        put_text(header, 0, entries[index])
+        put_text(header, 100, "0000755")
+        put_text(header, 108, "0000000")
+        put_text(header, 116, "0000000")
+        put_text(header, 124, octal(data.length, 11))
+        put_text(header, 136, "00000000000")
+        put_text(header, 148, "        0")
+        put_text(header, 257, "ustar")
+        put_text(header, 263, "00")
+        local var sum int64 = 0
+        for byte in header {
+            sum = sum + byte
+        }
+        put_text(header, 148, octal(sum, 6))
+        header[154] = 0
+        for byte in header {
+            archive.add(byte)
+        }
+        for byte in data {
+            archive.add(byte)
+        }
+        while archive.length % 512 != 0 {
+            archive.add(0)
+        }
+        index = index + 2
+    }
+    local var blank int64 = 0
+    while blank < 1024 {
+        archive.add(0)
+        blank = blank + 1
+    }
+    return archive.to_text()
+}
+
+## Answers requests until one asks for /stop. Routes come in pairs, a path and its body.
+func serve(server Server, tag string, routes string[]) {
+    local const base string = "http://127.0.0.1:" + server.port
+    while true {
+        local var link Connection = server.accept()
+        if link == null {
+            return
+        }
+        local var request string = ""
+        while not request.contains("\r\n\r\n") {
+            local const part string = link.receive()
+            if part.length == 0 {
+                break
+            }
+            request = request + part
+        }
+        local const words string[] = request.split(" ")
+        if words.length > 1 {
+            if words[1] == "/stop" {
+                link.close()
+                server.close()
+                return
+            }
+            link.send(answer(words[1], base, tag, routes))
+        }
+        link.close()
+    }
+}
+
+func answer(wanted string, base string, tag string, routes string[]) string {
+    if wanted == "/releases/latest" {
+        return "HTTP/1.1 302 Found\r\nLocation: " + base + "/releases/tag/" + tag + "\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+    }
+    local var index int64 = 0
+    while index < routes.length {
+        if routes[index] == wanted {
+            return "HTTP/1.1 200 OK\r\nContent-Length: " + routes[index + 1].length + "\r\nConnection: close\r\n\r\n" + routes[index + 1]
+        }
+        index = index + 2
+    }
+    return "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+}
+
+class Upgrade {
+    var workspace Workspace = Workspace.new()
+    var compiler string = ""
+    var binary string = ""
+
+    func unchanged() bool {
+        return file.read_bytes(binary) == file.read_bytes(compiler)
+    }
+
+    func clean() bool {
+        return directory.list(workspace.folder("tmp")).is_empty()
+    }
+
+    ## Runs the installed program. A program just written can stay busy for a moment while
+    ## another thread starts a command, so a busy start (126) is tried again.
+    func start(program string, base string, arguments string[]) Output {
+        local var output Output = Output.new()
+        local var attempt int64 = 0
+        while attempt < 20 {
+            output = workspace.capture(Command.new(program: program arguments: arguments.duplicate() folder: workspace.folder("cwd") variables: ["SARLIN_RELEASE_BASE", base, "TMPDIR", workspace.folder("tmp")]))
+            if output.code != 126 {
+                break
+            }
+            system.sleep(50)
+            attempt = attempt + 1
+        }
+        return output
+    }
+}
+
+func sha256_of(workspace Workspace, text string) string {
+    write_file(workspace.folder("hash-input"), text)
+    local const output Output = workspace.capture(Command.new(program: "sh" arguments: ["-c", "sha256sum hash-input || shasum -a 256 hash-input"] folder: workspace.root))
+    return output.out.split(" ")[0]
+}
+
+func release_routes(archive string, digest string) string[] {
+    local const base string = "/releases/download/v9.9.9/" + asset_name()
+    return [base, archive, base + ".sha256", digest + "  " + asset_name() + "\n"]
+}
+
+func run_upgrade_test(setting Setting, name string, results Results) {
+    results.begin(name)
+    if on_windows() {
+        return
+    }
+    local var workspace Workspace = new_workspace(setting, "upgrade")
+    local const folders string[] = ["install", "tmp", "cwd"]
+    for folder in folders {
+        ensure_folder(workspace.folder(folder))
+    }
+    local const binary string = workspace.folder("install/sarlin")
+    system.run("cp " + quoted(setting.compiler) + " " + quoted(binary))
+    local var archive string = tar_archive(["./", "", "./LICENSE", "license", "./sarlin", new_release_program()])
+    local var tag string = "v9.9.9"
+    if name == "a_bad_checksum_changes_nothing" {
+        archive = tar_archive(["./sarlin", new_release_program()])
+    } else if name == "an_archive_with_a_traversal_member_is_rejected" {
+        archive = tar_archive(["./sarlin", new_release_program(), "../evil", "evil"])
+    } else if name == "a_binary_reporting_the_wrong_version_is_not_installed" {
+        archive = tar_archive(["./sarlin", "#!/bin/sh\necho 'sarlin 1.0.0'\n"])
+    } else if name == "an_archive_without_the_binary_is_rejected" {
+        archive = tar_archive(["./LICENSE", "license"])
+    } else if name == "reports_when_already_up_to_date" {
+        tag = "v" + setting.version
+    } else if name == "reports_when_newer_than_the_latest_release" {
+        tag = "v0.0.1"
+    } else if name == "rejects_unknown_options_and_unreadable_tags" {
+        tag = "latest-ish"
+    }
+    local var digest string = sha256_of(workspace, archive)
+    local const zeros string = "0000000000000000000000000000000000000000000000000000000000000000"
+    if name == "a_bad_checksum_changes_nothing" {
+        digest = zeros
+    }
+    local var server Server = Network.listen(0)
+    if server == null {
+        results.fail("no port to listen on")
+        return
+    }
+    local const port int32 = server.port
+    local var serving job = run serve(server, tag, release_routes(archive, digest))
+    local var upgrade Upgrade = Upgrade.new(workspace: workspace compiler: setting.compiler binary: binary)
+    check_upgrade(name, "http://127.0.0.1:" + port, zeros, setting.version, upgrade, results)
+    local var stopping Connection = Network.connect("127.0.0.1", port)
+    if stopping != null {
+        stopping.send("GET /stop HTTP/1.1\r\n\r\n")
+        stopping.close()
+    }
+    serving.wait()
+}
+
+func check_upgrade(name string, base string, zeros string, installed string, upgrade Upgrade, results Results) {
+    local const binary string = upgrade.binary
+    if name == "upgrades_the_installed_binary" {
+        local const output Output = upgrade.start(binary, base, ["upgrade"])
+        results.expect(output.code == 0, output.err)
+        results.equal(output.out, "sarlin " + installed + " is installed, the newest is 9.9.9\ndownloading " + asset_name() + "\nchecksum verified\nupgraded to sarlin 9.9.9\n")
+        results.holds(output.err, "warning: using the release address from SARLIN_RELEASE_BASE: " + base)
+        results.equal(read_file(binary), new_release_program())
+        results.expect(system.run("test -n \"$(find " + quoted(binary) + " -perm 755)\"") == 0, "the new binary must have mode 755")
+        results.expect(upgrade.clean(), "temporary files were left")
+        results.expect(directory.list(upgrade.workspace.folder("install")).length == 1, "files were left beside the binary")
+    } else if name == "replaces_the_target_of_a_symlinked_installation" {
+        local const link string = upgrade.workspace.folder("cwd/sarlin-link")
+        system.run("ln -s " + quoted(binary) + " " + quoted(link))
+        local const output Output = upgrade.start(link, base, ["upgrade"])
+        results.expect(output.code == 0, output.err)
+        results.equal(read_file(binary), new_release_program())
+        results.expect(file.is_link(link), "the link must stay a link")
+    } else if name == "check_reports_without_changing_anything" {
+        local const output Output = upgrade.start(binary, base, ["upgrade", "--check"])
+        results.expect(output.code == 0, output.err)
+        results.equal(output.out, "sarlin 9.9.9 is available (installed: " + installed + ")\n")
+        results.expect(upgrade.unchanged(), "the binary changed")
+        results.expect(upgrade.clean(), "temporary files were left")
+    } else if name == "reports_when_already_up_to_date" or name == "reports_when_newer_than_the_latest_release" {
+        local const output Output = upgrade.start(binary, base, ["upgrade"])
+        results.expect(output.code == 0, output.err)
+        if name == "reports_when_already_up_to_date" {
+            results.equal(output.out, "sarlin " + installed + " is up to date\n")
+        } else {
+            results.equal(output.out, "sarlin " + installed + " is newer than the latest release 0.0.1\n")
+        }
+        results.expect(upgrade.unchanged(), "the binary changed")
+    } else if name == "rejects_unknown_options_and_unreadable_tags" {
+        local const unknown Output = upgrade.start(binary, "http://127.0.0.1:9", ["upgrade", "--bogus"])
+        results.holds(failed(unknown, results), "unknown upgrade option '--bogus'")
+        local const unreadable Output = upgrade.start(binary, base, ["upgrade", "--check"])
+        results.holds(failed(unreadable, results), "could not read the newest version from")
+    } else if name == "a_read_only_install_directory_keeps_a_saved_copy" {
+        if system.run("test \"$(id -u)\" = 0") == 0 {
+            return
+        }
+        local const install string = upgrade.workspace.folder("install")
+        system.run("chmod 555 " + quoted(install))
+        local const output Output = upgrade.start(binary, base, ["upgrade"])
+        system.run("chmod 755 " + quoted(install))
+        local const saved string = upgrade.workspace.folder("cwd/sarlin-9.9.9")
+        results.expect(output.code != 0, "the upgrade must fail")
+        results.holds(output.err, "error: could not replace " + binary + ": ")
+        results.holds(output.err, "the verified new version is saved at " + saved + "; copy it over " + binary + " with the permissions your system requires")
+        results.equal(read_file(saved), new_release_program())
+        results.expect(upgrade.unchanged(), "the binary changed")
+        results.expect(upgrade.clean(), "temporary files were left")
+    } else {
+        local const output Output = upgrade.start(binary, base, ["upgrade"])
+        results.expect(output.code != 0, "the upgrade must fail")
+        if name == "a_bad_checksum_changes_nothing" {
+            results.holds(output.err, "error: checksum mismatch for " + asset_name() + ": expected " + zeros + ", found ")
+            results.lacks(output.out, "checksum verified")
+        } else if name == "an_archive_with_a_traversal_member_is_rejected" {
+            results.holds(output.err, "unsafe path '../evil'")
+            results.expect(not file.exists(upgrade.workspace.folder("evil")), "the archive wrote outside its folder")
+        } else if name == "a_binary_reporting_the_wrong_version_is_not_installed" {
+            results.holds(output.err, "did not report 'sarlin 9.9.9'")
+        } else if name == "an_archive_without_the_binary_is_rejected" {
+            results.holds(output.err, "does not contain sarlin")
+        } else {
+            results.fail("unknown test")
+        }
+        results.expect(upgrade.unchanged(), "the binary changed")
+        results.expect(upgrade.clean(), "temporary files were left")
+    }
+}

@@ -1,0 +1,9 @@
+#### The absolute value of the smallest signed integer does not fit its type and stops the program.
+
+func main() {
+    local var small int8 = -127
+    print(absolute(small))
+    local var value int64 = -9223372036854775807 - 1
+    print(absolute(value))
+    print("unreachable")
+}

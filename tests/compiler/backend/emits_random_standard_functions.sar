@@ -1,0 +1,1 @@
+func main() { random_seed(7) local var roll int8 = random_int8(1, 6) local var any uint16 = random_uint16() local var unit float32 = random_float32(0.0, 1.0) print(roll) print(any) print(unit) }

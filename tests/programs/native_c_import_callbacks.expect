@@ -1,0 +1,10 @@
+test: imported_c_callbacks_accept_sarlin_functions
+build: ok
+exit: 0
+stdout:
+|10
+|24
+|1
+|2.500000
+|8
+|42

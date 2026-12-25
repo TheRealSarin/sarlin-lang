@@ -1,0 +1,6 @@
+test: text_builder_rejects_negative_sizes_and_impossible_reservations
+build: ok
+exit: nonzero
+error: runtime error: TextBuilder reserve amount cannot be negative, found -1
+stdout:
+|before

@@ -1,0 +1,3 @@
+test: range_loops_reject_a_position_name
+build: fails
+error: a range loop takes a single loop variable, not a value and a position

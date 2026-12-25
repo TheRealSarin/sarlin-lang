@@ -1,0 +1,5 @@
+test: embedded_c_function_compiles_links_and_runs
+build: ok
+exit: 0
+stdout:
+|42

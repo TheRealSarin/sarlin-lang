@@ -1,0 +1,16 @@
+test: json_and_csv_round_trip_native_collections
+build: ok
+exit: 0
+stdout:
+|{"Ada":10,"Grace":20}
+|10
+|20
+|[2, 4, 6]
+|[1, 3, 5]
+|Sarlin
+|name,note
+|Ada,"math, logic"
+|Grace,compiler
+|Ada
+|math, logic
+|Grace

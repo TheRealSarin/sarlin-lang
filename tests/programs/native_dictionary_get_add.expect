@@ -1,0 +1,6 @@
+test: adding_to_a_fallback_read_inserts_or_updates_the_key
+build: ok
+exit: 0
+stdout:
+|["a": 3, "b": 2, "c": 1]
+|[1: 1.5, 2: 3]

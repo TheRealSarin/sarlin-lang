@@ -1,0 +1,142 @@
+## The built-in functions of arrays and dictionaries.
+
+## Turns the i8 a runtime function returns into a bool.
+func truncated_bool(g Generator, raw string) Value {
+    local const result string = g.temporary()
+    g.put("  " + result + " = trunc i8 " + raw + " to i1\n")
+    return Value.new(operand: result value_type: NATIVE.from_name("bool"))
+}
+
+## What a stack slot the runtime reads holds: 8 bytes for a pointer on every target.
+func slot_type(value_type int32) string {
+    if targets_wasi() and NATIVE.is_managed(value_type) {
+        return "i64"
+    }
+    return NATIVE.llvm(value_type)
+}
+
+## Stores a value in a new stack slot and gives its address.
+func stack_slot(g Generator, value Value) string {
+    local const address string = g.temporary()
+    g.allocate("  " + address + " = alloca " + slot_type(value.value_type) + "\n")
+    g.store(value, address)
+    return address
+}
+
+func array_call(g Generator, parser Parser, name string, arguments int32[], array Value) Value {
+    if name == "to_text" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_array_to_text(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        return Value.new(operand: result value_type: NATIVE.from_name("string"))
+    }
+    if name == "is_empty" {
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_array_is_empty(ptr " + array.operand + ")\n")
+        local const result Value = truncated_bool(g, raw)
+        g.release_value(array)
+        return result
+    }
+    if name == "contains" {
+        local const value Value = emit_expression(g, parser, arguments[0], NATIVE.element(array.value_type))
+        local const address string = stack_slot(g, value)
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_array_contains(ptr " + array.operand + ", ptr " + address + ")\n")
+        g.release_value(value)
+        g.release_value(array)
+        return truncated_bool(g, raw)
+    }
+    if name == "add" or name == "insert" {
+        local var value_index int64 = 1
+        if name == "add" {
+            value_index = 0
+        }
+        local const value Value = emit_expression(g, parser, arguments[value_index], NATIVE.element(array.value_type))
+        local const address string = stack_slot(g, value)
+        if name == "add" {
+            g.put("  call void @sarlin_array_add_" + NATIVE.element_size(array.value_type) + "(ptr " + array.operand + ", ptr " + address + ")\n")
+        } else {
+            local const position Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
+            local const index string = integer_to_i64(g, position)
+            g.put("  call void @sarlin_array_insert(ptr " + array.operand + ", i64 " + index + ", ptr " + address + ")\n")
+        }
+        g.release_value(array)
+        return g.void_value()
+    }
+    if name == "remove_at" {
+        local const position Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
+        local const index string = integer_to_i64(g, position)
+        g.put("  call void @sarlin_array_remove_at(ptr " + array.operand + ", i64 " + index + ")\n")
+        g.release_value(array)
+        return g.void_value()
+    }
+    if name == "clear" {
+        g.put("  call void @sarlin_array_clear(ptr " + array.operand + ")\n")
+        g.release_value(array)
+        return g.void_value()
+    }
+    if name == "duplicate" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_array_duplicate(ptr " + array.operand + ", i8 1)\n")
+        g.release_value(array)
+        return Value.new(operand: result value_type: array.value_type)
+    }
+    BACKEND.fail("internal compiler error: typed array function '" + name + "' has no LLVM implementation")
+    return g.void_value()
+}
+
+func dictionary_call(g Generator, parser Parser, name string, arguments int32[], dictionary Value) Value {
+    local const key_type int32 = NATIVE.dictionary_keys[dictionary.value_type]
+    local const value_type int32 = NATIVE.dictionary_values[dictionary.value_type]
+    if name == "is_empty" {
+        local const raw string = g.temporary()
+        local const result string = g.temporary()
+        g.put("  " + raw + " = call i8 @sarlin_dictionary_is_empty(ptr " + dictionary.operand + ")\n  " + result + " = trunc i8 " + raw + " to i1\n")
+        g.release_value(dictionary)
+        return Value.new(operand: result value_type: NATIVE.from_name("bool"))
+    }
+    if name == "clear" {
+        g.put("  call void @sarlin_dictionary_clear(ptr " + dictionary.operand + ")\n")
+        g.release_value(dictionary)
+        return g.void_value()
+    }
+    if name == "keys" or name == "values" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_dictionary_items(ptr " + dictionary.operand + ", i8 " + pick(name == "values", "1", "0") + ")\n")
+        g.release_value(dictionary)
+        local var element int32 = key_type
+        if name == "values" {
+            element = value_type
+        }
+        return Value.new(operand: result value_type: NATIVE.with_depth(element, NATIVE.array_depths[element] + 1))
+    }
+    if name == "duplicate" {
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_dictionary_duplicate(ptr " + dictionary.operand + ", i8 1)\n")
+        g.release_value(dictionary)
+        return Value.new(operand: result value_type: dictionary.value_type)
+    }
+    local const key Value = emit_expression(g, parser, arguments[0], key_type)
+    local const key_address string = dictionary_key_bits(g, key)
+    if name == "contains" or name == "remove" {
+        local const raw string = g.temporary()
+        g.put("  " + raw + " = call i8 @" + pick(name == "contains", "sarlin_dictionary_contains", "sarlin_dictionary_remove") + "(ptr " + dictionary.operand + ", i64 " + key_address + ")\n")
+        g.release_value(key)
+        g.release_value(dictionary)
+        return truncated_bool(g, raw)
+    }
+    if name == "get" {
+        local const fallback Value = emit_expression(g, parser, arguments[1], value_type)
+        local const fallback_address string = stack_slot(g, fallback)
+        local const address string = g.temporary()
+        g.put("  " + address + " = call ptr @sarlin_dictionary_get_default(ptr " + dictionary.operand + ", i64 " + key_address + ", ptr " + fallback_address + ")\n")
+        local const result Value = loaded_value(g, address, value_type)
+        g.retain_operand(result.operand, value_type)
+        g.release_value(fallback)
+        g.release_value(key)
+        g.release_value(dictionary)
+        return result
+    }
+    BACKEND.fail("internal compiler error: typed dictionary function '" + name + "' has no LLVM implementation")
+    return g.void_value()
+}

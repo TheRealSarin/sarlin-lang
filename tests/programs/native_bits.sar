@@ -1,0 +1,38 @@
+#### Bit functions on every integer type: signed values keep their sign when shifted right.
+
+func main() {
+    print(bit_and(12, 10))
+    print(bit_or(12, 10))
+    print(bit_xor(12, 10))
+    print(bit_not(0))
+    local const small uint8 = 200
+    print(bit_not(small))
+    print(shift_left(small, 1))
+    print(shift_right(small, 7))
+    local const negative int8 = -16
+    print(shift_right(negative, 2))
+    print(shift_left(negative, 3))
+    print(count_leading_zeros(negative))
+    print(count_trailing_zeros(negative))
+    local const short int16 = -2
+    print(shift_right(short, 15))
+    print(bit_and(short, 255))
+    local const wide uint64 = 18446744073709551615
+    print(shift_right(wide, 63))
+    print(shift_left(wide, 63))
+    print(bit_xor(wide, wide))
+    local const long int64 = -9223372036854775808
+    print(shift_right(long, 63))
+    print(count_trailing_zeros(long))
+    local const nothing uint32 = 0
+    print(count_leading_zeros(nothing))
+    print(count_trailing_zeros(nothing))
+    local const one uint16 = 1
+    print(count_leading_zeros(one))
+    local var count int64 = 0
+    print(shift_left(one, count))
+    count = 15
+    print(shift_left(one, count))
+    local const flags uint32 = bit_or(shift_left(1, 4), 3)
+    print(flags)
+}

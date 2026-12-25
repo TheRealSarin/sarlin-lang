@@ -1,0 +1,20 @@
+test: emits_file_directory_and_path_standard_functions
+check: ok
+at-least: 2 sarlin_file_exists
+at-least: 2 sarlin_file_read
+at-least: 2 sarlin_file_write
+at-least: 2 sarlin_file_append
+at-least: 2 sarlin_file_append_line
+at-least: 2 sarlin_file_ensure
+at-least: 2 sarlin_file_remove
+at-least: 2 sarlin_file_size
+at-least: 2 sarlin_directory_exists
+at-least: 2 sarlin_directory_create
+at-least: 2 sarlin_directory_ensure
+at-least: 2 sarlin_directory_list
+at-least: 2 sarlin_directory_remove
+at-least: 2 sarlin_path_join
+at-least: 2 sarlin_path_name
+at-least: 2 sarlin_path_extension
+at-least: 2 sarlin_path_parent
+at-least: 2 sarlin_path_absolute

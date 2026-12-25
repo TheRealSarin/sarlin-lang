@@ -1,0 +1,5 @@
+func main() {
+    local var minimum int64 = -9223372036854775808
+    local var negative_one int64 = -1
+    print(minimum / negative_one)
+}

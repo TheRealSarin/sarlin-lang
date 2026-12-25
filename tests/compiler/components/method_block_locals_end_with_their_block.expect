@@ -1,0 +1,3 @@
+test: method_block_locals_end_with_their_block
+check: fails
+message: name 'step' is not defined in this scope

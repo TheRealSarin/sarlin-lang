@@ -1,0 +1,6 @@
+external C "c_headers/scalars.h"
+
+func main() {
+    local var bytes uint8[] = [65, 0, 66]
+    print(text_length(bytes.to_text()))
+}

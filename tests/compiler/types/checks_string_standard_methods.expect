@@ -1,0 +1,2 @@
+test: checks_string_standard_methods
+check: ok

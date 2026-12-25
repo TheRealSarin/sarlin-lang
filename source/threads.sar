@@ -1,0 +1,738 @@
+## The thread check: jobs may only be kept in local variables,
+## and code started with 'run' may not reach a global that holds shared memory or a
+## signal, directly or through anything it calls.
+##
+## A routine is named by a key: "f:name" for a function, "m:Owner.name" for a function
+## of a class or define, and "c:Owner" for the construction of one.
+
+class ThreadCheck {
+    var diagnostics Diagnostic[] = []
+    ## The spans already reported, as "start:end".
+    var reported dictionary[string, bool] = []
+
+    var shared_globals dictionary[string, bool] = []
+    var signals dictionary[string, bool] = []
+    var functions dictionary[string, bool] = []
+    var classes dictionary[string, bool] = []
+    var callables dictionary[string, bool] = []
+
+    ## What each routine does, by key: the routines it calls, whether it calls a function
+    ## value, the functions it takes as values, and the globals and signals it uses.
+    var calls dictionary[string, string[]] = []
+    var calls_values dictionary[string, bool] = []
+    var taken dictionary[string, string[]] = []
+    var shared_names dictionary[string, string[]] = []
+    var shared_places dictionary[string, int32[]] = []
+
+    ## The facts of the routine being read.
+    var routine_calls string[] = []
+    var routine_calls_values bool = false
+    var routine_taken string[] = []
+    var routine_shared_names string[] = []
+    var routine_shared_places int32[] = []
+
+    func check(parser Parser, types TypeCheck) {
+        for global in types.global_nodes {
+            if parser.kinds[global] == NODE_VAR or shares_memory(parser, types, parser.child_of_kind(global, NODE_TYPE)) {
+                shared_globals[parser.declared_name(global)] = true
+            }
+        }
+        for signal_node in types.signal_nodes {
+            signals[parser.name_of(signal_node)] = true
+        }
+        for function in types.function_nodes {
+            functions[parser.name_of(function)] = true
+        }
+        for class_node in types.class_nodes {
+            classes[parser.name_of(class_node)] = true
+        }
+        for shortcut in types.callable_nodes {
+            callables[parser.token_text(parser.first_tokens[parser.children(shortcut)[0]])] = true
+        }
+        check_job_placement(parser, types)
+        check_thread_code(parser, types)
+    }
+
+    func report(parser Parser, message string, node int32) {
+        local const key string = "" + parser.start_byte(node) + ":" + parser.end_byte(node)
+        if not reported.contains(key) {
+            reported[key] = true
+            diagnostics.add(Diagnostic.new(message: message start_byte: parser.start_byte(node) end_byte: parser.end_byte(node)))
+        }
+    }
+
+    ## Whether a written type holds memory that two threads could reach at once.
+    func shares_memory(parser Parser, types TypeCheck, reference int32) bool {
+        for part in parser.children(reference) {
+            local const kind uint8 = parser.kinds[part]
+            if kind == NODE_DICTIONARY_TYPE or kind == NODE_LENGTH or kind == NODE_DYNAMIC {
+                return true
+            }
+        }
+        local const name string = parser.token_text(parser.first_tokens[reference])
+        return classes_has(parser, types, name) or name == "Time" or name == "Connection" or name == "Server" or name == "TextBuilder"
+    }
+
+    func classes_has(parser Parser, types TypeCheck, name string) bool {
+        return (types.class_named(name) >= 0)
+    }
+
+    ## The functions of every class and define, after the top-level ones.
+    func all_functions(parser Parser, types TypeCheck) int32[] {
+        local var found int32[] = types.function_nodes.duplicate()
+        for class_node in types.class_nodes {
+            for member in parser.children(class_node) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    found.add(member)
+                }
+            }
+        }
+        for definition in types.define_nodes {
+            for member in parser.children(definition) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    found.add(member)
+                }
+            }
+        }
+        return found
+    }
+
+    func check_job_placement(parser Parser, types TypeCheck) {
+        local var places int32[] = []
+        for global in types.global_nodes {
+            places.add(parser.child_of_kind(global, NODE_TYPE))
+        }
+        local var owners int32[] = types.class_nodes.duplicate()
+        for definition in types.define_nodes {
+            owners.add(definition)
+        }
+        for owner in owners {
+            for member in parser.children(owner) {
+                if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                    places.add(parser.child_of_kind(member, NODE_TYPE))
+                }
+            }
+        }
+        for shape in types.shape_nodes {
+            add_signature_places(parser, shape, places)
+        }
+        for signal_node in types.signal_nodes {
+            add_signature_places(parser, signal_node, places)
+        }
+        local const all int32[] = all_functions(parser, types)
+        for function in all {
+            add_signature_places(parser, function, places)
+        }
+        for place in places {
+            if contains_job(parser, place) {
+                report(parser, "a job can only be kept in a local variable or a local array of jobs", place)
+            }
+        }
+        for function in all {
+            check_local_job_types(parser, parser.child_of_kind(function, NODE_BLOCK))
+        }
+    }
+
+    ## The written types of a declaration's parameters, then of its result.
+    func add_signature_places(parser Parser, declaration int32, places int32[]) {
+        for part in parser.children(declaration) {
+            if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+                places.add(parser.child_of_kind(part, NODE_TYPE))
+            }
+        }
+        local const result int32 = parser.child_of_kind(declaration, NODE_TYPE)
+        if result >= 0 {
+            places.add(result)
+        }
+    }
+
+    func check_local_job_types(parser Parser, block int32) {
+        for statement in parser.children(block) {
+            local const kind uint8 = parser.kinds[statement]
+            if kind == NODE_VAR or kind == NODE_CONST {
+                local const reference int32 = parser.child_of_kind(statement, NODE_TYPE)
+                local const dictionary int32 = parser.child_of_kind(reference, NODE_DICTIONARY_TYPE)
+                local var misplaced bool = false
+                if dictionary >= 0 {
+                    local const pair int32[] = parser.children(dictionary)
+                    misplaced = contains_job(parser, pair[0]) or contains_job(parser, pair[1])
+                }
+                local const result int32 = parser.child_of_kind(reference, NODE_TYPE)
+                if result >= 0 and contains_job(parser, result) {
+                    misplaced = true
+                }
+                if misplaced {
+                    report(parser, "a job can only be kept in a local variable or a local array of jobs", reference)
+                }
+            } else if kind == NODE_IF {
+                local_job_types_of_if(parser, statement)
+            } else if kind == NODE_WHILE or kind == NODE_FOR {
+                check_local_job_types(parser, parser.child_of_kind(statement, NODE_BLOCK))
+            }
+        }
+    }
+
+    func local_job_types_of_if(parser Parser, statement int32) {
+        local const parts int32[] = parser.children(statement)
+        check_local_job_types(parser, parts[1])
+        if parts.length > 2 {
+            if parser.kinds[parts[2]] == NODE_IF {
+                local_job_types_of_if(parser, parts[2])
+            } else {
+                check_local_job_types(parser, parts[2])
+            }
+        }
+    }
+
+    func check_thread_code(parser Parser, types TypeCheck) {
+        local var entries string[] = []
+        for function in all_functions(parser, types) {
+            collect_run_targets(parser, parser.child_of_kind(function, NODE_BLOCK), entries)
+        }
+        if entries.is_empty() {
+            return
+        }
+        local var all_taken string[] = []
+        for routine in all_routines(parser, types) {
+            read_routine(parser, types, routine)
+            calls[routine] = routine_calls.duplicate()
+            calls_values[routine] = routine_calls_values
+            taken[routine] = routine_taken.duplicate()
+            shared_names[routine] = routine_shared_names.duplicate()
+            shared_places[routine] = routine_shared_places.duplicate()
+            for name in routine_taken {
+                all_taken.add(name)
+            }
+        }
+        for shortcut in types.callable_nodes {
+            all_taken.add(parser.token_text(parser.first_tokens[parser.children(shortcut)[1]]))
+        }
+        all_taken = sorted_unique_texts(all_taken)
+        local var reported_uses dictionary[string, bool] = []
+        for entry in entries {
+            local var visited dictionary[string, bool] = []
+            local var pending string[] = ["f:" + entry]
+            while not pending.is_empty() {
+                local const routine string = pending[pending.length - 1]
+                pending.remove_at(pending.length - 1)
+                if visited.contains(routine) {
+                    continue
+                }
+                visited[routine] = true
+                if not calls.contains(routine) {
+                    continue
+                }
+                local const names string[] = shared_names[routine].duplicate()
+                local const places int32[] = shared_places[routine].duplicate()
+                local var index int64 = 0
+                while index < names.length {
+                    local const name string = names[index]
+                    local const use_key string = routine_name(routine) + "\n" + name
+                    if not reported_uses.contains(use_key) {
+                        reported_uses[use_key] = true
+                        local var what string = "global"
+                        if signals.contains(name) {
+                            what = "signal"
+                        }
+                        if routine == "f:" + entry {
+                            report(parser, "'" + entry + "' runs on a thread and cannot use the " + what + " '" + name + "'", places[index])
+                        } else {
+                            report(parser, "'" + routine_name(routine) + "' runs on a thread (started as '" + entry + "') and cannot use the " + what + " '" + name + "'", places[index])
+                        }
+                    }
+                    index = index + 1
+                }
+                for next in calls[routine].duplicate() {
+                    pending.add(next)
+                }
+                if calls_values[routine] {
+                    for name in all_taken {
+                        pending.add("f:" + name)
+                    }
+                }
+            }
+        }
+    }
+
+    ## Every routine: the functions, then for each class and define its construction and
+    ## its functions.
+    func all_routines(parser Parser, types TypeCheck) string[] {
+        local var found string[] = []
+        for function in types.function_nodes {
+            found.add("f:" + parser.name_of(function))
+        }
+        local var owners int32[] = types.class_nodes.duplicate()
+        for definition in types.define_nodes {
+            owners.add(definition)
+        }
+        for owner in owners {
+            local const owner_name string = parser.name_of(owner)
+            found.add("c:" + owner_name)
+            for member in parser.children(owner) {
+                if parser.kinds[member] == NODE_FUNCTION {
+                    found.add("m:" + owner_name + "." + parser.name_of(member))
+                }
+            }
+        }
+        return found
+    }
+
+    ## The class or define with this name, classes first, or -1.
+    func owner_named(parser Parser, types TypeCheck, name string) int32 {
+        local const class_node int32 = types.class_named(name)
+        if class_node >= 0 {
+            return class_node
+        }
+        return types.define_named(name)
+    }
+
+    func has_method(parser Parser, types TypeCheck, owner string, name string) bool {
+        local const node int32 = owner_named(parser, types, owner)
+        if node < 0 {
+            return false
+        }
+        for member in parser.children(node) {
+            if parser.kinds[member] == NODE_FUNCTION and parser.name_of(member) == name {
+                return true
+            }
+        }
+        return false
+    }
+
+    ## Fills the routine_ fields with what one routine does.
+    func read_routine(parser Parser, types TypeCheck, routine string) {
+        routine_calls = []
+        routine_calls_values = false
+        routine_taken = []
+        routine_shared_names = []
+        routine_shared_places = []
+        local const kind string = slice_bytes(routine.to_bytes(), 0, 2).to_text()
+        local const rest string = slice_bytes(routine.to_bytes(), 2, routine.length).to_text()
+        if kind == "f:" {
+            local const function int32 = types.function_named(rest)
+            if function >= 0 {
+                block_facts(parser, types, parser.child_of_kind(function, NODE_BLOCK), "", parameter_names(parser, function))
+            }
+        } else if kind == "m:" {
+            local const dot int64 = index_of_dot(rest)
+            local const owner string = slice_bytes(rest.to_bytes(), 0, dot).to_text()
+            local const name string = slice_bytes(rest.to_bytes(), dot + 1, rest.length).to_text()
+            local var function int32 = method_named(parser, types.class_named(owner), name)
+            if function < 0 {
+                function = method_named(parser, types.define_named(owner), name)
+            }
+            if function >= 0 {
+                block_facts(parser, types, parser.child_of_kind(function, NODE_BLOCK), owner, parameter_names(parser, function))
+            }
+        } else {
+            local const owner int32 = owner_named(parser, types, rest)
+            if owner >= 0 {
+                local const no_locals dictionary[string, bool] = []
+                for member in parser.children(owner) {
+                    if parser.kinds[member] == NODE_VAR or parser.kinds[member] == NODE_CONST {
+                        local const parts int32[] = parser.children(member)
+                        expression_facts(parser, types, parts[parts.length - 1], "", no_locals)
+                    }
+                }
+                for composition in parser.children(owner) {
+                    if parser.kinds[composition] != NODE_COMPOSITION {
+                        continue
+                    }
+                    routine_calls.add("c:" + parser.name_of(composition))
+                    for configuration in parser.children(composition) {
+                        if parser.kinds[configuration] == NODE_CONFIGURE {
+                            expression_facts(parser, types, parser.children(configuration)[1], "", no_locals)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    func block_facts(parser Parser, types TypeCheck, block int32, owner string, outer dictionary[string, bool]) {
+        local var locals dictionary[string, bool] = outer.duplicate()
+        for statement in parser.children(block) {
+            local const kind uint8 = parser.kinds[statement]
+            local const parts int32[] = parser.children(statement)
+            if kind == NODE_ASSIGN {
+                name_facts(parser.token_text(parser.first_tokens[parts[0]]), parts[0], locals)
+                expression_facts(parser, types, parts[1], owner, locals)
+            } else if kind == NODE_ASSIGN_MEMBER {
+                expression_facts(parser, types, parts[0], owner, locals)
+                expression_facts(parser, types, parts[1], owner, locals)
+            } else if kind == NODE_VAR or kind == NODE_CONST {
+                expression_facts(parser, types, parts[parts.length - 1], owner, locals)
+                locals[parser.declared_name(statement)] = true
+            } else if kind == NODE_IF {
+                if_facts(parser, types, parts, owner, locals)
+            } else if kind == NODE_WHILE {
+                expression_facts(parser, types, parts[0], owner, locals)
+                block_facts(parser, types, parts[1], owner, locals)
+            } else if kind == NODE_FOR {
+                local var at int64 = 1
+                if parser.kinds[parts[1]] == NODE_NAME {
+                    at = 2
+                }
+                expression_facts(parser, types, parts[at], owner, locals)
+                if at + 2 < parts.length {
+                    expression_facts(parser, types, parts[at + 1], owner, locals)
+                }
+                local var loop_locals dictionary[string, bool] = locals.duplicate()
+                loop_locals[parser.token_text(parser.first_tokens[parts[0]])] = true
+                if at == 2 {
+                    loop_locals[parser.token_text(parser.first_tokens[parts[1]])] = true
+                }
+                block_facts(parser, types, parts[parts.length - 1], owner, loop_locals)
+            } else if kind == NODE_RETURN {
+                if parts.length > 0 {
+                    expression_facts(parser, types, parts[0], owner, locals)
+                }
+            } else if kind == NODE_CALLABLE {
+                locals[parser.token_text(parser.first_tokens[parts[0]])] = true
+                routine_taken.add(parser.token_text(parser.first_tokens[parts[1]]))
+            } else if kind == NODE_EMIT {
+                routine_shared_names.add(parser.token_text(parser.first_tokens[parts[0]]))
+                routine_shared_places.add(parts[0])
+                local var index int64 = 1
+                while index < parts.length {
+                    expression_facts(parser, types, parts[index], owner, locals)
+                    index = index + 1
+                }
+            } else if kind == NODE_TOGETHER {
+                for run_line in parts {
+                    local const line_parts int32[] = parser.children(run_line)
+                    if parser.kinds[line_parts[0]] == NODE_NAME {
+                        name_facts(parser.token_text(parser.first_tokens[line_parts[0]]), line_parts[0], locals)
+                    }
+                    for argument in types.arguments_of(parser, line_parts[line_parts.length - 1]) {
+                        expression_facts(parser, types, argument, owner, locals)
+                    }
+                }
+            } else if kind != NODE_BREAK and kind != NODE_CONTINUE {
+                expression_facts(parser, types, statement, owner, locals)
+            }
+        }
+    }
+
+    ## An if statement; an else-if is read as a block holding only that if statement.
+    func if_facts(parser Parser, types TypeCheck, parts int32[], owner string, locals dictionary[string, bool]) {
+        expression_facts(parser, types, parts[0], owner, locals)
+        block_facts(parser, types, parts[1], owner, locals)
+        if parts.length > 2 {
+            if parser.kinds[parts[2]] == NODE_IF {
+                if_facts(parser, types, parser.children(parts[2]), owner, locals.duplicate())
+            } else {
+                block_facts(parser, types, parts[2], owner, locals)
+            }
+        }
+    }
+
+    func name_facts(name string, node int32, locals dictionary[string, bool]) {
+        if locals.contains(name) {
+            return
+        }
+        if shared_globals.contains(name) or signals.contains(name) {
+            routine_shared_names.add(name)
+            routine_shared_places.add(node)
+        }
+    }
+
+    func expression_facts(parser Parser, types TypeCheck, expression int32, owner string, locals dictionary[string, bool]) {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[expression])
+            name_facts(name, expression, locals)
+            if not locals.contains(name) and functions.contains(name) {
+                routine_taken.add(name)
+            }
+        } else if kind == NODE_CALL {
+            call_facts(parser, types, expression, owner, locals)
+        } else if kind == NODE_RUN {
+            for argument in types.arguments_of(parser, parser.children(expression)[0]) {
+                expression_facts(parser, types, argument, owner, locals)
+            }
+        } else if kind == NODE_MEMBER {
+            expression_facts(parser, types, parser.children(expression)[0], owner, locals)
+        } else if kind == NODE_DICTIONARY {
+            for entry in parser.children(expression) {
+                for part in parser.children(entry) {
+                    expression_facts(parser, types, part, owner, locals)
+                }
+            }
+        } else if kind == NODE_ARRAY or kind == NODE_INDEX or kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            for part in parser.children(expression) {
+                expression_facts(parser, types, part, owner, locals)
+            }
+        }
+    }
+
+    func call_facts(parser Parser, types TypeCheck, call int32, owner string, locals dictionary[string, bool]) {
+        local const parts int32[] = parser.children(call)
+        for argument in types.arguments_of(parser, call) {
+            expression_facts(parser, types, argument, owner, locals)
+        }
+        for argument in types.named_arguments_of(parser, call) {
+            expression_facts(parser, types, parser.children(argument)[1], owner, locals)
+        }
+        local const callee int32 = parts[0]
+        local const callee_kind uint8 = parser.kinds[callee]
+        if callee_kind == NODE_IDENTIFIER {
+            local const name string = parser.token_text(parser.first_tokens[callee])
+            if locals.contains(name) {
+                routine_calls_values = true
+            } else if owner.length > 0 and has_method(parser, types, owner, name) {
+                routine_calls.add("m:" + owner + "." + name)
+            } else if functions.contains(name) {
+                routine_calls.add("f:" + name)
+            } else if shared_globals.contains(name) or callables.contains(name) {
+                routine_calls_values = true
+                name_facts(name, callee, locals)
+            }
+        } else if callee_kind == NODE_MEMBER {
+            local const member_parts int32[] = parser.children(callee)
+            local const object int32 = member_parts[0]
+            local const member string = parser.token_text(parser.first_tokens[member_parts[1]])
+            if parser.kinds[object] == NODE_IDENTIFIER {
+                local const object_name string = parser.token_text(parser.first_tokens[object])
+                if not locals.contains(object_name) {
+                    if signals.contains(object_name) {
+                        routine_shared_names.add(object_name)
+                        routine_shared_places.add(object)
+                        return
+                    }
+                    if member == "new" and classes.contains(object_name) {
+                        routine_calls.add("c:" + object_name)
+                        return
+                    }
+                }
+            }
+            expression_facts(parser, types, object, owner, locals)
+            local const object_type int32 = types.expression_types[object]
+            if object_type != NO_TYPE and (TYPES.kinds[object_type] == TYPE_CLASS or TYPES.kinds[object_type] == TYPE_DEFINE) and has_method(parser, types, TYPES.names[object_type], member) {
+                routine_calls.add("m:" + TYPES.names[object_type] + "." + member)
+            }
+        } else {
+            expression_facts(parser, types, callee, owner, locals)
+            routine_calls_values = true
+        }
+    }
+}
+
+## A routine's name in a message: name, Owner.name or Owner.new.
+func routine_name(routine string) string {
+    local const kind string = slice_bytes(routine.to_bytes(), 0, 2).to_text()
+    local const rest string = slice_bytes(routine.to_bytes(), 2, routine.length).to_text()
+    if kind == "c:" {
+        return rest + ".new"
+    }
+    return rest
+}
+
+func index_of_dot(text string) int64 {
+    local var index int64 = 0
+    for byte in text.to_bytes() {
+        if byte == 46 {
+            return index
+        }
+        index = index + 1
+    }
+    return -1
+}
+
+## The first function of an owner node with this name, or -1.
+func method_named(parser Parser, owner int32, name string) int32 {
+    if owner < 0 {
+        return -1
+    }
+    for member in parser.children(owner) {
+        if parser.kinds[member] == NODE_FUNCTION and parser.name_of(member) == name {
+            return member
+        }
+    }
+    return -1
+}
+
+func parameter_names(parser Parser, function int32) dictionary[string, bool] {
+    local var names dictionary[string, bool] = []
+    for part in parser.children(function) {
+        if parser.kinds[part] == NODE_PARAMETER or parser.kinds[part] == NODE_TAKE_PARAMETER {
+            names[parser.declared_name(part)] = true
+        }
+    }
+    return names
+}
+
+## Whether a written type is a job or a dictionary holding one.
+func contains_job(parser Parser, reference int32) bool {
+    if parser.token_text(parser.first_tokens[reference]) == "job" {
+        return true
+    }
+    local const dictionary int32 = parser.child_of_kind(reference, NODE_DICTIONARY_TYPE)
+    if dictionary < 0 {
+        return false
+    }
+    local const pair int32[] = parser.children(dictionary)
+    return contains_job(parser, pair[0]) or contains_job(parser, pair[1])
+}
+
+## The functions started with 'run' in a block, as collect_run_targets does.
+func collect_run_targets(parser Parser, block int32, targets string[]) {
+    for statement in parser.children(block) {
+        local const kind uint8 = parser.kinds[statement]
+        local const parts int32[] = parser.children(statement)
+        if kind == NODE_TOGETHER {
+            for run_line in parts {
+                local const line_parts int32[] = parser.children(run_line)
+                add_run_target(parser, line_parts[line_parts.length - 1], targets)
+            }
+        } else if kind == NODE_VAR or kind == NODE_CONST or kind == NODE_ASSIGN or kind == NODE_ASSIGN_MEMBER {
+            collect_expression_runs(parser, parts[parts.length - 1], targets)
+        } else if kind == NODE_RETURN {
+            if parts.length > 0 {
+                collect_expression_runs(parser, parts[0], targets)
+            }
+        } else if kind == NODE_IF {
+            collect_if_runs(parser, parts, targets)
+        } else if kind == NODE_WHILE or kind == NODE_FOR {
+            collect_run_targets(parser, parts[parts.length - 1], targets)
+        } else if kind != NODE_EMIT and kind != NODE_CALLABLE and kind != NODE_BREAK and kind != NODE_CONTINUE {
+            collect_expression_runs(parser, statement, targets)
+        }
+    }
+}
+
+func collect_if_runs(parser Parser, parts int32[], targets string[]) {
+    collect_run_targets(parser, parts[1], targets)
+    if parts.length > 2 {
+        if parser.kinds[parts[2]] == NODE_IF {
+            collect_if_runs(parser, parser.children(parts[2]), targets)
+        } else {
+            collect_run_targets(parser, parts[2], targets)
+        }
+    }
+}
+
+func collect_expression_runs(parser Parser, expression int32, targets string[]) {
+    local const kind uint8 = parser.kinds[expression]
+    local const parts int32[] = parser.children(expression)
+    if kind == NODE_RUN {
+        add_run_target(parser, parts[0], targets)
+    } else if kind == NODE_CALL {
+        local var index int64 = 1
+        while index < parts.length {
+            if parser.kinds[parts[index]] != NODE_NAMED {
+                collect_expression_runs(parser, parts[index], targets)
+            }
+            index = index + 1
+        }
+    } else if kind == NODE_ARRAY {
+        for value in parts {
+            collect_expression_runs(parser, value, targets)
+        }
+    }
+}
+
+func add_run_target(parser Parser, call int32, targets string[]) {
+    local const callee int32 = parser.children(call)[0]
+    if parser.kinds[callee] == NODE_IDENTIFIER {
+        add_sorted(targets, parser.token_text(parser.first_tokens[callee]))
+    }
+}
+
+## Adds a name to a list kept in byte order without repeats, as a BTreeSet does.
+func add_sorted(names string[], name string) {
+    local const wanted uint8[] = name.to_bytes()
+    local var low int64 = 0
+    local var high int64 = names.length
+    while low < high {
+        local const middle int64 = (low + high) / 2
+        local const order int64 = compare_bytes(names[middle].to_bytes(), wanted)
+        if order == 0 {
+            return
+        }
+        if order < 0 {
+            low = middle + 1
+        } else {
+            high = middle
+        }
+    }
+    names.insert(low, name)
+}
+
+## Whether first comes before second in byte order: -1, 0 when they are the same, or 1.
+func compare_bytes(first uint8[], second uint8[]) int64 {
+    local var index int64 = 0
+    while index < first.length and index < second.length {
+        if first[index] != second[index] {
+            if first[index] < second[index] {
+                return -1
+            }
+            return 1
+        }
+        index = index + 1
+    }
+    if first.length < second.length {
+        return -1
+    }
+    if first.length > second.length {
+        return 1
+    }
+    return 0
+}
+
+## The names in byte order without repeats, as a BTreeSet holds them.
+func sorted_unique_texts(names string[]) string[] {
+    local var keys uint8[][] = []
+    local var order int64[] = []
+    local var index int64 = 0
+    for name in names {
+        keys.add(name.to_bytes())
+        order.add(index)
+        index = index + 1
+    }
+    local const sorted int64[] = sorted_by_bytes(order, keys)
+    local var result string[] = []
+    local var previous int64 = -1
+    for position in sorted {
+        if previous < 0 or compare_bytes(keys[previous], keys[position]) != 0 {
+            result.add(names[position])
+        }
+        previous = position
+    }
+    return result
+}
+
+## Positions into keys, in the order of their keys; equal keys keep their order.
+func sorted_by_bytes(order int64[], keys uint8[][]) int64[] {
+    if order.length < 2 {
+        return order.duplicate()
+    }
+    local const middle int64 = order.length / 2
+    local var left int64[] = []
+    local var right int64[] = []
+    local var index int64 = 0
+    while index < order.length {
+        if index < middle {
+            left.add(order[index])
+        } else {
+            right.add(order[index])
+        }
+        index = index + 1
+    }
+    local const first int64[] = sorted_by_bytes(left, keys)
+    local const second int64[] = sorted_by_bytes(right, keys)
+    local var merged int64[] = []
+    local var at_first int64 = 0
+    local var at_second int64 = 0
+    while at_first < first.length or at_second < second.length {
+        if at_second >= second.length or (at_first < first.length and compare_bytes(keys[first[at_first]], keys[second[at_second]]) <= 0) {
+            merged.add(first[at_first])
+            at_first = at_first + 1
+        } else {
+            merged.add(second[at_second])
+            at_second = at_second + 1
+        }
+    }
+    return merged
+}
+

@@ -1,0 +1,12 @@
+#### Printing an array of objects must render every element.
+
+class Item {
+    var value int32 = 7
+}
+
+func main() {
+    local var items Item[] = [Item.new(), Item.new()]
+    print(items)
+    print(items.length)
+    print(items[0].value)
+}

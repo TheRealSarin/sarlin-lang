@@ -1,0 +1,1 @@
+error 1:10:9-1:12:11 unsupported external language 'Go'; expected C, Cpp, or Rust

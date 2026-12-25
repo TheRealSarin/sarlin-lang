@@ -1,0 +1,3 @@
+test: program_while_type_invalid
+build: fails
+error: 4:11: error: expected 'bool', found 'int32'

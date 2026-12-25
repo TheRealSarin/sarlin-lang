@@ -1,0 +1,3 @@
+external Go func work() int32
+    return 1
+end external

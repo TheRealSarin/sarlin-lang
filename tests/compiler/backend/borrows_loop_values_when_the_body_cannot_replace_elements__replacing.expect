@@ -1,0 +1,4 @@
+test: borrows_loop_values_when_the_body_cannot_replace_elements
+check: ok
+section: define i32 @main
+ir: @sarlin_object_retain

@@ -1,0 +1,1 @@
+class Node { var peer Node = Node.new() } func main() { local var node Node = Node.new() }

@@ -1,0 +1,6 @@
+func main() {
+    local var tiny int8 = 500
+    local var medium int16 = 40000
+    local var large int32 = 3000000000
+    local var unsigned uint8 = -1
+}

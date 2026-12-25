@@ -1,0 +1,42 @@
+#### Pool lifecycle split into helpers so each batch gets a fresh stack frame.
+
+func spawn(pool Entity[], count int64) {
+    local var slot int64 = 0
+
+    while slot < count {
+        pool.add(Entity.new(
+            tag: "unit"
+            health.hp: 40 + slot % 37
+            transform.vx: 1 + slot % 3
+            transform.vy: 2 + slot % 5
+        ))
+        slot = slot + 1
+    }
+}
+
+func drive(pool Entity[], passes int64) int64 {
+    local var checksum int64 = 0
+    local var pass int64 = 0
+
+    while pass < passes {
+        for entity, position in pool {
+            checksum = checksum + entity.update(position % 7 + 1)
+        }
+
+        pass = pass + 1
+    }
+
+    return checksum
+}
+
+func count_expired(pool Entity[]) int64 {
+    local var expired int64 = 0
+
+    for entity in pool {
+        if entity.health.hp <= 0 {
+            expired = expired + 1
+        }
+    }
+
+    return expired
+}

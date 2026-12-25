@@ -1,0 +1,15 @@
+#### Composed game agent updated throughout the simulation.
+
+class Agent [Kinematics Vitality] {
+    var identifier uint64 = 0
+    var faction string = "red"
+    var score uint64 = 0
+
+    func update(tick uint64) uint64 {
+        kinematics.advance()
+        vitality.update(tick % 9 + 1)
+        score = score + terrain(identifier + tick + kinematics.x, 24)
+        score = score % 1000000007
+        return score + kinematics.x + kinematics.y + vitality.health + vitality.energy
+    }
+}

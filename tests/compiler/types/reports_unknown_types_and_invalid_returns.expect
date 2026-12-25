@@ -1,0 +1,5 @@
+test: reports_unknown_types_and_invalid_returns
+check: fails
+message: unknown type 'mystery'
+message: function 'missing' must return a value
+message: function without a return type cannot return a value

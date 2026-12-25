@@ -1,0 +1,4 @@
+test: self_is_rejected_outside_class_functions
+build: fails
+error: 'self' cannot be used in a define function because a define is not a value type
+error-count: 3 'self' can only be used inside a class function

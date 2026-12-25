@@ -1,0 +1,16 @@
+func plain(values int64[]) int64 {
+    return values.length
+}
+
+func nothing() {
+}
+
+func main() {
+    local var first job[int64] = run plain([1])
+    local var copies job[int64][] = []
+    local var again job[int64][] = copies.duplicate()
+    print(first)
+    local var nobody job = run nothing()
+    local var value int64 = nobody.wait()
+    run plain([1])
+}

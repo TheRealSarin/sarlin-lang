@@ -1,0 +1,2 @@
+test: accepts_array_functions_and_properties
+check: ok

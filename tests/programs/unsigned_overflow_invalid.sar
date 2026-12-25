@@ -1,0 +1,9 @@
+#### Unsigned arithmetic stops the program when the result does not fit, like signed arithmetic.
+
+func main() {
+    local var small uint8 = 254
+    small = small + 1
+    print(small)
+    small = small + 1
+    print(small)
+}

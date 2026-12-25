@@ -1,0 +1,7 @@
+func main() {
+    local var original int64[][] = [[1], [2]]
+    local var deep int64[][] = original.duplicate()
+
+    deep[0][0] = 7
+    print(original[0][0])
+}

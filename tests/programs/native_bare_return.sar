@@ -1,0 +1,68 @@
+define Counter {
+    var count int32 = 0
+
+    func bump(limit int32) {
+        if count >= limit {
+            return
+        }
+        count = count + 1
+    }
+
+    func value() int32 {
+        return count
+    }
+}
+
+class Tracker [
+    Counter as Ticks
+] {
+    func tick(limit int32) {
+        ticks.bump(limit)
+    }
+
+    func total() int32 {
+        return ticks.value()
+    }
+}
+
+func greet(name string) {
+    if name == "" {
+        print("nobody")
+        return
+    }
+    print("hello " + name)
+}
+
+func first_over(limit int32) {
+    local var values int32[] = [1, 5, 9]
+    local var index int32 = 0
+    while index < 10 {
+        for value in values {
+            if value > limit {
+                print(value)
+                return
+            }
+        }
+        index = index + 1
+    }
+    print("none")
+}
+
+func main() {
+    greet("")
+    greet("Ada")
+    first_over(4)
+    first_over(20)
+
+    local var tracker Tracker = Tracker.new()
+    tracker.tick(2)
+    tracker.tick(2)
+    tracker.tick(2)
+    print(tracker.total())
+    local var label string = "end"
+    if tracker.total() == 2 {
+        print(label)
+        return
+    }
+    print("unreachable")
+}

@@ -1,0 +1,24 @@
+#### Sarlin allocation churn benchmark: build a pool, drive it, release it, repeat.
+
+func main() {
+    local var pool Entity[] = []
+    local var batch int64 = 0
+    local var created int64 = 0
+    local var expired int64 = 0
+    local var checksum int64 = 0
+
+    while batch < 60000 {
+        pool.clear()
+        spawn(pool, 512)
+        created = created + pool.length
+        checksum = checksum + drive(pool, 8)
+        expired = expired + count_expired(pool)
+        batch = batch + 1
+    }
+
+    print(created)
+    print(expired)
+    print(checksum)
+    print(pool.length)
+    print(created + expired + checksum)
+}

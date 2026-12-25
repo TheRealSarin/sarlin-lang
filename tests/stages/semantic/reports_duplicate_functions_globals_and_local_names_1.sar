@@ -1,0 +1,1 @@
+var total int32 = 1 var total int32 = 2 func helper(value int32, value int32) int32 { return value } func helper() {} func main() { local var bob int32 = 1 local var bob int32 = 2 }

@@ -1,0 +1,68 @@
+#### Mixed filesystem, text, collection, and calculation benchmark.
+
+func calculate(seed uint64, rounds uint64) uint64 {
+    local var value uint64 = seed + 17
+    local var round uint64 = 0
+
+    while round < rounds {
+        value = wrapping(value * 1664525 + 1013904223)
+        value = value / 3 + value % 97
+        if value > 4000000000 {
+            value = value / 11
+        }
+        round = round + 1
+    }
+
+    return value
+}
+
+func main() {
+    local const folder string = "sarlin_storage_pipeline_data"
+    local var paths string[] = []
+    local var totals dictionary[string, uint64] = [
+        "bytes": 0
+        "matching": 0
+        "calculation": 0
+    ]
+    local var file_number uint64 = 0
+
+    directory.ensure(folder)
+
+    while file_number < 96 {
+        local var location string = path.join(folder, "records_" + file_number + ".txt")
+        paths.add(location)
+        file.write(location, "storage pipeline file " + file_number)
+
+        local var record uint64 = 0
+        while record < 160 {
+            local var result uint64 = calculate(file_number * 1000 + record, 80)
+            file.append_line(location, "record " + record + " result " + result + " payload alpha beta gamma")
+            totals["calculation"] = wrapping(totals["calculation"] + result)
+            record = record + 1
+        }
+
+        file_number = file_number + 1
+    }
+
+    for location in paths {
+        local var contents string = file.read(location)
+        totals["bytes"] = totals["bytes"] + contents.length
+        if contents.contains("payload alpha beta gamma") and contents.starts_with("storage pipeline") {
+            totals["matching"] = totals["matching"] + 1
+        }
+        local var cleaned string = contents.trim().replace("gamma", "delta")
+        totals["bytes"] = totals["bytes"] + cleaned.length
+    }
+
+    local var listed string[] = directory.list(folder)
+    print(paths.length)
+    print(listed.length)
+    print(totals["bytes"])
+    print(totals["matching"])
+    print(totals["calculation"])
+
+    for location in paths {
+        file.remove(location)
+    }
+    directory.remove(folder)
+}

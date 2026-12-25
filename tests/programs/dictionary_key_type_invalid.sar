@@ -1,0 +1,3 @@
+func main() {
+    local var scores dictionary[float32, int32] = [1.5: 100]
+}

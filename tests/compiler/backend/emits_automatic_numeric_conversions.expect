@@ -1,0 +1,10 @@
+test: emits_automatic_numeric_conversions
+check: ok
+ir: sext i8
+ir: trunc i64
+ir: uitofp i16
+ir: fpext float
+ir: call i64 @sarlin_float_to_integer(double
+ir: fcmp ogt double
+ir: fcmp olt double
+ir: sitofp i8

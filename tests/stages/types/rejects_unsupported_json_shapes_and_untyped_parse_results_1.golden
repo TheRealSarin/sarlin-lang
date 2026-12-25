@@ -1,0 +1,1 @@
+error 1:15:14-1:33:32 JSON.parse requires a destination type, such as 'local var values int32[] = JSON.parse(text)'

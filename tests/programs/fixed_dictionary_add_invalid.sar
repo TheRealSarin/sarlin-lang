@@ -1,0 +1,5 @@
+func main() {
+    local var scores dictionary[string, int32, 2] = ["Bob": 100 "Alice": 80]
+    scores["Bob"] = 120
+    scores["Danny"] = 70
+}

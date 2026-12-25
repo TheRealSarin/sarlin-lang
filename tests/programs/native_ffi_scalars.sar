@@ -1,0 +1,24 @@
+#### Embedded FFI supports every stable scalar ABI type, void returns, and mixed languages.
+
+external C func c_numbers(a int32, b int64, c uint32, d uint64, e float32, f float64) float64
+    return (double)a + (double)b + (double)c + (double)d + (double)e + f;
+end external
+
+external C func c_nothing(value int32)
+    (void)value;
+end external
+
+external Cpp func cpp_numbers(a int32, b int64, c uint32, d uint64, e float32, f float64) float64
+    return static_cast<double>(a) + static_cast<double>(b) + static_cast<double>(c) + static_cast<double>(d) + static_cast<double>(e) + f;
+end external
+
+external Rust func rust_numbers(a int32, b int64, c uint32, d uint64, e float32, f float64) float64
+    a as f64 + b as f64 + c as f64 + d as f64 + e as f64 + f
+end external
+
+func main() {
+    c_nothing(1)
+    print(c_numbers(1, 2, 3, 4, 5.0, 6.0))
+    print(cpp_numbers(2, 4, 6, 8, 10.0, 12.0))
+    print(rust_numbers(3, 6, 9, 12, 15.0, 18.0))
+}

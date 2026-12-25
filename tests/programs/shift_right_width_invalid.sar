@@ -1,0 +1,8 @@
+#### A shift by more bits than the type has stops the program.
+
+func main() {
+    print("before")
+    local const value int64 = 1
+    local var count int64 = 65
+    print(shift_right(value, count))
+}

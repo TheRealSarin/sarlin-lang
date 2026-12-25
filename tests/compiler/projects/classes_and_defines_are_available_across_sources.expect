@@ -1,0 +1,2 @@
+test: classes_and_defines_are_available_across_sources
+check: ok

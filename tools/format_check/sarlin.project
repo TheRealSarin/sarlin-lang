@@ -1,0 +1,3 @@
+name: format_check
+entry: source/main.sar
+language: 1

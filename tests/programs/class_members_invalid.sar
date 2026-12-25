@@ -1,0 +1,17 @@
+define Value {
+    var amount int32 = 0
+}
+
+class Container [
+    Value
+] {
+    const name string = "Container"
+}
+
+func main() {
+    local var item Container = Container.new()
+    item.value.missing()
+    item.name = "Changed"
+    item.value.amount = "wrong"
+    Value.new()
+}

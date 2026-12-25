@@ -1,0 +1,197 @@
+#### Builds and times the programs in benchmarks/:
+####
+####     benchmark [names] [--build-only] [--runs <count>] [--cpu <target>]
+####
+#### Run it from the repository's folder. SARLIN names the compiler to measure; without it,
+#### the sarlin on PATH is used. A program with a file in benchmarks/expected is first run
+#### at a small size and must write exactly that. Each program is then run --runs times
+#### (5 unless given) at its full size, and the middle and the shortest time are shown.
+
+const BUILD_FOLDER string = "build/benchmarks"
+
+## The most a stopwatch counts, in milliseconds: a day.
+const LONGEST_RUN uint64 = 86400000
+
+func benchmark_names() string[] {
+    return ["integer_loop", "callable_signal", "collections_workload", "class_composition", "storage_pipeline", "matrix_chain", "object_churn", "order_processing", "game_save_pipeline", "text_index", "ffi_boundary", "nbody", "spectralnorm", "fannkuchredux", "binarytrees", "fasta"]
+}
+
+## The sizes to check a program at and to time it at, or nothing when it takes none.
+func sizes(name string) string[] {
+    if name == "nbody" {
+        return ["1000", "50000000"]
+    }
+    if name == "spectralnorm" {
+        return ["100", "5500"]
+    }
+    if name == "fannkuchredux" {
+        return ["7", "12"]
+    }
+    if name == "binarytrees" {
+        return ["10", "21"]
+    }
+    if name == "fasta" {
+        return ["1000", "25000000"]
+    }
+    return []
+}
+
+func usage() string {
+    return "usage: benchmark [names] [--build-only] [--runs <count>] [--cpu <target>]"
+}
+
+func stop(message string) {
+    system.error(message + "\n")
+    system.exit(1)
+}
+
+func quoted(text string) string {
+    if system.platform() == "windows" {
+        return "\"" + text + "\""
+    }
+    return "'" + text.replace("'", "'\\''") + "'"
+}
+
+func null_device() string {
+    if system.platform() == "windows" {
+        return "NUL"
+    }
+    return "/dev/null"
+}
+
+func suffix() string {
+    if system.platform() == "windows" {
+        return ".exe"
+    }
+    return ""
+}
+
+func is_count(text string) bool {
+    if text.length == 0 or text.length > 4 {
+        return false
+    }
+    for byte in text.to_bytes() {
+        if byte < 48 or byte > 57 {
+            return false
+        }
+    }
+    return text.to_int64() > 0
+}
+
+func padded(text string, width int64) string {
+    local var result string = text
+    while result.length < width {
+        result = result + " "
+    }
+    return result
+}
+
+func sorted(times uint64[]) uint64[] {
+    local var result uint64[] = times.duplicate()
+    local var index int64 = 1
+    while index < result.length {
+        local const current uint64 = result[index]
+        local var at int64 = index - 1
+        while at >= 0 and result[at] > current {
+            result[at + 1] = result[at]
+            at = at - 1
+        }
+        result[at + 1] = current
+        index = index + 1
+    }
+    return result
+}
+
+func executable(name string) string {
+    return path.absolute(BUILD_FOLDER) + "/" + name + suffix()
+}
+
+func build_benchmark(compiler string, name string, cpu string) {
+    local var command string = quoted(compiler) + " build " + quoted("benchmarks/" + name) + " -o " + quoted(executable(name))
+    if cpu.length > 0 {
+        command = command + " --cpu " + quoted(cpu)
+    }
+    if system.run(command + " > " + null_device()) != 0 {
+        stop(name + " did not build")
+    }
+}
+
+## Runs a program and stops when it fails.
+func run_benchmark(name string, size string, output string) {
+    if system.run(quoted(executable(name)) + " " + size + " > " + quoted(output)) != 0 {
+        stop(name + " failed")
+    }
+}
+
+func check_output(name string, size string) {
+    local const expected string = "benchmarks/expected/" + name + ".txt"
+    if not file.exists(expected) {
+        return
+    }
+    local const produced string = BUILD_FOLDER + "/" + name + ".txt"
+    run_benchmark(name, size, produced)
+    if file.read(produced).replace("\r\n", "\n") != file.read(expected).replace("\r\n", "\n") {
+        stop(name + " wrote something else than " + expected + "; what it wrote is in " + produced)
+    }
+}
+
+func main() {
+    local const arguments string[] = system.arguments()
+    local var names string[] = []
+    local var build_only bool = false
+    local var runs int64 = 5
+    local var cpu string = ""
+    local var index int64 = 0
+    while index < arguments.length {
+        local const argument string = arguments[index]
+        index = index + 1
+        if argument == "--build-only" {
+            build_only = true
+        } else if argument == "--cpu" and index < arguments.length {
+            cpu = arguments[index]
+            index = index + 1
+        } else if argument == "--runs" and index < arguments.length and is_count(arguments[index]) {
+            runs = arguments[index].to_int64()
+            index = index + 1
+        } else if benchmark_names().contains(argument) {
+            names.add(argument)
+        } else {
+            stop("unknown benchmark or option '" + argument + "'\n" + usage())
+        }
+    }
+    if not directory.exists("benchmarks/expected") {
+        stop("run benchmark from the repository's folder")
+    }
+    if names.is_empty() {
+        names = benchmark_names()
+    }
+    local var compiler string = "sarlin"
+    if system.has_environment("SARLIN") {
+        compiler = system.environment("SARLIN")
+    }
+    directory.ensure(BUILD_FOLDER)
+    if not build_only {
+        print(padded("benchmark", 24) + padded("middle ms", 12) + "shortest ms")
+    }
+    for name in names {
+        build_benchmark(compiler, name, cpu)
+        if build_only {
+            print("built " + name)
+            continue
+        }
+        local var size string = ""
+        if not sizes(name).is_empty() {
+            check_output(name, sizes(name)[0])
+            size = sizes(name)[1]
+        }
+        local var times uint64[] = []
+        for run_number in 1 to runs {
+            local const watch Time = Time.stopwatch(LONGEST_RUN)
+            watch.start()
+            run_benchmark(name, size, null_device())
+            times.add(watch.elapsed)
+        }
+        local const ordered uint64[] = sorted(times)
+        print(padded(name, 24) + padded("" + ordered[runs / 2], 12) + ordered[0])
+    }
+}

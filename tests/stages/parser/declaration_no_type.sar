@@ -1,0 +1,1 @@
+func main() { local var x = 5 }

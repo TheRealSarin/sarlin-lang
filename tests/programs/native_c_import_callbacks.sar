@@ -1,0 +1,36 @@
+external C "c_headers/callbacks.h"
+
+func add(left int32, right int32) int32 {
+    return left + right
+}
+
+func multiply(left int32, right int32) int32 {
+    return left * right
+}
+
+func strong_only(userdata CPointer, event Event, source string) bool {
+    return event.strength > 1.0 and source != "mouse"
+}
+
+func halve(value float64) float64 {
+    return value / 2.0
+}
+
+func name_for(index int32) string {
+    if index == 0 {
+        return "one"
+    }
+    return "three"
+}
+
+func main() {
+    local var values int32[] = [1, 2, 3, 4]
+    print(fold(values, 4, 0, add))
+    print(fold(values, 4, 1, multiply))
+    print(count_accepted(strong_only, null))
+    print(apply_twice(halve, 10.0))
+    print(total_name_length(name_for, 2))
+    local var handlers Handlers = Handlers.new(scale: 21)
+    handlers.on_combine = multiply
+    print(run_handlers(handlers))
+}

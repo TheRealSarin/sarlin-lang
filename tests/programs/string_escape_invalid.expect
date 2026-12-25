@@ -1,0 +1,3 @@
+test: unknown_string_escapes_do_not_compile
+build: fails
+error: 4:14: error: unknown escape sequence '\d' in string literal

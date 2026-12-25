@@ -1,0 +1,197 @@
+function poll_event Function(CFunctionType { result: Integer { bits: 32, signed: true }, parameters: [Pointer { target: Named("Event"), constant: false }, Integer { bits: 32, signed: true }], variadic: false }) [event, step]
+function tagged_sum Function(CFunctionType { result: Float { bits: 32 }, parameters: [Named("Tagged")], variadic: false }) [tagged]
+function value_from_float Function(CFunctionType { result: Named("Value"), parameters: [Float { bits: 32 }], variadic: false }) [real]
+typedef Event Record { union: true, name: "Event" }
+typedef KeyEvent Record { union: false, name: "KeyEvent" }
+typedef MouseEvent Record { union: false, name: "MouseEvent" }
+typedef Tagged Record { union: false, name: "Tagged" }
+typedef Value Record { union: true, name: "Value" }
+typedef __NSConstantString Record { union: false, name: "__NSConstantString_tag" }
+typedef __blkcnt64_t Integer { bits: 64, signed: true }
+typedef __blkcnt_t Integer { bits: 64, signed: true }
+typedef __blksize_t Integer { bits: 64, signed: true }
+typedef __builtin_ms_va_list Pointer { target: Char, constant: false }
+typedef __builtin_va_list Array { element: Record { union: false, name: "__va_list_tag" }, length: Some(1) }
+typedef __caddr_t Pointer { target: Char, constant: false }
+typedef __clock_t Integer { bits: 64, signed: true }
+typedef __clockid_t Integer { bits: 32, signed: true }
+typedef __daddr_t Integer { bits: 32, signed: true }
+typedef __dev_t Integer { bits: 64, signed: false }
+typedef __fsblkcnt64_t Integer { bits: 64, signed: false }
+typedef __fsblkcnt_t Integer { bits: 64, signed: false }
+typedef __fsfilcnt64_t Integer { bits: 64, signed: false }
+typedef __fsfilcnt_t Integer { bits: 64, signed: false }
+typedef __fsid_t Record { union: false, name: "__fsid_t" }
+typedef __fsword_t Integer { bits: 64, signed: true }
+typedef __gid_t Integer { bits: 32, signed: false }
+typedef __id_t Integer { bits: 32, signed: false }
+typedef __ino64_t Integer { bits: 64, signed: false }
+typedef __ino_t Integer { bits: 64, signed: false }
+typedef __int128_t Integer { bits: 128, signed: true }
+typedef __int16_t Integer { bits: 16, signed: true }
+typedef __int32_t Integer { bits: 32, signed: true }
+typedef __int64_t Integer { bits: 64, signed: true }
+typedef __int8_t Integer { bits: 8, signed: true }
+typedef __int_least16_t Named("__int16_t")
+typedef __int_least32_t Named("__int32_t")
+typedef __int_least64_t Named("__int64_t")
+typedef __int_least8_t Named("__int8_t")
+typedef __intmax_t Integer { bits: 64, signed: true }
+typedef __intptr_t Integer { bits: 64, signed: true }
+typedef __key_t Integer { bits: 32, signed: true }
+typedef __loff_t Named("__off64_t")
+typedef __mode_t Integer { bits: 32, signed: false }
+typedef __nlink_t Integer { bits: 64, signed: false }
+typedef __off64_t Integer { bits: 64, signed: true }
+typedef __off_t Integer { bits: 64, signed: true }
+typedef __pid_t Integer { bits: 32, signed: true }
+typedef __quad_t Integer { bits: 64, signed: true }
+typedef __rlim64_t Integer { bits: 64, signed: false }
+typedef __rlim_t Integer { bits: 64, signed: false }
+typedef __sig_atomic_t Integer { bits: 32, signed: true }
+typedef __socklen_t Integer { bits: 32, signed: false }
+typedef __ssize_t Integer { bits: 64, signed: true }
+typedef __suseconds64_t Integer { bits: 64, signed: true }
+typedef __suseconds_t Integer { bits: 64, signed: true }
+typedef __syscall_slong_t Integer { bits: 64, signed: true }
+typedef __syscall_ulong_t Integer { bits: 64, signed: false }
+typedef __time_t Integer { bits: 64, signed: true }
+typedef __timer_t Pointer { target: Void, constant: false }
+typedef __u_char Integer { bits: 8, signed: false }
+typedef __u_int Integer { bits: 32, signed: false }
+typedef __u_long Integer { bits: 64, signed: false }
+typedef __u_quad_t Integer { bits: 64, signed: false }
+typedef __u_short Integer { bits: 16, signed: false }
+typedef __uid_t Integer { bits: 32, signed: false }
+typedef __uint128_t Integer { bits: 128, signed: false }
+typedef __uint16_t Integer { bits: 16, signed: false }
+typedef __uint32_t Integer { bits: 32, signed: false }
+typedef __uint64_t Integer { bits: 64, signed: false }
+typedef __uint8_t Integer { bits: 8, signed: false }
+typedef __uint_least16_t Named("__uint16_t")
+typedef __uint_least32_t Named("__uint32_t")
+typedef __uint_least64_t Named("__uint64_t")
+typedef __uint_least8_t Named("__uint8_t")
+typedef __uintmax_t Integer { bits: 64, signed: false }
+typedef __useconds_t Integer { bits: 32, signed: false }
+typedef int16_t Named("__int16_t")
+typedef int32_t Named("__int32_t")
+typedef int64_t Named("__int64_t")
+typedef int8_t Named("__int8_t")
+typedef int_fast16_t Integer { bits: 64, signed: true }
+typedef int_fast32_t Integer { bits: 64, signed: true }
+typedef int_fast64_t Integer { bits: 64, signed: true }
+typedef int_fast8_t Integer { bits: 8, signed: true }
+typedef int_least16_t Named("__int_least16_t")
+typedef int_least32_t Named("__int_least32_t")
+typedef int_least64_t Named("__int_least64_t")
+typedef int_least8_t Named("__int_least8_t")
+typedef intmax_t Named("__intmax_t")
+typedef intptr_t Integer { bits: 64, signed: true }
+typedef uint16_t Named("__uint16_t")
+typedef uint32_t Named("__uint32_t")
+typedef uint64_t Named("__uint64_t")
+typedef uint8_t Named("__uint8_t")
+typedef uint_fast16_t Integer { bits: 64, signed: false }
+typedef uint_fast32_t Integer { bits: 64, signed: false }
+typedef uint_fast64_t Integer { bits: 64, signed: false }
+typedef uint_fast8_t Integer { bits: 8, signed: false }
+typedef uint_least16_t Named("__uint_least16_t")
+typedef uint_least32_t Named("__uint_least32_t")
+typedef uint_least64_t Named("__uint_least64_t")
+typedef uint_least8_t Named("__uint_least8_t")
+typedef uintmax_t Named("__uintmax_t")
+typedef uintptr_t Integer { bits: 64, signed: false }
+record Event "union Event"
+  field type Named("uint32_t")
+  field key Named("KeyEvent")
+  field mouse Named("MouseEvent")
+  field padding Array { element: Named("uint8_t"), length: Some(32) }
+record KeyEvent "struct KeyEvent"
+  field type Named("uint32_t")
+  field key Integer { bits: 32, signed: true }
+record MouseEvent "struct MouseEvent"
+  field type Named("uint32_t")
+  field x Float { bits: 32 }
+  field y Float { bits: 32 }
+record Tagged "struct Tagged"
+  field kind Integer { bits: 32, signed: true }
+  field - Record { union: true, name: "Tagged_anonymous_1" }
+record Tagged_anonymous_1 ""
+  field number Integer { bits: 32, signed: true }
+  field decimal Float { bits: 32 }
+record Value "union Value"
+  field whole Named("int32_t")
+  field real Float { bits: 32 }
+  field bytes Array { element: Named("uint8_t"), length: Some(4) }
+record __fsid_t "__fsid_t"
+  field __val Array { element: Integer { bits: 32, signed: true }, length: Some(2) }
+macro INT16_C 1 false
+macro INT32_C 1 false
+macro INT64_C 1 false
+macro INT8_C 1 false
+macro INTMAX_C 1 false
+macro UINT16_C 1 false
+macro UINT32_C 1 false
+macro UINT64_C 1 false
+macro UINT8_C 1 false
+macro UINTMAX_C 1 false
+macro __ASMNAME 1 false
+macro __ASMNAME2 2 false
+macro __CONCAT 2 false
+macro __GLIBC_PREREQ 2 false
+macro __GLIBC_USE 1 false
+macro __GNUC_PREREQ 2 false
+macro __INT16_C 1 false
+macro __INT32_C 1 false
+macro __INT64_C 1 false
+macro __INT8_C 1 false
+macro __INTMAX_C 1 false
+macro __LDBL_REDIR 2 false
+macro __LDBL_REDIR1 3 false
+macro __LDBL_REDIR1_NTH 3 false
+macro __LDBL_REDIR2_DECL 1 false
+macro __LDBL_REDIR_DECL 1 false
+macro __LDBL_REDIR_NTH 2 false
+macro __NTH 1 false
+macro __NTHNL 1 false
+macro __P 1 false
+macro __PMT 1 false
+macro __REDIRECT 3 false
+macro __REDIRECT_LDBL 3 false
+macro __REDIRECT_NTH 3 false
+macro __REDIRECT_NTHNL 3 false
+macro __REDIRECT_NTH_LDBL 3 false
+macro __STRING 1 false
+macro __UINT16_C 1 false
+macro __UINT32_C 1 false
+macro __UINT64_C 1 false
+macro __UINT8_C 1 false
+macro __UINTMAX_C 1 false
+macro __attr_access 1 false
+macro __attr_access_none 1 false
+macro __attr_dealloc 2 false
+macro __attribute_alloc_align__ 1 false
+macro __attribute_alloc_size__ 1 false
+macro __attribute_copy__ 1 false
+macro __attribute_deprecated_msg__ 1 false
+macro __attribute_format_arg__ 1 false
+macro __attribute_format_strfmon__ 2 false
+macro __attribute_nonnull__ 1 false
+macro __bos 1 false
+macro __bos0 1 false
+macro __errordecl 2 false
+macro __fortified_attr_access 3 false
+macro __glibc_clang_prereq 2 false
+macro __glibc_const_generic 3 false
+macro __glibc_has_attribute 1 false
+macro __glibc_has_builtin 1 false
+macro __glibc_has_extension 1 false
+macro __glibc_likely 1 false
+macro __glibc_macro_warning 1 false
+macro __glibc_macro_warning1 1 false
+macro __glibc_objsize 1 false
+macro __glibc_objsize0 1 false
+macro __glibc_unlikely 1 false
+macro __nonnull 1 false
+macro __warnattr 1 false

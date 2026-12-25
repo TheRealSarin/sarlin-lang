@@ -1,0 +1,4 @@
+class Product [Pricing] {
+    var name string = "Unknown"
+    var category string = "uncategorised"
+}

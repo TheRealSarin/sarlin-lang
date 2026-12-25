@@ -1,0 +1,20 @@
+#### File docs  
+####   
+## Doc for main	
+func main() {
+    local var x int32 = 0xFF8800 + 0xff + 0x0 + 0x000000000000000000000000000000000000001
+    local var big uint64 = 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF
+    local var f float64 = 5.5 * 10 / 3 % 2 - 1
+    local var t Time = Time.countdown(01:30:00:000)
+    local var d dictionary[int32, string] = [1: "one" 2:"two"]
+    if a == b and a != 0 or not false { } else if a >= b or a <= b or a > b or a < b { }
+    while true { continue break }
+    for i in 1 to 3 { }
+    print("a\nb\tc\rd\\e\"f" + "" + "héllo 世界 😀")
+    run together take self null emit signal callable as define class const return
+    x.y[0] = (1)
+}
+###
+ignored ### block é
+  ###  
+# plain comment

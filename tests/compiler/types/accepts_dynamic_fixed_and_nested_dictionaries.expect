@@ -1,0 +1,2 @@
+test: accepts_dynamic_fixed_and_nested_dictionaries
+check: ok

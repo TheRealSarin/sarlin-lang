@@ -1,0 +1,3 @@
+test: rejects_shadowing
+check: fails
+first: name 'score' is already declared in an outer scope

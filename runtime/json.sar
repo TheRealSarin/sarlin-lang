@@ -1,0 +1,850 @@
+## JSON text from values, and values from JSON text.
+
+## Text being written: a string whose header is filled in when it is finished, and how
+## many bytes it holds and has room for.
+const SARLIN_OUTPUT_STRING int64 = 0
+const SARLIN_OUTPUT_LENGTH int64 = 8
+const SARLIN_OUTPUT_CAPACITY int64 = 16
+
+cold func sarlin_output_grow(output address, needed uint64) {
+    local var capacity uint64 = load_uint64(output, SARLIN_OUTPUT_CAPACITY)
+    if capacity == 0 {
+        capacity = 64
+    }
+    while capacity < needed {
+        if capacity > 4611686018427387904 {
+            sarlin_abort()
+        }
+        capacity = capacity * 2
+    }
+    local const string_memory address = sarlin_reallocate(load_address(output, SARLIN_OUTPUT_STRING), SARLIN_STRING_SIZE + capacity + 1)
+    store_address(output, SARLIN_OUTPUT_STRING, string_memory)
+    store_uint64(output, SARLIN_OUTPUT_CAPACITY, capacity)
+}
+
+## Makes room for count more bytes, counts them as written, and gives where they go.
+inline func sarlin_output_take(output address, count uint64) address {
+    local const length uint64 = load_uint64(output, SARLIN_OUTPUT_LENGTH)
+    local const needed uint64 = length + count
+    if needed > load_uint64(output, SARLIN_OUTPUT_CAPACITY) {
+        sarlin_output_grow(output, needed)
+    }
+    store_uint64(output, SARLIN_OUTPUT_LENGTH, needed)
+    return address_add(load_address(output, SARLIN_OUTPUT_STRING), SARLIN_STRING_SIZE + length)
+}
+
+inline func sarlin_output_byte(output address, byte uint8) {
+    store_uint8(sarlin_output_take(output, 1), 0, byte)
+}
+
+func sarlin_output_bytes(output address, bytes address, count uint64) {
+    if count != 0 {
+        memory_copy(sarlin_output_take(output, count), bytes, count)
+    }
+}
+
+## The text written, as a string of exactly its size.
+func sarlin_output_finish(output address) address {
+    local const length uint64 = load_uint64(output, SARLIN_OUTPUT_LENGTH)
+    if length == 0 {
+        return sarlin_string_allocate(0)
+    }
+    local const result address = sarlin_reallocate(load_address(output, SARLIN_OUTPUT_STRING), SARLIN_STRING_SIZE + length + 1)
+    local const data address = address_add(result, SARLIN_STRING_SIZE)
+    store_uint64(result, SARLIN_STRING_REFERENCES, 1)
+    store_uint64(result, SARLIN_STRING_LENGTH, length)
+    store_uint64(result, SARLIN_STRING_HASH, 0)
+    store_uint64(result, SARLIN_STRING_CAPACITY, length)
+    store_address(result, SARLIN_STRING_DATA, data)
+    store_uint8(data, length, 0)
+    return result
+}
+
+never func sarlin_serialization_error(before address, detail address, after address) {
+    sarlin_error_text(text_address("runtime error: "))
+    sarlin_error_text(before)
+    sarlin_error_text(detail)
+    sarlin_error_text(after)
+    sarlin_error_end()
+}
+
+func sarlin_json_append_escaped(output address, byte uint8) {
+    local var letter uint8 = 0
+    if byte == 34 or byte == 92 {
+        letter = byte
+    } else if byte == 8 {
+        letter = 98
+    } else if byte == 12 {
+        letter = 102
+    } else if byte == 10 {
+        letter = 110
+    } else if byte == 13 {
+        letter = 114
+    } else if byte == 9 {
+        letter = 116
+    }
+    if letter != 0 {
+        local const pair address = sarlin_output_take(output, 2)
+        store_uint8(pair, 0, 92)
+        store_uint8(pair, 1, letter)
+        return
+    }
+    local const digits address = text_address("0123456789abcdef")
+    local const escaped address = sarlin_output_take(output, 6)
+    memory_copy(escaped, text_address("\\u00"), 4)
+    store_uint8(escaped, 4, load_uint8(digits, shift_right(byte, 4)))
+    store_uint8(escaped, 5, load_uint8(digits, bit_and(byte, 15)))
+}
+
+func sarlin_json_append_string(output address, value address) {
+    local const length uint64 = load_uint64(value, SARLIN_STRING_LENGTH)
+    local const data address = load_address(value, SARLIN_STRING_DATA)
+    sarlin_output_byte(output, 34)
+    # Bytes that need no escape are copied a run at a time.
+    local var start uint64 = 0
+    local var position uint64 = 0
+    while position < length {
+        local const byte uint8 = load_uint8(data, position)
+        if byte < 32 or byte == 34 or byte == 92 {
+            sarlin_output_bytes(output, address_add(data, start), position - start)
+            sarlin_json_append_escaped(output, byte)
+            start = position + 1
+        }
+        position = position + 1
+    }
+    sarlin_output_bytes(output, address_add(data, start), length - start)
+    sarlin_output_byte(output, 34)
+}
+
+func sarlin_json_append_unsigned(output address, value uint64, negative bool) {
+    local const end address = address_add(stack_space(32), 32)
+    local var start int64 = sarlin_write_digits(end, value)
+    if negative {
+        start = start - 1
+        store_uint8(end, start, 45)
+    }
+    sarlin_output_bytes(output, address_add(end, start), 0 - start)
+}
+
+func sarlin_json_append_signed(output address, value int64) {
+    if value < 0 {
+        sarlin_json_append_unsigned(output, 0 - value, true)
+    } else {
+        sarlin_json_append_unsigned(output, value, false)
+    }
+}
+
+## All exponent bits are set in infinities and in what is not a number.
+inline func sarlin_is_finite(value float64) bool {
+    return bit_and(shift_right(float_bits(value), 52), 2047) != 2047
+}
+
+func sarlin_json_append_float(output address, value float64, precision int32, type_name address) {
+    if not sarlin_is_finite(value) {
+        sarlin_serialization_error(text_address("cannot encode non-finite "), type_name, text_address(" as JSON"))
+    }
+    local const buffer address = stack_space(64)
+    local const length int32 = sarlin_format_float(buffer, 64, value, precision)
+    if length < 0 or length >= 64 {
+        sarlin_abort()
+    }
+    sarlin_output_bytes(output, buffer, length)
+}
+
+func sarlin_json_append_array(output address, array address) {
+    local const length uint64 = load_uint64(array, SARLIN_ARRAY_LENGTH)
+    local const data address = load_address(array, SARLIN_ARRAY_DATA)
+    local const width uint64 = load_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
+    sarlin_output_byte(output, 91)
+    local var position uint64 = 0
+    while position < length {
+        if position != 0 {
+            sarlin_output_byte(output, 44)
+        }
+        sarlin_json_append_value(output, address_add(data, position * width), kind)
+        position = position + 1
+    }
+    sarlin_output_byte(output, 93)
+}
+
+func sarlin_json_append_dictionary(output address, dictionary address) {
+    if load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND) != SARLIN_KIND_STRING {
+        sarlin_serialization_error(text_address("JSON dictionaries must use "), text_address("string"), text_address(" keys"))
+    }
+    local const length uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH)
+    local const keys address = load_address(dictionary, SARLIN_DICTIONARY_KEYS)
+    local const values address = load_address(dictionary, SARLIN_DICTIONARY_VALUES)
+    local const width uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
+    local const kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND)
+    sarlin_output_byte(output, 123)
+    local var position uint64 = 0
+    while position < length {
+        if position != 0 {
+            sarlin_output_byte(output, 44)
+        }
+        sarlin_json_append_string(output, integer_to_address(load_uint64(keys, position * 8)))
+        sarlin_output_byte(output, 58)
+        sarlin_json_append_value(output, address_add(values, position * width), kind)
+        position = position + 1
+    }
+    sarlin_output_byte(output, 125)
+}
+
+func sarlin_json_append_value(output address, value address, kind uint8) {
+    if kind == SARLIN_KIND_STRING {
+        sarlin_json_append_string(output, load_address(value, 0))
+    } else if kind == SARLIN_KIND_ARRAY {
+        sarlin_json_append_array(output, load_address(value, 0))
+    } else if kind == SARLIN_KIND_DICTIONARY {
+        sarlin_json_append_dictionary(output, load_address(value, 0))
+    } else if kind == 1 {
+        sarlin_json_append_signed(output, load_int8(value, 0))
+    } else if kind == 2 {
+        sarlin_json_append_signed(output, load_int16(value, 0))
+    } else if kind == 3 {
+        sarlin_json_append_signed(output, load_int32(value, 0))
+    } else if kind == 4 {
+        sarlin_json_append_signed(output, load_int64(value, 0))
+    } else if kind == 5 {
+        sarlin_json_append_unsigned(output, load_uint8(value, 0), false)
+    } else if kind == 6 {
+        sarlin_json_append_unsigned(output, load_uint16(value, 0), false)
+    } else if kind == 12 {
+        sarlin_json_append_unsigned(output, load_uint32(value, 0), false)
+    } else if kind == 13 {
+        sarlin_json_append_unsigned(output, load_uint64(value, 0), false)
+    } else if kind == 7 {
+        sarlin_json_append_float(output, load_float32(value, 0), 9, text_address("float32"))
+    } else if kind == 8 {
+        sarlin_json_append_float(output, load_float64(value, 0), 17, text_address("float64"))
+    } else if kind == 9 {
+        if load_uint8(value, 0) != 0 {
+            sarlin_output_bytes(output, text_address("true"), 4)
+        } else {
+            sarlin_output_bytes(output, text_address("false"), 5)
+        }
+    } else {
+        sarlin_serialization_error(text_address("JSON does not support runtime value kind "), text_address("object"), text_address(""))
+    }
+}
+
+func sarlin_json_stringify(value address, kind uint8) address {
+    local const output address = stack_bytes(24)
+    sarlin_json_append_value(output, value, kind)
+    return sarlin_output_finish(output)
+}
+
+## Where reading a JSON text has got to.
+const SARLIN_JSON_DATA int64 = 0
+const SARLIN_JSON_LENGTH int64 = 8
+const SARLIN_JSON_POSITION int64 = 16
+
+never func sarlin_json_fail(parser address, message address) {
+    sarlin_error_text(text_address("runtime error: invalid JSON at byte "))
+    sarlin_error_unsigned(load_uint64(parser, SARLIN_JSON_POSITION))
+    sarlin_error_text(text_address(": "))
+    sarlin_error_text(message)
+    sarlin_error_end()
+}
+
+## The next byte, without passing it, or 0 at the end. A zero byte in the text is never
+## a byte the reader looks for, so the two need no telling apart.
+inline func sarlin_json_peek(parser address) uint8 {
+    local const position uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    if position >= load_uint64(parser, SARLIN_JSON_LENGTH) {
+        return 0
+    }
+    return load_uint8(load_address(parser, SARLIN_JSON_DATA), position)
+}
+
+inline func sarlin_json_advance(parser address, count uint64) {
+    store_uint64(parser, SARLIN_JSON_POSITION, load_uint64(parser, SARLIN_JSON_POSITION) + count)
+}
+
+inline func sarlin_json_at_end(parser address) bool {
+    return load_uint64(parser, SARLIN_JSON_POSITION) >= load_uint64(parser, SARLIN_JSON_LENGTH)
+}
+
+func sarlin_json_skip_space(parser address) {
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    local const length uint64 = load_uint64(parser, SARLIN_JSON_LENGTH)
+    local var position uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    while position < length {
+        local const byte uint8 = load_uint8(data, position)
+        if byte != 32 and byte != 10 and byte != 13 and byte != 9 {
+            break
+        }
+        position = position + 1
+    }
+    store_uint64(parser, SARLIN_JSON_POSITION, position)
+}
+
+inline func sarlin_json_expect(parser address, expected uint8) {
+    if sarlin_json_peek(parser) != expected {
+        sarlin_json_fail(parser, text_address("unexpected character"))
+    }
+    sarlin_json_advance(parser, 1)
+}
+
+## Four hexadecimal digits as a number.
+func sarlin_json_code_unit(parser address) uint32 {
+    local var result uint32 = 0
+    local var index int32 = 0
+    while index < 4 {
+        if sarlin_json_at_end(parser) {
+            sarlin_json_fail(parser, text_address("incomplete Unicode escape"))
+        }
+        local const byte uint8 = sarlin_json_peek(parser)
+        local const lower uint8 = bit_or(byte, 32)
+        sarlin_json_advance(parser, 1)
+        local var digit uint32 = 0
+        if sarlin_is_digit(byte) {
+            digit = byte - 48
+        } else if lower >= 97 and lower <= 102 {
+            digit = lower - 87
+        } else {
+            sarlin_json_fail(parser, text_address("invalid Unicode escape"))
+        }
+        result = result * 16 + digit
+        index = index + 1
+    }
+    return result
+}
+
+## The code point of a \u escape, whose "\u" was read already, with the escape after it
+## when the two are a surrogate pair.
+func sarlin_json_code_point(parser address) uint32 {
+    local const unit uint32 = sarlin_json_code_unit(parser)
+    if unit < 55296 or unit > 57343 {
+        return unit
+    }
+    if unit >= 56320 {
+        sarlin_json_fail(parser, text_address("low surrogate has no preceding high surrogate"))
+    }
+    local const position uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    if position + 2 > load_uint64(parser, SARLIN_JSON_LENGTH) or load_uint8(data, position) != 92 or load_uint8(data, position + 1) != 117 {
+        sarlin_json_fail(parser, text_address("high surrogate is not followed by a low surrogate"))
+    }
+    sarlin_json_advance(parser, 2)
+    local const low uint32 = sarlin_json_code_unit(parser)
+    if low < 56320 or low > 57343 {
+        sarlin_json_fail(parser, text_address("high surrogate is not followed by a low surrogate"))
+    }
+    return 65536 + (unit - 55296) * 1024 + (low - 56320)
+}
+
+## Writes a code point as UTF-8 and gives how many bytes it took.
+func sarlin_write_code_point(target address, code_point uint32) int64 {
+    if code_point < 128 {
+        store_uint8(target, 0, code_point)
+        return 1
+    }
+    local const last uint8 = bit_or(128, bit_and(code_point, 63))
+    if code_point < 2048 {
+        store_uint8(target, 0, bit_or(192, shift_right(code_point, 6)))
+        store_uint8(target, 1, last)
+        return 2
+    }
+    local const third uint8 = bit_or(128, bit_and(shift_right(code_point, 6), 63))
+    if code_point < 65536 {
+        store_uint8(target, 0, bit_or(224, shift_right(code_point, 12)))
+        store_uint8(target, 1, third)
+        store_uint8(target, 2, last)
+        return 3
+    }
+    store_uint8(target, 0, bit_or(240, shift_right(code_point, 18)))
+    store_uint8(target, 1, bit_or(128, bit_and(shift_right(code_point, 12), 63)))
+    store_uint8(target, 2, third)
+    store_uint8(target, 3, last)
+    return 4
+}
+
+## The first position from start on that holds a quote, a backslash or a control
+## character, or length.
+inline func sarlin_json_plain_end(data address, start uint64, length uint64) uint64 {
+    local var position uint64 = start
+    while position < length {
+        local const byte uint8 = load_uint8(data, position)
+        if byte < 32 or byte == 34 or byte == 92 {
+            break
+        }
+        position = position + 1
+    }
+    return position
+}
+
+func sarlin_json_parse_string(parser address) address {
+    sarlin_json_expect(parser, 34)
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    local const length uint64 = load_uint64(parser, SARLIN_JSON_LENGTH)
+    local const start uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    local const plain uint64 = sarlin_json_plain_end(data, start, length)
+    if plain < length and load_uint8(data, plain) == 34 {
+        store_uint64(parser, SARLIN_JSON_POSITION, plain + 1)
+        return sarlin_string_from_memory(address_add(data, start), plain - start)
+    }
+    return sarlin_json_parse_escaped_string(parser, start)
+}
+
+## A string with escapes. Decoding never makes it longer, so the bytes up to its closing
+## quote are room enough.
+func sarlin_json_parse_escaped_string(parser address, start uint64) address {
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    local const length uint64 = load_uint64(parser, SARLIN_JSON_LENGTH)
+    local var close uint64 = start
+    while close < length and load_uint8(data, close) != 34 {
+        if load_uint8(data, close) == 92 {
+            close = close + 1
+        }
+        close = close + 1
+    }
+    if close > length {
+        close = length
+    }
+    local const result address = sarlin_string_allocate(close - start)
+    local const text address = load_address(result, SARLIN_STRING_DATA)
+    local var written int64 = 0
+    local var position uint64 = start
+    while true {
+        local const plain uint64 = sarlin_json_plain_end(data, position, length)
+        memory_copy(address_add(text, written), address_add(data, position), plain - position)
+        written = written + (plain - position)
+        if plain == length {
+            store_uint64(parser, SARLIN_JSON_POSITION, length)
+            sarlin_json_fail(parser, text_address("unterminated string"))
+        }
+        store_uint64(parser, SARLIN_JSON_POSITION, plain + 1)
+        local const byte uint8 = load_uint8(data, plain)
+        if byte == 34 {
+            break
+        }
+        if byte < 32 {
+            sarlin_json_fail(parser, text_address("unescaped control character in string"))
+        }
+        if plain + 1 == length {
+            sarlin_json_fail(parser, text_address("incomplete string escape"))
+        }
+        local const letter uint8 = load_uint8(data, plain + 1)
+        store_uint64(parser, SARLIN_JSON_POSITION, plain + 2)
+        if letter == 117 {
+            written = written + sarlin_write_code_point(address_add(text, written), sarlin_json_code_point(parser))
+        } else {
+            store_uint8(text, written, sarlin_json_escaped_byte(parser, letter))
+            written = written + 1
+        }
+        position = load_uint64(parser, SARLIN_JSON_POSITION)
+    }
+    store_uint64(result, SARLIN_STRING_LENGTH, written)
+    store_uint8(text, written, 0)
+    return result
+}
+
+## The byte that a backslash and this letter stand for.
+func sarlin_json_escaped_byte(parser address, letter uint8) uint8 {
+    if letter == 34 or letter == 92 or letter == 47 {
+        return letter
+    } else if letter == 98 {
+        return 8
+    } else if letter == 102 {
+        return 12
+    } else if letter == 110 {
+        return 10
+    } else if letter == 114 {
+        return 13
+    } else if letter == 116 {
+        return 9
+    }
+    sarlin_json_fail(parser, text_address("unknown string escape"))
+}
+
+inline func sarlin_json_integer_bits(kind uint8) uint8 {
+    if kind == 1 or kind == 5 {
+        return 8
+    } else if kind == 2 or kind == 6 {
+        return 16
+    } else if kind == 3 or kind == 12 {
+        return 32
+    }
+    return 64
+}
+
+func sarlin_json_store_integer(destination address, bits uint8, value uint64) {
+    if bits == 8 {
+        store_uint8(destination, 0, value)
+    } else if bits == 16 {
+        store_uint16(destination, 0, value)
+    } else if bits == 32 {
+        store_uint32(destination, 0, value)
+    } else {
+        store_uint64(destination, 0, value)
+    }
+}
+
+## The value of the number text between two positions, as strtod reads it. The caller has
+## checked that it is a number.
+func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
+    local const negative bool = load_uint8(data, start) == 45
+    local var position uint64 = start
+    if negative {
+        position = position + 1
+    }
+    # Up to 19 digits and a small power of ten need no strtod: whole numbers up to 2^53
+    # and powers up to 10^22 are exact, and one operation on them is rounded once.
+    local const first uint64 = position
+    local var digits uint64 = 0
+    local var exponent int64 = 0
+    local var fraction bool = false
+    while position < end {
+        local const byte uint8 = load_uint8(data, position)
+        if byte == 46 {
+            fraction = true
+        } else if sarlin_is_digit(byte) {
+            digits = digits * 10 + (byte - 48)
+            if fraction {
+                exponent = exponent - 1
+            }
+        } else {
+            break
+        }
+        position = position + 1
+    }
+    local var exact bool = position - first <= 19
+    if position < end {
+        # At the 'e'.
+        position = position + 1
+        local const sign uint8 = load_uint8(data, position)
+        if sign == 45 or sign == 43 {
+            position = position + 1
+        }
+        if end - position > 4 {
+            exact = false
+        } else {
+            local var power int64 = 0
+            while position < end {
+                power = power * 10 + (load_uint8(data, position) - 48)
+                position = position + 1
+            }
+            if sign == 45 {
+                power = 0 - power
+            }
+            exponent = exponent + power
+        }
+    }
+    if exact and digits <= 9007199254740992 and exponent >= -22 and exponent <= 22 {
+        local var value float64 = digits
+        local var scale float64 = 1.0
+        local var steps int64 = exponent
+        if exponent < 0 {
+            steps = 0 - exponent
+        }
+        while steps > 0 {
+            scale = scale * 10.0
+            steps = steps - 1
+        }
+        if exponent < 0 {
+            value = value / scale
+        } else {
+            value = value * scale
+        }
+        if negative {
+            # Setting the sign bit gives negative zero too.
+            return float_from_bits(bit_or(float_bits(value), 9223372036854775808))
+        }
+        return value
+    }
+    # strtod could read past the number, so it gets a copy that ends with it.
+    local const length uint64 = end - start
+    local var text address = stack_space(64)
+    if length >= 64 {
+        text = sarlin_allocate(length + 1)
+    }
+    memory_copy(text, address_add(data, start), length)
+    store_uint8(text, length, 0)
+    local const result float64 = strtod(text, null)
+    if length >= 64 {
+        free(text)
+    }
+    return result
+}
+
+func sarlin_json_parse_float(parser address, start uint64, kind uint8, destination address) {
+    local const value float64 = sarlin_json_float_value(load_address(parser, SARLIN_JSON_DATA), start, load_uint64(parser, SARLIN_JSON_POSITION))
+    if not sarlin_is_finite(value) {
+        sarlin_json_fail(parser, text_address("number is outside the supported range"))
+    }
+    if kind == 8 {
+        store_float64(destination, 0, value)
+    } else if kind == 7 {
+        local const result float32 = value
+        if not sarlin_is_finite(result) {
+            sarlin_json_fail(parser, text_address("number is outside the float32 range"))
+        }
+        store_float32(destination, 0, result)
+    } else {
+        local const bits uint8 = sarlin_json_integer_bits(kind)
+        local var is_signed uint8 = 0
+        if kind <= 4 {
+            is_signed = 1
+        }
+        sarlin_json_store_integer(destination, bits, sarlin_float_to_integer(value, bits, is_signed))
+    }
+}
+
+func sarlin_json_parse_integer(parser address, start uint64, kind uint8, destination address) {
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    local const end uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    local const bits uint64 = sarlin_json_integer_bits(kind)
+    local const is_signed bool = kind <= 4
+    local const negative bool = load_uint8(data, start) == 45
+    if negative and not is_signed {
+        sarlin_json_fail(parser, text_address("negative number cannot be stored in an unsigned integer"))
+    }
+    # The largest magnitude of any type of this sign, and of the destination.
+    local var widest uint64 = SARLIN_IMMORTAL
+    local var highest uint64 = sarlin_highest_unsigned(bits)
+    local var position uint64 = start
+    if is_signed {
+        widest = 9223372036854775807
+        highest = sarlin_highest_unsigned(bits - 1)
+    }
+    if negative {
+        widest = widest + 1
+        highest = highest + 1
+        position = position + 1
+    }
+    local var value uint64 = 0
+    while position < end {
+        local const digit uint64 = load_uint8(data, position) - 48
+        if value > (widest - digit) / 10 {
+            if is_signed {
+                sarlin_json_fail(parser, text_address("integer is outside the int64 range"))
+            }
+            sarlin_json_fail(parser, text_address("integer is outside the uint64 range"))
+        }
+        value = value * 10 + digit
+        position = position + 1
+    }
+    if value > highest {
+        sarlin_json_fail(parser, text_address("integer is outside the destination type's range"))
+    }
+    if negative {
+        value = 0 - value
+    }
+    sarlin_json_store_integer(destination, bits, value)
+}
+
+func sarlin_json_parse_number(parser address, kind uint8, destination address) {
+    local const data address = load_address(parser, SARLIN_JSON_DATA)
+    local const length uint64 = load_uint64(parser, SARLIN_JSON_LENGTH)
+    local const start uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    local var position uint64 = start
+    if load_uint8(data, position) == 45 {
+        position = position + 1
+    }
+    store_uint64(parser, SARLIN_JSON_POSITION, position)
+    if position >= length {
+        sarlin_json_fail(parser, text_address("incomplete number"))
+    }
+    if load_uint8(data, position) == 48 {
+        position = position + 1
+        store_uint64(parser, SARLIN_JSON_POSITION, position)
+        if position < length and sarlin_is_digit(load_uint8(data, position)) {
+            sarlin_json_fail(parser, text_address("a number cannot have a leading zero"))
+        }
+    } else if sarlin_is_digit(load_uint8(data, position)) {
+        position = sarlin_digits_end(data, position, length)
+    } else {
+        sarlin_json_fail(parser, text_address("invalid number"))
+    }
+    local var whole bool = true
+    if position < length and load_uint8(data, position) == 46 {
+        whole = false
+        local const digits uint64 = position + 1
+        position = sarlin_digits_end(data, digits, length)
+        if position == digits {
+            store_uint64(parser, SARLIN_JSON_POSITION, position)
+            sarlin_json_fail(parser, text_address("fraction has no digits"))
+        }
+    }
+    if position < length and bit_or(load_uint8(data, position), 32) == 101 {
+        whole = false
+        local var digits uint64 = position + 1
+        if digits < length and (load_uint8(data, digits) == 43 or load_uint8(data, digits) == 45) {
+            digits = digits + 1
+        }
+        position = sarlin_digits_end(data, digits, length)
+        if position == digits {
+            store_uint64(parser, SARLIN_JSON_POSITION, position)
+            sarlin_json_fail(parser, text_address("exponent has no digits"))
+        }
+    }
+    store_uint64(parser, SARLIN_JSON_POSITION, position)
+    if whole and kind != 7 and kind != 8 {
+        sarlin_json_parse_integer(parser, start, kind, destination)
+    } else {
+        sarlin_json_parse_float(parser, start, kind, destination)
+    }
+}
+
+func sarlin_json_parse_array(parser address, type_descriptor address, destination address) {
+    local const element_type address = load_address(type_descriptor, SARLIN_TYPE_VALUE)
+    if element_type == null {
+        sarlin_json_fail(parser, text_address("array has no element type"))
+    }
+    sarlin_json_expect(parser, 91)
+    local const array address = sarlin_array_new(0, load_uint64(element_type, SARLIN_TYPE_SIZE), load_uint8(element_type, SARLIN_TYPE_KIND))
+    store_address(destination, 0, array)
+    sarlin_json_skip_space(parser)
+    if sarlin_json_peek(parser) == 93 {
+        sarlin_json_advance(parser, 1)
+        return
+    }
+    # Every value takes at most 8 bytes: a number, a bool or a pointer.
+    local const element address = stack_bytes(16)
+    while true {
+        sarlin_json_parse_value(parser, element_type, element)
+        sarlin_array_add(array, element)
+        sarlin_json_skip_space(parser)
+        if sarlin_json_at_end(parser) {
+            sarlin_json_fail(parser, text_address("unterminated array"))
+        }
+        local const delimiter uint8 = sarlin_json_peek(parser)
+        sarlin_json_advance(parser, 1)
+        if delimiter == 93 {
+            return
+        }
+        if delimiter != 44 {
+            sarlin_json_fail(parser, text_address("expected ',' or ']' after array value"))
+        }
+        sarlin_json_skip_space(parser)
+    }
+}
+
+func sarlin_json_parse_entries(parser address, value_type address, dictionary address) {
+    local const value address = stack_bytes(16)
+    while true {
+        if sarlin_json_peek(parser) != 34 {
+            sarlin_json_fail(parser, text_address("dictionary key must be a string"))
+        }
+        local const key address = sarlin_json_parse_string(parser)
+        sarlin_json_skip_space(parser)
+        sarlin_json_expect(parser, 58)
+        sarlin_json_skip_space(parser)
+        sarlin_json_parse_value(parser, value_type, value)
+        sarlin_dictionary_insert_initial(dictionary, address_to_integer(key), value)
+        sarlin_json_skip_space(parser)
+        if sarlin_json_at_end(parser) {
+            sarlin_json_fail(parser, text_address("unterminated dictionary"))
+        }
+        local const delimiter uint8 = sarlin_json_peek(parser)
+        sarlin_json_advance(parser, 1)
+        if delimiter == 125 {
+            return
+        }
+        if delimiter != 44 {
+            sarlin_json_fail(parser, text_address("expected ',' or '}' after dictionary value"))
+        }
+        sarlin_json_skip_space(parser)
+    }
+}
+
+func sarlin_json_parse_dictionary(parser address, type_descriptor address, destination address) {
+    local const key_type address = load_address(type_descriptor, SARLIN_TYPE_KEY)
+    local const value_type address = load_address(type_descriptor, SARLIN_TYPE_VALUE)
+    if key_type == null or value_type == null or load_uint8(key_type, SARLIN_TYPE_KIND) != SARLIN_KIND_STRING {
+        sarlin_json_fail(parser, text_address("dictionary type must have string keys and a value type"))
+    }
+    sarlin_json_expect(parser, 123)
+    local const fixed uint8 = load_uint8(type_descriptor, SARLIN_TYPE_FIXED)
+    local var length uint64 = 0
+    if fixed != 0 {
+        length = load_uint64(type_descriptor, SARLIN_TYPE_LENGTH)
+    }
+    local const dictionary address = sarlin_dictionary_new(length, load_uint64(key_type, SARLIN_TYPE_SIZE), SARLIN_KIND_STRING, load_uint64(value_type, SARLIN_TYPE_SIZE), load_uint8(value_type, SARLIN_TYPE_KIND), fixed)
+    store_address(destination, 0, dictionary)
+    sarlin_json_skip_space(parser)
+    if sarlin_json_peek(parser) == 125 {
+        sarlin_json_advance(parser, 1)
+    } else {
+        sarlin_json_parse_entries(parser, value_type, dictionary)
+    }
+    local const found uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH)
+    if fixed != 0 and found != length {
+        sarlin_error_text(text_address("runtime error: invalid JSON: fixed dictionary requires "))
+        sarlin_error_unsigned(length)
+        sarlin_error_text(text_address(" entries, but JSON contains "))
+        sarlin_error_unsigned(found)
+        sarlin_error_end()
+    }
+}
+
+inline func sarlin_json_starts_with(parser address, literal address, count uint64) bool {
+    local const position uint64 = load_uint64(parser, SARLIN_JSON_POSITION)
+    if load_uint64(parser, SARLIN_JSON_LENGTH) - position < count {
+        return false
+    }
+    return memcmp(address_add(load_address(parser, SARLIN_JSON_DATA), position), literal, count) == 0
+}
+
+func sarlin_json_parse_bool(parser address, destination address) {
+    local const first uint8 = sarlin_json_peek(parser)
+    if first != 116 and first != 102 {
+        sarlin_json_fail(parser, text_address("expected a boolean"))
+    }
+    if sarlin_json_starts_with(parser, text_address("true"), 4) {
+        sarlin_json_advance(parser, 4)
+        store_uint8(destination, 0, 1)
+    } else if sarlin_json_starts_with(parser, text_address("false"), 5) {
+        sarlin_json_advance(parser, 5)
+        store_uint8(destination, 0, 0)
+    } else {
+        sarlin_json_fail(parser, text_address("unexpected value"))
+    }
+}
+
+func sarlin_json_parse_value(parser address, type_descriptor address, destination address) {
+    sarlin_json_skip_space(parser)
+    if sarlin_json_at_end(parser) {
+        sarlin_json_fail(parser, text_address("expected a value"))
+    }
+    local const first uint8 = sarlin_json_peek(parser)
+    if first == 110 and sarlin_json_starts_with(parser, text_address("null"), 4) {
+        sarlin_json_fail(parser, text_address("null is not supported by the destination type"))
+    }
+    local const kind uint8 = load_uint8(type_descriptor, SARLIN_TYPE_KIND)
+    if (kind >= 1 and kind <= 8) or kind == 12 or kind == 13 {
+        sarlin_json_parse_number(parser, kind, destination)
+    } else if kind == 9 {
+        sarlin_json_parse_bool(parser, destination)
+    } else if kind == SARLIN_KIND_STRING {
+        if first != 34 {
+            sarlin_json_fail(parser, text_address("expected a string"))
+        }
+        store_address(destination, 0, sarlin_json_parse_string(parser))
+    } else if kind == SARLIN_KIND_ARRAY {
+        if first != 91 {
+            sarlin_json_fail(parser, text_address("expected an array"))
+        }
+        sarlin_json_parse_array(parser, type_descriptor, destination)
+    } else if kind == SARLIN_KIND_DICTIONARY {
+        if first != 123 {
+            sarlin_json_fail(parser, text_address("expected a dictionary"))
+        }
+        sarlin_json_parse_dictionary(parser, type_descriptor, destination)
+    } else {
+        sarlin_json_fail(parser, text_address("destination type is not supported"))
+    }
+}
+
+func sarlin_json_parse(text address, type_descriptor address, destination address) {
+    local const parser address = stack_bytes(24)
+    store_address(parser, SARLIN_JSON_DATA, load_address(text, SARLIN_STRING_DATA))
+    store_uint64(parser, SARLIN_JSON_LENGTH, load_uint64(text, SARLIN_STRING_LENGTH))
+    sarlin_json_parse_value(parser, type_descriptor, destination)
+    sarlin_json_skip_space(parser)
+    if not sarlin_json_at_end(parser) {
+        sarlin_json_fail(parser, text_address("unexpected content after value"))
+    }
+}

@@ -1,0 +1,1 @@
+func use_values(values int32[]) {} func main() { local var words string[] = ["a"] use_values(words) local var nested int32[][] = [[1]] local var flat int32[] = nested local var counts dictionary[string, int32] = ["a": 1] local var labels dictionary[string, string] = counts }

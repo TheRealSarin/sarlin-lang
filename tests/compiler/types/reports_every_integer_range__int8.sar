@@ -1,0 +1,1 @@
+func main() { local var value int8 = 128 }

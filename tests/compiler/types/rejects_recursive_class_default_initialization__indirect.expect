@@ -1,0 +1,3 @@
+test: rejects_recursive_class_default_initialization
+check: fails
+message-contains: class default initialization is recursive

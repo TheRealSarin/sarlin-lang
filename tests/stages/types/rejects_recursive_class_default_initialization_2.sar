@@ -1,0 +1,1 @@
+class Left { var right Right = Right.new() } class Right { var left Left = Left.new() } func main() { local var left Left = Left.new() }

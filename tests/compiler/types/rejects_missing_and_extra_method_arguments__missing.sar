@@ -1,0 +1,1 @@
+define Pricing { func total(quantity int32) int32 { return quantity * 100 } } class Product [Pricing] {} func main() { local var product Product = Product.new() print(product.pricing.total()) }

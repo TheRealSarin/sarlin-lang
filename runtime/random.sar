@@ -1,0 +1,161 @@
+## Random numbers: xoshiro256**, seeded through splitmix64, with a state for each thread.
+
+external symbol func getentropy(buffer address, count size) int32
+external symbol func getpid() int32
+external symbol func GetCurrentProcessId() uint32
+
+thread var sarlin_random_state address = zeroed_bytes(32)
+thread var sarlin_random_ready int32 = 0
+
+func sarlin_random_seed(seed uint64) {
+    local var state uint64 = seed
+    local var index int64 = 0
+    while index < 32 {
+        state = state + 0x9E3779B97F4A7C15
+        local var value uint64 = state
+        value = bit_xor(value, shift_right(value, 30)) * 0xBF58476D1CE4E5B9
+        value = bit_xor(value, shift_right(value, 27)) * 0x94D049BB133111EB
+        store_uint64(sarlin_random_state, index, bit_xor(value, shift_right(value, 31)))
+        index = index + 8
+    }
+    sarlin_random_ready = 1
+}
+
+cold func sarlin_random_entropy() uint64 {
+    local const buffer address = stack_bytes(16)
+    local const now uint64 = sarlin_realtime_nanoseconds()
+    local var mix uint64 = now / 1000000000 * 0x9E3779B97F4A7C15
+    mix = bit_xor(mix, sarlin_monotonic_nanoseconds())
+    mix = bit_xor(mix, address_to_integer(buffer))
+    mix = bit_xor(mix, now * 0x94D049BB133111EB)
+    if target_is("windows") {
+        local const process uint64 = GetCurrentProcessId()
+        mix = bit_xor(mix, shift_left(process, 17))
+    } else {
+        if not target_is("wasi") {
+            local const process uint64 = getpid()
+            mix = bit_xor(mix, shift_left(process, 17))
+        }
+        if getentropy(buffer, 8) == 0 {
+            mix = bit_xor(mix, load_uint64(buffer, 0))
+        }
+    }
+    return mix
+}
+
+inline func sarlin_random_rotate(value uint64, bits uint64) uint64 {
+    return bit_or(shift_left(value, bits), shift_right(value, 64 - bits))
+}
+
+inline func sarlin_random_next() uint64 {
+    if sarlin_random_ready == 0 {
+        sarlin_random_seed(sarlin_random_entropy())
+    }
+    local const state address = sarlin_random_state
+    local var first uint64 = load_uint64(state, 0)
+    local var second uint64 = load_uint64(state, 8)
+    local var third uint64 = load_uint64(state, 16)
+    local var fourth uint64 = load_uint64(state, 24)
+    local const result uint64 = sarlin_random_rotate(second * 5, 7) * 9
+    local const shifted uint64 = shift_left(second, 17)
+    third = bit_xor(third, first)
+    fourth = bit_xor(fourth, second)
+    second = bit_xor(second, third)
+    first = bit_xor(first, fourth)
+    third = bit_xor(third, shifted)
+    store_uint64(state, 0, first)
+    store_uint64(state, 8, second)
+    store_uint64(state, 16, third)
+    store_uint64(state, 24, sarlin_random_rotate(fourth, 45))
+    return result
+}
+
+never func sarlin_random_range_error() {
+    sarlin_fail(text_address("runtime error: the lower bound of a random range is greater than its upper bound"))
+}
+
+## A number from 0 to width, each as likely as the others.
+func sarlin_random_offset(width uint64) uint64 {
+    if width == SARLIN_IMMORTAL {
+        return sarlin_random_next()
+    }
+    local const bound uint64 = width + 1
+    local const threshold uint64 = (0 - bound) % bound
+    local var value uint64 = sarlin_random_next()
+    while value < threshold {
+        value = sarlin_random_next()
+    }
+    return value % bound
+}
+
+func sarlin_random_signed(low int64, high int64) int64 {
+    if low > high {
+        sarlin_random_range_error()
+    }
+    local const width uint64 = high - low
+    return low + sarlin_random_offset(width)
+}
+
+func sarlin_random_unsigned(low uint64, high uint64) uint64 {
+    if low > high {
+        sarlin_random_range_error()
+    }
+    return low + sarlin_random_offset(high - low)
+}
+
+## The number next to value on the way down, for a value that is not the lowest.
+func sarlin_float64_below(value float64) float64 {
+    if value > 0.0 {
+        return float_from_bits(float_bits(value) - 1)
+    }
+    if value < 0.0 {
+        return float_from_bits(float_bits(value) + 1)
+    }
+    return float_from_bits(0x8000000000000001)
+}
+
+func sarlin_float32_below(value float32) float32 {
+    local const memory address = stack_bytes(16)
+    store_float32(memory, 0, value)
+    if value > 0.0 {
+        store_uint32(memory, 0, load_uint32(memory, 0) - 1)
+    } else if value < 0.0 {
+        store_uint32(memory, 0, load_uint32(memory, 0) + 1)
+    } else {
+        store_uint32(memory, 0, 0x80000001)
+    }
+    return load_float32(memory, 0)
+}
+
+func sarlin_random_float(low float64, high float64, bits int32) float64 {
+    if low > high {
+        sarlin_random_range_error()
+    }
+    if low == high {
+        return low
+    }
+    local const whole float64 = shift_right(sarlin_random_next(), 11)
+    local const unit float64 = whole / 9007199254740992.0
+    local var value float64 = (1.0 - unit) * low + unit * high
+    if bits == 32 {
+        local var narrowed float32 = value
+        local var widened float64 = narrowed
+        if widened >= high {
+            local const top float32 = high
+            narrowed = sarlin_float32_below(top)
+            widened = narrowed
+        }
+        if widened < low {
+            narrowed = low
+            widened = narrowed
+        }
+        return widened
+    }
+    if value >= high {
+        value = sarlin_float64_below(high)
+    }
+    if value < low {
+        value = low
+    }
+    return value
+}

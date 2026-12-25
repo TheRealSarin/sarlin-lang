@@ -1,0 +1,5 @@
+test: random_rejects_invalid_use
+build: fails
+error: random_seed requires an integer, found 'float32'
+error: random_seed requires an integer, found 'string'
+error: function 'random_seed' does not return a value

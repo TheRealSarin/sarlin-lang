@@ -1,0 +1,6 @@
+test: program_type_names_invalid
+build: fails
+error: 1:11: error: incorrect type declaration: 'int' is not a valid type. Please declare int8, int16, int32, or int64
+error: 2:11: error: incorrect type declaration: 'float' is not a valid type. Please declare float32 or float64
+error: 1:11: error: incorrect type declaration: 'int' is not a valid type. Please declare int8, int16, int32, or int64
+error: 2:11: error: incorrect type declaration: 'float' is not a valid type. Please declare float32 or float64

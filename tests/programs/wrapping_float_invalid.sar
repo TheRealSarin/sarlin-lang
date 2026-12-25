@@ -1,0 +1,6 @@
+#### wrapping(...) only makes sense for integer arithmetic.
+
+func main() {
+    local var ratio float64 = wrapping(1.5 * 2.0)
+    print(ratio)
+}

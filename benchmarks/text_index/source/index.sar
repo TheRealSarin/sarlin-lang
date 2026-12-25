@@ -1,0 +1,25 @@
+#### Word frequency index built from whitespace separated documents.
+
+class Index [WordStats] {
+    var counts dictionary[string, int64] = []
+    var documents int64 = 0
+
+    func ingest(text string) {
+        local var words string[] = text.split(" ")
+
+        for word in words {
+            counts[word] = counts.get(word, 0) + 1
+            word_stats.observe(word)
+        }
+
+        documents = documents + 1
+    }
+
+    func frequency(word string) int64 {
+        return counts.get(word, 0)
+    }
+
+    func checksum() int64 {
+        return word_stats.total_words + word_stats.total_characters + word_stats.longest + counts.length + documents
+    }
+}

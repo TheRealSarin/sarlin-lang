@@ -1,0 +1,1 @@
+func main() { local var action Action = double print(action(2)) }

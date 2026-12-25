@@ -1,0 +1,1 @@
+class Entity { var energy int64 = 0 func bump() { energy = energy + 1 } } func main() { local var entities Entity[] = [Entity.new()] entities[0].bump() for entity in entities { entity.bump() } }

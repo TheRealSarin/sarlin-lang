@@ -1,0 +1,7 @@
+#### Negating the lowest signed value overflows and stops the program.
+
+func main() {
+    local var lowest int32 = -2147483648
+    print(lowest)
+    print(-lowest)
+}

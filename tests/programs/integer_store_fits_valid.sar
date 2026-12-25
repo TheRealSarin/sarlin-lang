@@ -1,0 +1,39 @@
+## Integers stored in other integer types keep their value whenever it fits.
+func smallest(value int64) int8 {
+    return value
+}
+
+func main() {
+    local var wide int64 = 255
+    local var byte uint8 = wide
+    local var negative int64 = -128
+    local var low int8 = negative
+    local var top uint64 = 9223372036854775807
+    local var signed int64 = top
+    local var minus int32 = -2147483648
+    local var widened int64 = minus
+    local var positive int16 = 32767
+    local var unsigned uint16 = positive
+    local var large uint32 = 4294967295
+    local var holder int64 = large
+    local var values int32[] = [1, 2, 3]
+    local var count int64 = values.length
+    local var bytes uint8[] = []
+    bytes.add(wide)
+    print(byte)
+    print(low)
+    print(signed)
+    print(widened)
+    print(unsigned)
+    print(holder)
+    print(count)
+    print(bytes[0])
+    print(smallest(-128))
+    local var empty int32[] = []
+    local var last int64 = empty.length - 1
+    print(last)
+    for value, position in values {
+        local var before int64 = position - 1
+        print(before)
+    }
+}

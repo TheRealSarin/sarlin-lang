@@ -1,0 +1,13 @@
+test: imported_c_function_macros_are_typed_per_call
+build: ok
+exit: 0
+stdout:
+|9
+|1.500000
+|144
+|4
+|1
+|0
+|yes
+|3
+|2

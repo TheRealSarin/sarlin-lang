@@ -1,0 +1,63 @@
+#### Agent creation, calculations, aggregation, and periodic persistence.
+
+func terrain(seed uint64, rounds uint64) uint64 {
+    local var value uint64 = seed % 1000003
+    local var round uint64 = 0
+    while round < rounds {
+        value = (value * 48271 + 12345) % 1000003
+        round = round + 1
+    }
+    return value
+}
+
+func faction_for(position uint64) string {
+    local var faction uint64 = position % 4
+    if faction == 0 { return "red" }
+    if faction == 1 { return "blue" }
+    if faction == 2 { return "green" }
+    return "gold"
+}
+
+func spawn_agents(count uint64) Agent[] {
+    local var agents Agent[] = []
+    local var position uint64 = 0
+    while position < count {
+        agents.add(Agent.new(
+            identifier: position
+            faction: faction_for(position)
+            kinematics.x: position * 31 % 100000
+            kinematics.y: position * 17 % 75000
+            kinematics.speed_x: position % 13 + 1
+            kinematics.speed_y: position % 11 + 1
+            vitality.health: 700 + position % 301
+            vitality.energy: 300 + position % 201
+        ))
+        position = position + 1
+    }
+    return agents
+}
+
+func save_snapshot(files string[], tick uint64, checksum uint64, scores dictionary[string, uint64]) {
+    local var line string = "tick=" + tick + "|checksum=" + checksum + "|red=" + scores["red"] + "|blue=" + scores["blue"] + "|green=" + scores["green"] + "|gold=" + scores["gold"]
+    for location in files {
+        file.append_line(location, line)
+    }
+}
+
+func simulate(agents Agent[], files string[], ticks uint64, scores dictionary[string, uint64]) uint64 {
+    local var tick uint64 = 0
+    local var checksum uint64 = 0
+    while tick < ticks {
+        for agent in agents {
+            local var contribution uint64 = agent.update(tick)
+            checksum = (checksum + contribution) % 18446744073709551557
+            local var faction string = agent.faction
+            scores[faction] = (scores[faction] + contribution) % 1000000007
+        }
+        if tick % 40 == 0 {
+            save_snapshot(files, tick, checksum, scores)
+        }
+        tick = tick + 1
+    }
+    return checksum
+}

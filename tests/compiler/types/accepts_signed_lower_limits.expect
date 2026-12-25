@@ -1,0 +1,2 @@
+test: accepts_signed_lower_limits
+check: ok

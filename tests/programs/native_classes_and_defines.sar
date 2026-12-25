@@ -1,0 +1,85 @@
+define HealthComponent {
+    var current int32 = 100
+    const minimum int32 = 0
+
+    func damage(amount int32) {
+        current = current - amount
+        if current < minimum {
+            current = minimum
+        }
+    }
+
+    func restore(amount int32) {
+        current = current + amount
+    }
+}
+
+define CombatStats [
+    HealthComponent as Health
+] {
+    var level int32 = 1
+
+    func receive_damage(amount int32) {
+        health.damage(amount)
+    }
+
+    func recover(amount int32) {
+        health.restore(amount)
+    }
+}
+
+class Player [
+    CombatStats as Stats {
+        level = 5
+    }
+] {
+    var name string = "Unnamed"
+    var score int64 = 0
+
+    func award(points int64) {
+        score = score + points
+    }
+
+    func take_damage(amount int32) {
+        stats.receive_damage(amount)
+    }
+
+    func description() string {
+        return name + ": " + score
+    }
+}
+
+var global_player Player = Player.new()
+
+func award_bonus(player Player) {
+    player.award(25)
+}
+
+func main() {
+    local var player Player = Player.new()
+    local var enemy Player = Player.new()
+
+    player.name = "Bob"
+    player.take_damage(30)
+    print(player.name)
+    print(player.stats.health.current)
+    print(enemy.stats.health.current)
+    print(player.stats.level)
+
+    award_bonus(player)
+    print(player.score)
+    print(player.description())
+    print(player == enemy)
+
+    global_player.award(10)
+    print(global_player.score)
+
+    local var party Player[] = [player, enemy]
+    party[1].take_damage(15)
+    print(party[1].stats.health.current)
+
+    local var players dictionary[string, Player] = ["main": party[0].duplicate()]
+    players["main"].stats.recover(5)
+    print(players["main"].stats.health.current)
+    print(party[0].stats.health.current)
+}

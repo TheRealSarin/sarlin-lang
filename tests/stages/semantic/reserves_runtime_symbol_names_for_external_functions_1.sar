@@ -1,0 +1,3 @@
+external C func sarlin_array_release(value int64)
+end external
+func main() {}

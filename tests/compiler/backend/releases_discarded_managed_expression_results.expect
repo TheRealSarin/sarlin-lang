@@ -1,0 +1,7 @@
+test: releases_discarded_managed_expression_results
+check: ok
+section: define i32 @main
+released: @text( @sarlin_string_release
+released: @items( @sarlin_array_release
+released: @lookup( @sarlin_dictionary_release
+released: @item( @sarlin_object_release

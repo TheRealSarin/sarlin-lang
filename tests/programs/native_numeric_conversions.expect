@@ -1,0 +1,12 @@
+test: program_native_numeric_conversions
+build: ok
+exit: 0
+stdout:
+|100
+|100
+|100.000000
+|100.000000
+|12
+|100.000000
+|10.000000
+|9

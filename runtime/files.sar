@@ -1,0 +1,570 @@
+## Files and folders. Whole files are read and written through C streams, and every
+## failure is a runtime error that names the path and the system's reason.
+
+external symbol func fopen(path address, mode address) address
+external symbol func fclose(stream address) int32
+external symbol func fread(data address, width size, count size, stream address) size
+external symbol func fputc(byte int32, stream address) int32
+external symbol func fseeko(stream address, offset int64, origin int32) int32
+external symbol func ftello(stream address) int64
+external symbol func _fseeki64(stream address, offset int64, origin int32) int32
+external symbol func _ftelli64(stream address) int64
+external symbol func strerror(code int32) address
+external symbol func remove(path address) int32
+external symbol func rename(from address, to address) int32
+external symbol func chmod(path address, mode uint32) int32
+external symbol func _chmod(path address, mode int32) int32
+external symbol func mkdir(path address, mode uint32) int32
+external symbol func _mkdir(path address) int32
+external symbol func rmdir(path address) int32
+external symbol func _rmdir(path address) int32
+external symbol func opendir(path address) address
+external symbol func readdir(folder address) address
+external symbol func closedir(folder address) int32
+external symbol func open(path address, flags int32, ...) int32
+external symbol func close(handle int32) int32
+external symbol func getattrlistbulk(handle int32, attributes address, buffer address, count size, options uint64) int32
+external symbol func FindFirstFileA(pattern address, entry address) address
+external symbol func FindNextFileA(search address, entry address) int32
+external symbol func FindClose(search address) int32
+external symbol func GetFileAttributesA(path address) uint32
+external symbol func MoveFileExA(from address, to address, flags uint32) int32
+
+const SARLIN_SEEK_START int32 = 0
+const SARLIN_SEEK_END int32 = 2
+
+never func sarlin_io_error(operation address, path address) {
+    local const reason address = strerror(sarlin_errno())
+    sarlin_error_text(text_address("runtime error: could not "))
+    sarlin_error_text(operation)
+    sarlin_error_text(text_address(" '"))
+    sarlin_error_text(load_address(path, SARLIN_STRING_DATA))
+    sarlin_error_text(text_address("': "))
+    sarlin_error_text(reason)
+    sarlin_error_end()
+}
+
+func sarlin_string_from_bytes(data address, length int64) address {
+    local const result address = sarlin_string_allocate(length)
+    memory_copy(load_address(result, SARLIN_STRING_DATA), data, length)
+    return result
+}
+
+## What kind of file a path leads to, or 0 when there is nothing there.
+func sarlin_path_type(path address, operation address) uint32 {
+    local const status address = stack_bytes(256)
+    if sarlin_stat(load_address(path, SARLIN_STRING_DATA), status) == 0 {
+        return sarlin_stat_type(status)
+    }
+    local const reason int32 = sarlin_errno()
+    if reason != sarlin_no_entry() and reason != sarlin_not_directory() {
+        sarlin_io_error(operation, path)
+    }
+    return 0
+}
+
+func sarlin_file_exists(path address) uint8 {
+    if sarlin_path_type(path, text_address("inspect file")) == SARLIN_MODE_FILE {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_directory_exists(path address) uint8 {
+    if sarlin_path_type(path, text_address("inspect directory")) == SARLIN_MODE_DIRECTORY {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_file_seek(stream address, origin int32) int32 {
+    if target_is("windows") {
+        return _fseeki64(stream, 0, origin)
+    }
+    return fseeko(stream, 0, origin)
+}
+
+func sarlin_file_position(stream address) int64 {
+    if target_is("windows") {
+        return _ftelli64(stream)
+    }
+    return ftello(stream)
+}
+
+func sarlin_file_open_read(path address) address {
+    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), text_address("rb"))
+    if stream == null {
+        sarlin_io_error(text_address("read"), path)
+    }
+    return stream
+}
+
+## The length of an open file, which is left at its start.
+func sarlin_file_measure(stream address, path address) int64 {
+    if sarlin_file_seek(stream, SARLIN_SEEK_END) != 0 {
+        sarlin_io_error(text_address("measure"), path)
+    }
+    local const measured int64 = sarlin_file_position(stream)
+    if measured < 0 {
+        sarlin_io_error(text_address("measure"), path)
+    }
+    # Linux opens a folder as a file and gives the highest number as its length.
+    if measured == 9223372036854775807 {
+        sarlin_set_errno(sarlin_is_directory())
+        sarlin_io_error(text_address("read"), path)
+    }
+    if sarlin_file_seek(stream, SARLIN_SEEK_START) != 0 {
+        sarlin_io_error(text_address("read"), path)
+    }
+    return measured
+}
+
+func sarlin_file_read_into(stream address, data address, length int64, path address) {
+    local const count int64 = fread(data, 1, length, stream)
+    if count != length {
+        sarlin_io_error(text_address("read"), path)
+    }
+    if fclose(stream) != 0 {
+        sarlin_io_error(text_address("close"), path)
+    }
+}
+
+func sarlin_file_read(path address) address {
+    local const stream address = sarlin_file_open_read(path)
+    local const length int64 = sarlin_file_measure(stream, path)
+    local const result address = sarlin_string_allocate(length)
+    sarlin_file_read_into(stream, load_address(result, SARLIN_STRING_DATA), length, path)
+    return result
+}
+
+func sarlin_file_read_bytes(path address) address {
+    local const stream address = sarlin_file_open_read(path)
+    local const length int64 = sarlin_file_measure(stream, path)
+    local const result address = sarlin_array_new(length, 1, 5)
+    sarlin_file_read_into(stream, load_address(result, SARLIN_ARRAY_DATA), length, path)
+    return result
+}
+
+func sarlin_file_write_mode(path address, data address, length int64, mode address, newline bool) {
+    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), mode)
+    if stream == null {
+        sarlin_io_error(text_address("write"), path)
+    }
+    local const count int64 = fwrite(data, 1, length, stream)
+    if count != length {
+        sarlin_io_error(text_address("write"), path)
+    }
+    if newline {
+        if fputc(10, stream) < 0 {
+            sarlin_io_error(text_address("write"), path)
+        }
+    }
+    if fclose(stream) != 0 {
+        sarlin_io_error(text_address("close"), path)
+    }
+}
+
+func sarlin_file_write(path address, contents address) {
+    sarlin_file_write_mode(path, load_address(contents, SARLIN_STRING_DATA), load_int64(contents, SARLIN_STRING_LENGTH), text_address("wb"), false)
+}
+
+func sarlin_file_append(path address, contents address) {
+    sarlin_file_write_mode(path, load_address(contents, SARLIN_STRING_DATA), load_int64(contents, SARLIN_STRING_LENGTH), text_address("ab"), false)
+}
+
+func sarlin_file_append_line(path address, contents address) {
+    sarlin_file_write_mode(path, load_address(contents, SARLIN_STRING_DATA), load_int64(contents, SARLIN_STRING_LENGTH), text_address("ab"), true)
+}
+
+func sarlin_file_write_bytes(path address, bytes address) {
+    sarlin_file_write_mode(path, load_address(bytes, SARLIN_ARRAY_DATA), load_int64(bytes, SARLIN_ARRAY_LENGTH), text_address("wb"), false)
+}
+
+func sarlin_file_ensure(path address) {
+    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), text_address("ab"))
+    if stream == null {
+        sarlin_io_error(text_address("ensure file"), path)
+    }
+    if fclose(stream) != 0 {
+        sarlin_io_error(text_address("close"), path)
+    }
+}
+
+func sarlin_file_remove(path address) {
+    if remove(load_address(path, SARLIN_STRING_DATA)) != 0 {
+        if sarlin_errno() != sarlin_no_entry() {
+            sarlin_io_error(text_address("remove"), path)
+        }
+    }
+}
+
+func sarlin_file_size(path address) uint64 {
+    local const status address = stack_bytes(256)
+    if sarlin_stat(load_address(path, SARLIN_STRING_DATA), status) != 0 {
+        sarlin_io_error(text_address("inspect file"), path)
+    }
+    if sarlin_stat_type(status) != SARLIN_MODE_FILE {
+        sarlin_set_errno(sarlin_is_directory())
+        sarlin_io_error(text_address("measure file"), path)
+    }
+    return sarlin_stat_length(status)
+}
+
+## Moves a file, replacing one that is there: 1, or 0 when it could not be moved.
+func sarlin_file_rename(from address, to address) uint8 {
+    local const source address = load_address(from, SARLIN_STRING_DATA)
+    local const target address = load_address(to, SARLIN_STRING_DATA)
+    if target_is("windows") {
+        # C's rename on Windows refuses to replace a file. 1 is MOVEFILE_REPLACE_EXISTING.
+        if MoveFileExA(source, target, 1) != 0 {
+            return 1
+        }
+    } else {
+        if rename(source, target) == 0 {
+            return 1
+        }
+    }
+    return 0
+}
+
+## Sets a file's permissions: 1, or 0 when they could not be set. Windows keeps only
+## whether a file can be written.
+func sarlin_file_set_mode(path address, mode int32) uint8 {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local var result int32 = 0
+    if target_is("windows") {
+        # _S_IREAD, with _S_IWRITE when the owner may write.
+        if bit_and(mode, 128) != 0 {
+            result = _chmod(data, 384)
+        } else {
+            result = _chmod(data, 256)
+        }
+    } else {
+        result = chmod(data, mode)
+    }
+    if result == 0 {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_file_is_link(path address) uint8 {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    if target_is("windows") {
+        # A reparse point is how Windows marks a symbolic link.
+        local const attributes uint32 = GetFileAttributesA(data)
+        if attributes != 4294967295 and bit_and(attributes, 1024) != 0 {
+            return 1
+        }
+        return 0
+    }
+    local const status address = stack_bytes(256)
+    if sarlin_link_stat(data, status) != 0 {
+        return 0
+    }
+    if sarlin_stat_type(status) == SARLIN_MODE_LINK {
+        return 1
+    }
+    return 0
+}
+
+func sarlin_make_folder(path address) int32 {
+    if target_is("windows") {
+        return _mkdir(path)
+    }
+    return mkdir(path, 511)
+}
+
+func sarlin_directory_create(path address) {
+    if sarlin_make_folder(load_address(path, SARLIN_STRING_DATA)) != 0 {
+        sarlin_io_error(text_address("create directory"), path)
+    }
+}
+
+## Whether a byte ends a part of a path: '/', and on Windows '\' too.
+inline func sarlin_ends_part(byte uint8) bool {
+    if target_is("windows") {
+        return byte == SARLIN_SLASH or byte == SARLIN_BACKSLASH or byte == 0
+    }
+    return byte == SARLIN_SLASH or byte == 0
+}
+
+## Makes a folder and those above it. A part that cannot be made matters only when the
+## whole path is not a folder in the end: a drive or a read-only folder may be on the way.
+func sarlin_directory_ensure(path address) {
+    local const length int64 = load_int64(path, SARLIN_STRING_LENGTH)
+    if length == 0 {
+        sarlin_set_errno(sarlin_invalid_argument())
+        sarlin_io_error(text_address("ensure directory"), path)
+    }
+    local const current address = sarlin_allocate(length + 1)
+    memory_copy(current, load_address(path, SARLIN_STRING_DATA), length)
+    store_uint8(current, length, 0)
+    local var failure int32 = 0
+    local var position int64 = 1
+    while position <= length {
+        local const saved uint8 = load_uint8(current, position)
+        if sarlin_ends_part(saved) {
+            store_uint8(current, position, 0)
+            if sarlin_make_folder(current) != 0 {
+                local const reason int32 = sarlin_errno()
+                if reason != sarlin_already_exists() and failure == 0 {
+                    failure = reason
+                }
+            }
+            store_uint8(current, position, saved)
+        }
+        position = position + 1
+    }
+    free(current)
+    local const status address = stack_bytes(256)
+    if sarlin_stat(load_address(path, SARLIN_STRING_DATA), status) != 0 {
+        if failure != 0 {
+            sarlin_set_errno(failure)
+        }
+        sarlin_io_error(text_address("ensure directory"), path)
+    }
+    if sarlin_stat_type(status) != SARLIN_MODE_DIRECTORY {
+        sarlin_set_errno(sarlin_not_directory())
+        sarlin_io_error(text_address("ensure directory"), path)
+    }
+}
+
+func sarlin_directory_remove(path address) {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    local var result int32 = 0
+    if target_is("windows") {
+        result = _rmdir(data)
+    } else {
+        result = rmdir(data)
+    }
+    if result != 0 {
+        if sarlin_errno() != sarlin_no_entry() {
+            sarlin_io_error(text_address("remove directory"), path)
+        }
+    }
+}
+
+## Adds a zero-terminated name to a list of texts, unless it is "." or "..".
+func sarlin_directory_add_name(result address, name address) {
+    if load_uint8(name, 0) == SARLIN_DOT {
+        local const second uint8 = load_uint8(name, 1)
+        if second == 0 {
+            return
+        }
+        if second == SARLIN_DOT {
+            if load_uint8(name, 2) == 0 {
+                return
+            }
+        }
+    }
+    sarlin_texts_add(result, name, strlen(name))
+}
+
+func sarlin_directory_read_posix(path address, result address) {
+    local const folder address = opendir(load_address(path, SARLIN_STRING_DATA))
+    if folder == null {
+        sarlin_io_error(text_address("list directory"), path)
+    }
+    while true {
+        sarlin_set_errno(0)
+        local const entry address = readdir(folder)
+        if entry == null {
+            break
+        }
+        if target_is("wasi") {
+            sarlin_directory_add_name(result, address_add(entry, SARLIN_WASI_DIRENT_NAME))
+        } else {
+            sarlin_directory_add_name(result, address_add(entry, SARLIN_DIRENT_NAME))
+        }
+    }
+    if sarlin_errno() != 0 {
+        sarlin_io_error(text_address("list directory"), path)
+    }
+    if closedir(folder) != 0 {
+        sarlin_io_error(text_address("close directory"), path)
+    }
+}
+
+## macOS keeps an old opendir under the plain name on Intel, so names are read with
+## getattrlistbulk, which is the same on both processors. Each entry holds its length, the
+## 20 bytes of attributes returned, then an offset to the name counted from itself.
+func sarlin_directory_read_macos(path address, result address) {
+    local const handle int32 = open(load_address(path, SARLIN_STRING_DATA), SARLIN_MACOS_OPEN_DIRECTORY)
+    if handle < 0 {
+        sarlin_io_error(text_address("list directory"), path)
+    }
+    local const wanted address = stack_bytes(24)
+    store_uint16(wanted, 0, 5)
+    store_uint32(wanted, 4, SARLIN_MACOS_NAME_ATTRIBUTES)
+    local const buffer address = sarlin_allocate(65536)
+    while true {
+        local var count int32 = getattrlistbulk(handle, wanted, buffer, 65536, 0)
+        if count < 0 {
+            sarlin_io_error(text_address("list directory"), path)
+        }
+        if count == 0 {
+            break
+        }
+        local var entry address = buffer
+        while count > 0 {
+            local const name_offset int64 = load_int32(entry, 24)
+            sarlin_directory_add_name(result, address_add(entry, 24 + name_offset))
+            local const entry_length int64 = load_uint32(entry, 0)
+            entry = address_add(entry, entry_length)
+            count = count - 1
+        }
+    }
+    free(buffer)
+    if close(handle) != 0 {
+        sarlin_io_error(text_address("close directory"), path)
+    }
+}
+
+func sarlin_directory_read_windows(path address, result address) {
+    local const length int64 = load_int64(path, SARLIN_STRING_LENGTH)
+    local const pattern address = sarlin_allocate(length + 3)
+    memory_copy(pattern, load_address(path, SARLIN_STRING_DATA), length)
+    memory_copy(address_add(pattern, length), text_address("\\*"), 3)
+    local const entry address = stack_bytes(320)
+    local const search address = FindFirstFileA(pattern, entry)
+    free(pattern)
+    # INVALID_HANDLE_VALUE is -1.
+    if address_to_integer(search) == 18446744073709551615 {
+        # The Windows functions do not set errno; asking for the status does.
+        local const status address = stack_bytes(256)
+        if sarlin_stat(load_address(path, SARLIN_STRING_DATA), status) == 0 {
+            sarlin_set_errno(sarlin_not_directory())
+        }
+        sarlin_io_error(text_address("list directory"), path)
+    }
+    while true {
+        sarlin_directory_add_name(result, address_add(entry, SARLIN_FIND_DATA_NAME))
+        if FindNextFileA(search, entry) == 0 {
+            break
+        }
+    }
+    if FindClose(search) == 0 {
+        sarlin_io_error(text_address("close directory"), path)
+    }
+}
+
+## Orders two texts by their bytes, the shorter first when one starts the other.
+func sarlin_text_before(left address, right address) bool {
+    local const left_length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
+    local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
+    local var shared uint64 = left_length
+    if right_length < shared {
+        shared = right_length
+    }
+    local const order int32 = memcmp(load_address(left, SARLIN_STRING_DATA), load_address(right, SARLIN_STRING_DATA), shared)
+    if order != 0 {
+        return order < 0
+    }
+    return left_length < right_length
+}
+
+## Moves a text down a heap of the first 'count' texts until both below it come earlier.
+func sarlin_text_heap_sink(data address, start int64, count int64) {
+    local var parent int64 = start
+    local const moving address = load_address(data, start * 8)
+    while true {
+        local var child int64 = parent * 2 + 1
+        if child >= count {
+            break
+        }
+        if child + 1 < count {
+            if sarlin_text_before(load_address(data, child * 8), load_address(data, child * 8 + 8)) {
+                child = child + 1
+            }
+        }
+        local const larger address = load_address(data, child * 8)
+        if not sarlin_text_before(moving, larger) {
+            break
+        }
+        store_address(data, parent * 8, larger)
+        parent = child
+    }
+    store_address(data, parent * 8, moving)
+}
+
+## Sorts texts in place with a heap, which never needs more memory or more time than
+## count * log(count).
+func sarlin_text_sort(data address, count int64) {
+    local var start int64 = count / 2
+    while start > 0 {
+        start = start - 1
+        sarlin_text_heap_sink(data, start, count)
+    }
+    local var last int64 = count - 1
+    while last > 0 {
+        local const first address = load_address(data, 0)
+        store_address(data, 0, load_address(data, last * 8))
+        store_address(data, last * 8, first)
+        sarlin_text_heap_sink(data, 0, last)
+        last = last - 1
+    }
+}
+
+func sarlin_directory_list(path address) address {
+    local const result address = sarlin_array_new(0, 8, SARLIN_KIND_STRING)
+    if target_is("windows") {
+        sarlin_directory_read_windows(path, result)
+    } else if target_is("macos") {
+        sarlin_directory_read_macos(path, result)
+    } else {
+        sarlin_directory_read_posix(path, result)
+    }
+    sarlin_text_sort(load_address(result, SARLIN_ARRAY_DATA), load_int64(result, SARLIN_ARRAY_LENGTH))
+    return result
+}
+
+func sarlin_directory_current() address {
+    local const buffer address = stack_bytes(4096)
+    if sarlin_current_folder(buffer) == null {
+        local const reason address = strerror(sarlin_errno())
+        sarlin_error_text(text_address("runtime error: could not find the current directory: "))
+        sarlin_error_text(reason)
+        sarlin_error_end()
+    }
+    return sarlin_string_from_bytes(buffer, strlen(buffer))
+}
+
+## The value of a variable when it is set to something, or null.
+func sarlin_filled_variable(name address) address {
+    local const value address = getenv(name)
+    if value == null {
+        return null
+    }
+    if load_uint8(value, 0) == 0 {
+        return null
+    }
+    return value
+}
+
+## The folder for temporary files: TMPDIR or /tmp, and on Windows TMP, TEMP, USERPROFILE,
+## then the Windows folder.
+func sarlin_directory_temporary() address {
+    local var found address = null
+    if target_is("windows") {
+        found = sarlin_filled_variable(text_address("TMP"))
+        if found == null {
+            found = sarlin_filled_variable(text_address("TEMP"))
+        }
+        if found == null {
+            found = sarlin_filled_variable(text_address("USERPROFILE"))
+        }
+        if found == null {
+            found = sarlin_filled_variable(text_address("SystemRoot"))
+        }
+        if found == null {
+            found = text_address("C:\\Windows")
+        }
+    } else {
+        found = sarlin_filled_variable(text_address("TMPDIR"))
+        if found == null {
+            found = text_address("/tmp")
+        }
+    }
+    return sarlin_string_from_bytes(found, strlen(found))
+}

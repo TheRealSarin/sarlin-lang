@@ -1,0 +1,2 @@
+test: callable_shapes_are_available_across_sources
+check: ok

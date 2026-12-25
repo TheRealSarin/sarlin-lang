@@ -1,0 +1,18 @@
+test: program_native_dictionary_functions
+build: ok
+exit: 0
+stdout:
+|2
+|true
+|false
+|100
+|0
+|["Bob", "Alice"]
+|[100, 80]
+|["Bob": 100, "Alice": 80]
+|["Bob": 50, "Alice": 80]
+|true
+|false
+|["Bob": 100]
+|[]
+|true

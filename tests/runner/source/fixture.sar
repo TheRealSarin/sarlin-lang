@@ -1,0 +1,152 @@
+#### A project, package repositories and a Nook index in local git repositories, so no test
+#### uses the network.
+
+func package_manifest() string {
+    return "name: Acras\nentry: source/player.sar\nlanguage: 1\n"
+}
+
+func player_source() string {
+    return "class Player {\n    var name string = \"Unknown\"\n}\n"
+}
+
+func demo_project() string {
+    return "# my game\nname: Demo\n\nentry: source/main.sar\nlanguage: 1\n"
+}
+
+class Fixture {
+    var workspace Workspace = Workspace.new()
+    var compiler string = ""
+    var entries string[] = []
+
+    func folder(name string) string {
+        return workspace.folder(name)
+    }
+
+    func git(place string, arguments string[]) string {
+        local const output Output = workspace.capture(Command.new(program: "git" arguments: arguments.duplicate() folder: place variables: ["GIT_CONFIG_GLOBAL", null_file(), "GIT_CONFIG_NOSYSTEM", "1", "GIT_AUTHOR_NAME", "Test", "GIT_AUTHOR_EMAIL", "test@sarlin.test", "GIT_COMMITTER_NAME", "Test", "GIT_COMMITTER_EMAIL", "test@sarlin.test", "GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z"]))
+        if output.code != 0 {
+            return "git failed: " + output.err
+        }
+        return output.out.trim()
+    }
+
+    func write_index() {
+        write_file(folder("nook/index.txt"), "nook-index 1\n" + join_lines(entries))
+        git(folder("nook"), ["add", "index.txt"])
+        git(folder("nook"), ["commit", "--quiet", "--allow-empty", "-m", "index"])
+    }
+
+    func catalogue(text string) {
+        write_file(folder("nook/packages.txt"), text)
+        git(folder("nook"), ["add", "packages.txt"])
+        git(folder("nook"), ["commit", "--quiet", "--allow-empty", "-m", "catalogue"])
+    }
+
+    func repository(name string) string {
+        return folder("repos/" + name)
+    }
+
+    ## Commits a version of a package and gives its commit. Files come in pairs, a path
+    ## and then its text.
+    func release(name string, version string, files string[], publish bool) string {
+        local const place string = repository(name)
+        if not directory.exists(place) {
+            ensure_folder(place)
+            git(place, ["init", "--quiet", "-b", "main"])
+        }
+        if directory.exists(join_path(place, "source")) {
+            for old in directory.list(join_path(place, "source")) {
+                file.remove(join_path(join_path(place, "source"), old))
+            }
+        }
+        local var index int64 = 0
+        while index < files.length {
+            write_file(join_path(place, files[index]), files[index + 1])
+            index = index + 2
+        }
+        return commit(name, version, publish)
+    }
+
+    func commit(name string, version string, publish bool) string {
+        local const place string = repository(name)
+        git(place, ["add", "-A"])
+        git(place, ["commit", "--quiet", "--allow-empty", "-m", version])
+        git(place, ["tag", "v" + version])
+        local const hash string = git(place, ["rev-parse", "HEAD"])
+        if publish {
+            entries.add(name + " " + version + " " + place + " " + hash)
+            write_index()
+        }
+        return hash
+    }
+
+    func acras(version string) string {
+        return release("acras", version, ["sarlin.project", package_manifest(), "source/player.sar", player_source()], true)
+    }
+
+    func tool(version string) string {
+        return release("tool", version, ["sarlin.project", "name: Acras Tool\nentry: source/player.sar\n", "source/player.sar", player_source()], false)
+    }
+
+    func sarlin_in(place string, arguments string[]) Output {
+        return workspace.capture(Command.new(program: compiler arguments: arguments.duplicate() folder: place variables: ["SARLIN_NOOK_INDEX", folder("nook"), "SARLIN_NOOK_HOME", folder("cache"), "GIT_CONFIG_GLOBAL", null_file(), "GIT_CONFIG_NOSYSTEM", "1", "GIT_CONFIG_COUNT", "1", "GIT_CONFIG_KEY_0", "url." + folder("repos") + "/.insteadOf", "GIT_CONFIG_VALUE_0", "https://github.com/owner/"]))
+    }
+
+    func sarlin(arguments string[]) Output {
+        return sarlin_in(folder("project"), arguments)
+    }
+
+    func manifest() string {
+        return read_file(folder("project/sarlin.project"))
+    }
+
+    func has_lock() bool {
+        return file.exists(folder("project/sarlin.lock"))
+    }
+
+    func lock() string {
+        if not has_lock() {
+            return ""
+        }
+        return read_file(folder("project/sarlin.lock"))
+    }
+
+    ## Sets the project's settings to the demo project's, with lines after them.
+    func requires(lines string) {
+        write_file(folder("project/sarlin.project"), demo_project() + lines)
+    }
+
+    func go_offline() {
+        file.rename(folder("nook"), folder("nook-gone"))
+    }
+}
+
+func new_fixture(setting Setting) Fixture {
+    local var fixture Fixture = Fixture.new(workspace: new_workspace(setting, "packages") compiler: setting.compiler)
+    ensure_folder(fixture.folder("repos"))
+    ensure_folder(fixture.folder("nook"))
+    fixture.requires("")
+    write_file(fixture.folder("project/source/main.sar"), "func main() {\n    local var player Player = Player.new(name: \"Bob\")\n    print(player.name)\n}\n")
+    fixture.git(fixture.folder("nook"), ["init", "--quiet", "-b", "index"])
+    fixture.write_index()
+    return fixture
+}
+
+## A Nook with two versions of acras, csv, zed and a catalogue.
+func fill_nook(fixture Fixture) {
+    fixture.acras("0.1.0")
+    fixture.acras("0.2.0")
+    fixture.release("csv", "0.1.0", ["sarlin.project", package_manifest()], true)
+    fixture.release("zed", "1.0.0", ["sarlin.project", package_manifest()], true)
+    fixture.catalogue("nook-catalogue 1\nacras\tMIT\tPlayer classes for games\ncsv\tMIT\tCSV tables with named columns\nzed\t-\tZebra Helper\n")
+}
+
+func succeeded(output Output, results Results) string {
+    results.expect(output.code == 0, "the command failed\nstdout: " + output.out + "\nstderr: " + output.err)
+    return output.out
+}
+
+func failed(output Output, results Results) string {
+    results.expect(output.code != 0, "the command must fail, but printed: " + output.out)
+    return output.err
+}

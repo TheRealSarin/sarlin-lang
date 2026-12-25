@@ -1,0 +1,3 @@
+test: missing_c_headers_are_reported
+build: fails
+error: C header 'c_headers/does_not_exist.h' was not found

@@ -1,0 +1,16 @@
+test: ownership_rules_reject_unsafe_moves
+build: fails
+error: 'store' has 'take' parameters and cannot be used as a callable
+error: cannot move borrowed 'values'; use 'values.duplicate()' to make a copy or mark the parameter 'take'
+error: 'take' only applies to arrays, dictionaries and class instances; 'int32' is always copied
+error: 'first' was moved on line 34 and can no longer be used
+error: cannot move field 'values' out of its object; use '.duplicate()' to make a copy
+error: cannot move a value out of a collection; use '.duplicate()' to make a copy
+error: cannot move global 'global_values'; use 'global_values.duplicate()' to make a copy
+error: 'looped' was moved in an earlier loop iteration and can no longer be used
+error: 'maybe' was moved on line 52 and can no longer be used
+error: 'pair' is moved into this call and cannot also be used by it
+error: cannot move 'node' into itself
+error: cannot move 'item' out of the collection being looped over
+error: cannot move 'self'; use 'self.duplicate()' to make a copy
+error: cannot move field 'values' out of its object; use 'values.duplicate()' to make a copy

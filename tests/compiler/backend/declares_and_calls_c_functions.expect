@@ -1,0 +1,5 @@
+test: declares_and_calls_c_functions
+check: ok
+ir: declare i32 @putchar(i32)
+ir: call i32 @putchar(i32 65)
+no-ir: define i32 @putchar

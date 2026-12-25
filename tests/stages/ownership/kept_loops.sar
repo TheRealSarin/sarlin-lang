@@ -1,0 +1,30 @@
+class Counter {
+    var hits int64 = 0
+    func hit() {
+        hits = hits + 1
+    }
+}
+
+func grow(values int64[][]) {
+    values.add([1])
+}
+
+func main() {
+    local var counters Counter[] = [Counter.new(), Counter.new()]
+    for counter in counters {
+        counter.hit()
+    }
+    local var rows int64[][] = [[1], [2]]
+    for row in rows {
+        print(row.length)
+    }
+    for row in rows {
+        grow(rows)
+    }
+    local var table dictionary[string, int64[]] = ["a": [1]]
+    for entry in table {
+        print(entry.length)
+    }
+    local var copied int64[] = table.get("a", [0])
+    print(copied.length)
+}

@@ -1,0 +1,7 @@
+external C "c_headers/pointers.h"
+
+func main() {
+    local var shape Shape = shape_named("box")
+    shape.name = "far too long"
+    print(shape.name)
+}

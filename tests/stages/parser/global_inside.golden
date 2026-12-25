@@ -1,0 +1,1 @@
+error 1:15:14-1:18:17 global declarations are not allowed inside functions; use 'local var' or 'local const'

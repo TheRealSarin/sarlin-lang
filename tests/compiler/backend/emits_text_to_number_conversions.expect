@@ -1,0 +1,6 @@
+test: emits_text_to_number_conversions
+check: ok
+ir: call i64 @sarlin_string_to_signed(ptr
+ir: i32 8)
+ir: call i64 @sarlin_string_to_unsigned(ptr
+ir: call double @sarlin_string_to_float(ptr

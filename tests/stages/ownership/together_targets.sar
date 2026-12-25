@@ -1,0 +1,17 @@
+func count(take amount int64, values int64[]) int64 {
+    return amount + values.length
+}
+
+func fill(values int64[]) int64[] {
+    return values.duplicate()
+}
+
+func main() {
+    local var data int64[] = [1, 2, 3]
+    local var other int64[] = [4]
+    together {
+        data = run fill(data)
+        other = run fill(other)
+    }
+    print(count(1, data) + other.length)
+}

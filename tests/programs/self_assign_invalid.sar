@@ -1,0 +1,14 @@
+#### self cannot be assigned to.
+
+class Holder {
+    var count int32 = 0
+
+    func replace(other Holder) {
+        self = other
+    }
+}
+
+func main() {
+    local var holder Holder = Holder.new()
+    holder.replace(Holder.new())
+}

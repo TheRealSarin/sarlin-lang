@@ -1,0 +1,8 @@
+test: text_builder_moves_into_a_thread
+build: ok
+exit: 0
+stdout:
+|header
+|row
+|row
+|row

@@ -1,0 +1,6 @@
+test: unsigned_arithmetic_stops_the_program_when_it_does_not_fit
+build: ok
+exit: 1
+error: integer arithmetic overflowed its type
+stdout:
+|0

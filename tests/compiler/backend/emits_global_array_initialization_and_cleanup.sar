@@ -1,0 +1,1 @@
+var scores int32[] = [10, 20] func update() { scores.add(30) } func main() { update() print(scores) }

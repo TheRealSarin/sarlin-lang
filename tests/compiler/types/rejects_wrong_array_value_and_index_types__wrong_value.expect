@@ -1,0 +1,3 @@
+test: rejects_wrong_array_value_and_index_types
+check: fails
+first: expected 'int32', found 'string'

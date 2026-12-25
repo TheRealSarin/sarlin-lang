@@ -1,0 +1,1 @@
+error 1:40:39-1:42:41 a range loop takes a single loop variable, not a value and a position

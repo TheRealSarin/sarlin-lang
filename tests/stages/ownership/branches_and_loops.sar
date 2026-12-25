@@ -1,0 +1,43 @@
+func keep(take values int64[]) int64 {
+    return values.length
+}
+
+func main() {
+    local var values int64[] = [1, 2, 3]
+    local var spare int64[] = [4]
+    if values.length > 2 {
+        keep(values)
+    } else if values.length > 1 {
+        keep(spare)
+    } else {
+        print(0)
+    }
+    print(spare.length)
+    print(values.length)
+    local var round int64 = 0
+    while round < 3 {
+        local var fresh int64[] = [round]
+        if round == 1 {
+            keep(fresh)
+            round = round + 1
+            continue
+        }
+        if round == 2 {
+            keep(spare)
+            break
+        }
+        round = round + 1
+    }
+    print(spare.length)
+    local var items int64[][] = [[1], [2]]
+    for item in items {
+        print(item.length)
+    }
+    for item, position in items {
+        items[position] = [position]
+        print(item.length)
+    }
+    for index in 0 to 2 {
+        print(index)
+    }
+}

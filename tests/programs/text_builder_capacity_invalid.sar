@@ -1,0 +1,8 @@
+#### A negative starting capacity stops the program.
+
+func main() {
+    local var size int64 = -5
+    print("before")
+    local var output TextBuilder = TextBuilder.new(capacity: size)
+    print("unreachable")
+}

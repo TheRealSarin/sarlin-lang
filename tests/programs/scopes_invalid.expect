@@ -1,0 +1,4 @@
+test: program_scopes_invalid
+build: fails
+error: 5:11: error: name 'score' is already declared in an outer scope
+error: 6:5: error: cannot assign to constant 'limit'

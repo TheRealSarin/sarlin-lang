@@ -1,0 +1,28 @@
+test: callable_shapes_type_parameters_fields_collections_and_returns
+build: ok
+exit: 0
+stdout:
+|8
+|2
+|10
+|4
+|12
+|3
+|10
+|20
+|6
+|5
+|6
+|4
+|4
+|14
+|2
+|5
+|5
+|hello Sarlin
+|4
+|50
+|22
+|hello signal
+|[<callable>, <callable>, <callable>]
+|["a": <callable>, "b": <callable>]

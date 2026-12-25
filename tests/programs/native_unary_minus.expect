@@ -1,0 +1,21 @@
+test: unary_minus_negates_numeric_expressions
+build: ok
+exit: 0
+stdout:
+|-4
+|-8
+|-7
+|-10
+|-10
+|8
+|-15
+|-6
+|5
+|-15
+|-2.500000
+|-0.500000
+|-5
+|-1.500000
+|-128
+|0
+|-5

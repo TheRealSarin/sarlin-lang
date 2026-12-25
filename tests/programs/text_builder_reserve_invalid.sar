@@ -1,0 +1,9 @@
+#### A negative reserve amount stops the program.
+
+func main() {
+    local var output TextBuilder = TextBuilder.new()
+    output.add("start")
+    print("before")
+    output.reserve(-1)
+    print("unreachable")
+}

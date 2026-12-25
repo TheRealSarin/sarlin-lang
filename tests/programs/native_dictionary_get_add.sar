@@ -1,0 +1,17 @@
+#### Adding to a value read with a fallback inserts missing keys and updates existing ones.
+
+func main() {
+    local var counts dictionary[string, int64] = []
+    local var words string[] = "a b a c b a".split(" ")
+    for word in words {
+        counts[word] = counts.get(word, 0) + 1
+    }
+    print(counts)
+
+    local var weights dictionary[int32, float64] = [1: 0.5]
+    local var key int32 = 1
+    weights[key] = weights.get(key, 2.0) + 1.0
+    key = 2
+    weights[key] = weights.get(key, 2.0) + 1.0
+    print(weights)
+}

@@ -1,0 +1,8 @@
+#### TextBuilder misuse is reported at compile time.
+
+func main() {
+    local var output TextBuilder = TextBuilder.new(size: 3)
+    print(output)
+    output.clear()
+    local var other TextBuilder = TextBuilder.new(64)
+}

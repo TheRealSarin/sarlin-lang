@@ -1,0 +1,5 @@
+func main() {
+    local var wide int64 = 300
+    local var byte uint8 = wide
+    print(byte)
+}

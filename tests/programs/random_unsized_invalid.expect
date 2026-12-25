@@ -1,0 +1,4 @@
+test: random_rejects_invalid_use
+build: fails
+error: unknown function 'random_int'
+error: unknown function 'random_float'

@@ -1,0 +1,11 @@
+test: threads_run_wait_and_join_together
+build: ok
+exit: 0
+stdout:
+|10
+|part 0: 0
+|part 1: 499500
+|part 2: 1999000
+|part 3: 4498500
+|36
+|[1, 2, 3]

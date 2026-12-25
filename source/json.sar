@@ -1,0 +1,528 @@
+## A JSON reader for what clang writes about C headers.
+##
+## Values are nodes in parallel arrays, numbered in the order they start, with the root
+## as node 0. The entries of an object and the values of an array are its children,
+## linked from first to last. Keys and texts are kept as byte ranges of the input and
+## decoded only when asked for, so reading a large description stays cheap.
+
+const JSON_NULL uint8 = 0
+const JSON_FALSE uint8 = 1
+const JSON_TRUE uint8 = 2
+const JSON_NUMBER uint8 = 3
+const JSON_TEXT uint8 = 4
+const JSON_ARRAY uint8 = 5
+const JSON_OBJECT uint8 = 6
+
+const JSON_MAXIMUM_DEPTH int64 = 4096
+
+class Json {
+    var bytes uint8[] = []
+    var offset int64 = 0
+    var kinds uint8[] = []
+    ## The bytes of a text or number value, without the quotes of a text.
+    var value_starts int32[] = []
+    var value_ends int32[] = []
+    ## Whether a text holds escapes, so that its bytes must be decoded.
+    var escaped bool[] = []
+    ## The bytes of the key an object entry has, or -1 when the node is not an entry.
+    var key_starts int32[] = []
+    var key_ends int32[] = []
+    var first_children int32[] = []
+    var next_siblings int32[] = []
+    var last_children int32[] = []
+    var failure string = ""
+
+    ## Reads the whole input. On failure, failure says why and where.
+    func parse() bool {
+        skip_whitespace()
+        value(0, -1, -1)
+        if failure.length > 0 {
+            return false
+        }
+        skip_whitespace()
+        if offset != bytes.length {
+            fail("unexpected text after the JSON value")
+            return false
+        }
+        return true
+    }
+
+    func fail(message string) {
+        if failure.length == 0 {
+            failure = message + " at byte " + offset
+        }
+    }
+
+    func skip_whitespace() {
+        while offset < bytes.length {
+            local const byte uint8 = bytes[offset]
+            if byte != 32 and byte != 10 and byte != 13 and byte != 9 {
+                return
+            }
+            offset = offset + 1
+        }
+    }
+
+    ## Adds a node under a parent (-1 for none) and gives its number.
+    func add_node(kind uint8, parent int32, key_start int32, key_end int32) int32 {
+        local const node int32 = kinds.length
+        kinds.add(kind)
+        value_starts.add(0)
+        value_ends.add(0)
+        escaped.add(false)
+        key_starts.add(key_start)
+        key_ends.add(key_end)
+        first_children.add(-1)
+        next_siblings.add(-1)
+        last_children.add(-1)
+        if parent >= 0 {
+            local const last int32 = last_children[parent]
+            if last < 0 {
+                first_children[parent] = node
+            } else {
+                next_siblings[last] = node
+            }
+            last_children[parent] = node
+        }
+        return node
+    }
+
+    func value(depth int64, parent int32, key_start int32) {
+        if depth > JSON_MAXIMUM_DEPTH {
+            fail("JSON nesting is too deep")
+            return
+        }
+        local var key_end int32 = -1
+        if key_start >= 0 {
+            key_end = LAST_KEY_END
+        }
+        if offset >= bytes.length {
+            fail("expected a JSON value")
+            return
+        }
+        local const byte uint8 = bytes[offset]
+        if byte == 123 {
+            object(depth, add_node(JSON_OBJECT, parent, key_start, key_end))
+        } else if byte == 91 {
+            array(depth, add_node(JSON_ARRAY, parent, key_start, key_end))
+        } else if byte == 34 {
+            local const node int32 = add_node(JSON_TEXT, parent, key_start, key_end)
+            string_value(node)
+        } else if byte == 116 {
+            literal("true", add_node(JSON_TRUE, parent, key_start, key_end))
+        } else if byte == 102 {
+            literal("false", add_node(JSON_FALSE, parent, key_start, key_end))
+        } else if byte == 110 {
+            literal("null", add_node(JSON_NULL, parent, key_start, key_end))
+        } else if byte == 45 or (byte >= 48 and byte <= 57) {
+            number(add_node(JSON_NUMBER, parent, key_start, key_end))
+        } else {
+            fail("expected a JSON value")
+        }
+    }
+
+    func literal(word string, node int32) {
+        local const word_bytes uint8[] = word.to_bytes()
+        if offset + word_bytes.length > bytes.length {
+            fail("unknown JSON literal")
+            return
+        }
+        local var index int64 = 0
+        while index < word_bytes.length {
+            if bytes[offset + index] != word_bytes[index] {
+                fail("unknown JSON literal")
+                return
+            }
+            index = index + 1
+        }
+        offset = offset + word_bytes.length
+    }
+
+    func expect(byte uint8, message string) bool {
+        if offset < bytes.length and bytes[offset] == byte {
+            offset = offset + 1
+            return true
+        }
+        fail(message)
+        return false
+    }
+
+    func object(depth int64, node int32) {
+        offset = offset + 1
+        skip_whitespace()
+        if offset < bytes.length and bytes[offset] == 125 {
+            offset = offset + 1
+            return
+        }
+        while failure.length == 0 {
+            skip_whitespace()
+            if not expect(34, "expected '\"'") {
+                return
+            }
+            local const key_start int32 = offset
+            skip_string()
+            if failure.length > 0 {
+                return
+            }
+            LAST_KEY_END = offset - 1
+            skip_whitespace()
+            if not expect(58, "expected ':'") {
+                return
+            }
+            skip_whitespace()
+            value(depth + 1, node, key_start)
+            if failure.length > 0 {
+                return
+            }
+            skip_whitespace()
+            if offset < bytes.length and bytes[offset] == 44 {
+                offset = offset + 1
+            } else if offset < bytes.length and bytes[offset] == 125 {
+                offset = offset + 1
+                return
+            } else {
+                fail("expected ',' or '}'")
+                return
+            }
+        }
+    }
+
+    func array(depth int64, node int32) {
+        offset = offset + 1
+        skip_whitespace()
+        if offset < bytes.length and bytes[offset] == 93 {
+            offset = offset + 1
+            return
+        }
+        while failure.length == 0 {
+            skip_whitespace()
+            value(depth + 1, node, -1)
+            if failure.length > 0 {
+                return
+            }
+            skip_whitespace()
+            if offset < bytes.length and bytes[offset] == 44 {
+                offset = offset + 1
+            } else if offset < bytes.length and bytes[offset] == 93 {
+                offset = offset + 1
+                return
+            } else {
+                fail("expected ',' or ']'")
+                return
+            }
+        }
+    }
+
+    func number(node int32) {
+        local const start int64 = offset
+        while offset < bytes.length {
+            local const byte uint8 = bytes[offset]
+            if not (byte == 45 or byte == 43 or byte == 46 or byte == 101 or byte == 69 or (byte >= 48 and byte <= 57)) {
+                break
+            }
+            offset = offset + 1
+        }
+        value_starts[node] = start
+        value_ends[node] = offset
+        if not valid_number(start, offset) {
+            fail("invalid number")
+        }
+    }
+
+    ## Whether bytes form a number: digits with an optional
+    ## sign, fraction and exponent.
+    func valid_number(start int64, end int64) bool {
+        local var index int64 = start
+        if index < end and (bytes[index] == 45 or bytes[index] == 43) {
+            index = index + 1
+        }
+        local var digits int64 = 0
+        while index < end and bytes[index] >= 48 and bytes[index] <= 57 {
+            index = index + 1
+            digits = digits + 1
+        }
+        if index < end and bytes[index] == 46 {
+            index = index + 1
+            while index < end and bytes[index] >= 48 and bytes[index] <= 57 {
+                index = index + 1
+                digits = digits + 1
+            }
+        }
+        if digits == 0 {
+            return false
+        }
+        if index < end and (bytes[index] == 101 or bytes[index] == 69) {
+            index = index + 1
+            if index < end and (bytes[index] == 45 or bytes[index] == 43) {
+                index = index + 1
+            }
+            local var exponent int64 = 0
+            while index < end and bytes[index] >= 48 and bytes[index] <= 57 {
+                index = index + 1
+                exponent = exponent + 1
+            }
+            if exponent == 0 {
+                return false
+            }
+        }
+        return index == end
+    }
+
+    ## Steps past a string whose opening quote has been read, checking its escapes.
+    ## Gives whether it holds any.
+    func skip_string() bool {
+        local var any bool = false
+        while true {
+            if offset >= bytes.length {
+                fail("unterminated JSON string")
+                return any
+            }
+            local const byte uint8 = bytes[offset]
+            offset = offset + 1
+            if byte == 34 {
+                return any
+            }
+            if byte == 92 {
+                any = true
+                if offset >= bytes.length {
+                    fail("unterminated escape")
+                    return any
+                }
+                local const escape uint8 = bytes[offset]
+                offset = offset + 1
+                if escape == 117 {
+                    if hex_digits() < 0 {
+                        return any
+                    }
+                } else if not (escape == 34 or escape == 92 or escape == 47 or escape == 98 or escape == 102 or escape == 110 or escape == 114 or escape == 116) {
+                    fail("unknown escape")
+                    return any
+                }
+            }
+        }
+        return any
+    }
+
+    func string_value(node int32) {
+        offset = offset + 1
+        local const start int64 = offset
+        escaped[node] = skip_string()
+        value_starts[node] = start
+        value_ends[node] = offset - 1
+    }
+
+    ## Reads four hexadecimal digits, or gives -1 after recording the failure.
+    func hex_digits() int64 {
+        if offset + 4 > bytes.length {
+            fail("incomplete unicode escape")
+            return -1
+        }
+        local var value int64 = 0
+        local var index int64 = 0
+        while index < 4 {
+            local const byte int64 = bytes[offset + index]
+            local var digit int64 = -1
+            if byte >= 48 and byte <= 57 {
+                digit = byte - 48
+            } else if byte >= 97 and byte <= 102 {
+                digit = byte - 87
+            } else if byte >= 65 and byte <= 70 {
+                digit = byte - 55
+            }
+            if digit < 0 {
+                fail("invalid unicode escape")
+                return -1
+            }
+            value = value * 16 + digit
+            index = index + 1
+        }
+        offset = offset + 4
+        return value
+    }
+
+    ## The child of an object with this key, or -1.
+    func get(node int32, key string) int32 {
+        if node < 0 or kinds[node] != JSON_OBJECT {
+            return -1
+        }
+        local const wanted uint8[] = key.to_bytes()
+        local var child int32 = first_children[node]
+        while child >= 0 {
+            local const start int64 = key_starts[child]
+            if key_ends[child] - start == wanted.length {
+                local var same bool = true
+                local var index int64 = 0
+                while index < wanted.length {
+                    if bytes[start + index] != wanted[index] {
+                        same = false
+                        break
+                    }
+                    index = index + 1
+                }
+                if same {
+                    return child
+                }
+            }
+            child = next_siblings[child]
+        }
+        return -1
+    }
+
+    ## Whether an object has a text under this key.
+    func has_text(node int32, key string) bool {
+        local const child int32 = get(node, key)
+        return child >= 0 and kinds[child] == JSON_TEXT
+    }
+
+    ## The text an object has under this key, or "".
+    func text(node int32, key string) string {
+        local const child int32 = get(node, key)
+        if child < 0 or kinds[child] != JSON_TEXT {
+            return ""
+        }
+        return text_of(child)
+    }
+
+    ## Whether an object's text under this key is exactly these bytes, without decoding it.
+    func text_is(node int32, key string, wanted string) bool {
+        local const child int32 = get(node, key)
+        if child < 0 or kinds[child] != JSON_TEXT {
+            return false
+        }
+        if escaped[child] {
+            return text_of(child) == wanted
+        }
+        local const target uint8[] = wanted.to_bytes()
+        local const start int64 = value_starts[child]
+        if value_ends[child] - start != target.length {
+            return false
+        }
+        local var index int64 = 0
+        while index < target.length {
+            if bytes[start + index] != target[index] {
+                return false
+            }
+            index = index + 1
+        }
+        return true
+    }
+
+    ## Whether an object has true under this key.
+    func flag(node int32, key string) bool {
+        local const child int32 = get(node, key)
+        return child >= 0 and kinds[child] == JSON_TRUE
+    }
+
+    ## The values of the array an object has under this key, in order.
+    func items(node int32, key string) int32[] {
+        local var found int32[] = []
+        local const child int32 = get(node, key)
+        if child < 0 or kinds[child] != JSON_ARRAY {
+            return found
+        }
+        local var item int32 = first_children[child]
+        while item >= 0 {
+            found.add(item)
+            item = next_siblings[item]
+        }
+        return found
+    }
+
+    ## The decoded text of a text node.
+    func text_of(node int32) string {
+        local const start int64 = value_starts[node]
+        local const end int64 = value_ends[node]
+        if not escaped[node] {
+            return slice_bytes(bytes, start, end).to_text()
+        }
+        local var decoded uint8[] = []
+        local var index int64 = start
+        while index < end {
+            local const byte uint8 = bytes[index]
+            index = index + 1
+            if byte != 92 {
+                decoded.add(byte)
+                continue
+            }
+            local const escape uint8 = bytes[index]
+            index = index + 1
+            if escape == 110 {
+                decoded.add(10)
+            } else if escape == 116 {
+                decoded.add(9)
+            } else if escape == 114 {
+                decoded.add(13)
+            } else if escape == 98 {
+                decoded.add(8)
+            } else if escape == 102 {
+                decoded.add(12)
+            } else if escape == 117 {
+                local var code int64 = hex_at(index)
+                index = index + 4
+                if code >= 55296 and code < 56320 and index + 1 < end and bytes[index] == 92 and bytes[index + 1] == 117 {
+                    local const second int64 = hex_at(index + 2)
+                    index = index + 6
+                    # Wraps at 32 bits.
+                    code = 65536 + (code - 55296) * 1024 + second - 56320
+                    if code < 0 {
+                        code = code + 4294967296
+                    }
+                }
+                add_utf8(decoded, code)
+            } else {
+                decoded.add(escape)
+            }
+        }
+        return decoded.to_text()
+    }
+
+    func hex_at(at int64) int64 {
+        local var value int64 = 0
+        local var index int64 = 0
+        while index < 4 {
+            local const byte int64 = bytes[at + index]
+            if byte >= 48 and byte <= 57 {
+                value = value * 16 + byte - 48
+            } else if byte >= 97 {
+                value = value * 16 + byte - 87
+            } else {
+                value = value * 16 + byte - 55
+            }
+            index = index + 1
+        }
+        return value
+    }
+}
+
+## Where the key read last ends, for the value that follows it.
+var LAST_KEY_END int32 = 0
+
+## Writes a character as UTF-8, or U+FFFD when it is not one.
+func add_utf8(out uint8[], code int64) {
+    local var value int64 = code
+    if value < 0 or value > 1114111 or (value >= 55296 and value < 57344) {
+        value = 65533
+    }
+    if value < 128 {
+        out.add(value)
+    } else if value < 2048 {
+        out.add(192 + value / 64)
+        out.add(128 + value % 64)
+    } else if value < 65536 {
+        out.add(224 + value / 4096)
+        out.add(128 + (value / 64) % 64)
+        out.add(128 + value % 64)
+    } else {
+        out.add(240 + value / 262144)
+        out.add(128 + (value / 4096) % 64)
+        out.add(128 + (value / 64) % 64)
+        out.add(128 + value % 64)
+    }
+}
+
+## Reads JSON text; check failure on the result.
+func parse_json(take bytes uint8[]) Json {
+    local var json Json = Json.new(bytes: bytes)
+    json.parse()
+    return json
+}

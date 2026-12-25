@@ -1,0 +1,5 @@
+test: imported_c_values_that_do_not_fit_stop_the_program
+build: ok
+exit: 1
+error: C needs a Vector2 value here, but the Sarlin value is null
+stdout:

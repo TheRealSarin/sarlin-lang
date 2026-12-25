@@ -1,0 +1,2 @@
+test: define_functions_access_fields_and_call_each_other
+check: ok

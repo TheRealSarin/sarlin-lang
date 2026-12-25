@@ -1,0 +1,5 @@
+test: program_hello_world
+build: ok
+exit: 0
+stdout:
+|Hello, world!

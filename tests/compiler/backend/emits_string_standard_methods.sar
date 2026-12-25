@@ -1,0 +1,1 @@
+func main() { local var text string = " Hello,world " print(text.length) print(text.contains("Hello")) print(text.starts_with(" ")) print(text.ends_with(" ")) print(text.to_upper()) print(text.to_lower()) print(text.trim()) print(text.replace("world", "Sarlin")) print(text.split(",")) }

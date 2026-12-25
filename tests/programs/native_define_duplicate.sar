@@ -1,0 +1,15 @@
+#### duplicate() copies the fields of composed defines along with the class.
+
+define Inventory {
+    var items string[] = ["sword"]
+}
+class Player [Inventory] {
+    var name string = "Bob"
+}
+func main() {
+    local var player Player = Player.new()
+    local var copy Player = player.duplicate()
+    copy.inventory.items.add("shield")
+    print(player.inventory.items)
+    print(copy.inventory.items)
+}

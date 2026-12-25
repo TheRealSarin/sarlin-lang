@@ -1,0 +1,7 @@
+test: emits_booleans_logic_and_signed_and_unsigned_comparisons
+check: ok
+ir: icmp sgt i32
+ir: icmp ugt i32
+ir: logic.right
+ir: xor i1
+ir: select i1

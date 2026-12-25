@@ -1,0 +1,8 @@
+external C func scale(value int32) int32
+    return value * 2; // "quoted" ) ##
+  end external  
+external C "math.h"
+external Rust func offset(value int64) int64
+    value + 7
+end external
+func main() { print(scale(1)) }

@@ -1,0 +1,6 @@
+test: emits_all_integer_widths_and_signed_division_rules
+check: ok
+ir: sdiv i8
+ir: udiv i64
+ir: sext i8
+ir: @.fmt_unsigned64

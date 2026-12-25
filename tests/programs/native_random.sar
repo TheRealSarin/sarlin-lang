@@ -1,0 +1,74 @@
+func main() {
+    random_seed(42)
+    local var first int32 = random_int32(1000, 2000)
+    local var second int32 = random_int32(1000, 2000)
+    random_seed(42)
+    local var again int32 = random_int32(1000, 2000)
+    local var again_second int32 = random_int32(1000, 2000)
+    print(first == again and second == again_second)
+
+    local var inside bool = true
+    local var index int32 = 0
+    while index < 2000 {
+        local var roll int32 = random_int32(1, 6)
+        local var small int8 = random_int8(-3, 3)
+        local var byte uint8 = random_uint8(10, 12)
+        local var wide int64 = random_int64(-5000000000, -4999999990)
+        local var big uint64 = random_uint64(18446744073709551600, 18446744073709551615)
+        local var unit float32 = random_float32(0.0, 1.0)
+        local var offset float64 = random_float64(-2.3, 30.3)
+        if roll < 1 or roll > 6 {
+            inside = false
+        }
+        if small < -3 or small > 3 {
+            inside = false
+        }
+        if byte < 10 or byte > 12 {
+            inside = false
+        }
+        if wide < -5000000000 or wide > -4999999990 {
+            inside = false
+        }
+        if big < 18446744073709551600 {
+            inside = false
+        }
+        if unit < 0.0 or unit >= 1.0 {
+            inside = false
+        }
+        if offset < -2.3 or offset >= 30.3 {
+            inside = false
+        }
+        index = index + 1
+    }
+    print(inside)
+
+    local var single int32 = random_int32(7, 7)
+    print(single)
+
+    local var spread bool = false
+    local var any_negative bool = false
+    local var any_positive bool = false
+    local var any_large float32 = 0.0
+    index = 0
+    while index < 2000 {
+        local var whole int8 = random_int8()
+        local var number float32 = random_float32()
+        local var huge float64 = random_float64()
+        if whole < 0 {
+            any_negative = true
+        }
+        if whole > 0 {
+            any_positive = true
+        }
+        if number > 1000000.0 or number < -1000000.0 {
+            spread = true
+        }
+        if huge - huge != 0.0 {
+            inside = false
+        }
+        index = index + 1
+    }
+    print(any_negative and any_positive)
+    print(spread)
+    print(inside)
+}

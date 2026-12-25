@@ -1,0 +1,3 @@
+100644 blob 587be6b4c3f93f93c489c0111bba5596147a26cb       2	old.txt
+100644 blob 5475388df11f7b3fd2e0c28d2244a98cfc84cc73     323	source/main.sar
+100644 blob 1fad78d922db78c2fc41ffa47466e6ffae2f421a     801	tests/blob.txt

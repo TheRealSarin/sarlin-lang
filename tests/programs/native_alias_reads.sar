@@ -1,0 +1,89 @@
+#### Stores through one reference must be visible through every other path to the same memory.
+
+class Point {
+    var x float64 = 0.0
+    var count int64 = 0
+    var label string = "p"
+    var next Point = null
+
+    func bump(amount float64) float64 {
+        x = x + amount
+        count = count + 1
+        return x
+    }
+}
+
+func write_through(first Point, second Point) float64 {
+    first.x = 1.5
+    second.x = second.x + 2.0
+    first.count = first.count + 10
+    return first.x + second.x
+}
+
+func fill(grid float64[][], row float64[]) float64 {
+    grid[0][0] = 4.0
+    local var seen float64 = row[0]
+    row[1] = seen + 1.0
+    return grid[0][1] + row[0]
+}
+
+func grow_and_read(values int64[]) int64 {
+    local var before int64 = values.length
+    values[0] = before
+    local var index int64 = 0
+    while index < 100 {
+        values.add(index)
+        values[values.length - 1] = values.length
+        index = index + 1
+    }
+    return values[0] + values[values.length - 1] + values.length
+}
+
+func mixed(values float64[], counts int64[]) float64 {
+    local var total float64 = 0.0
+    local var index int64 = 0
+    while index < counts.length {
+        values[index] = values[index] + 0.5
+        counts[index] = counts[index] + values.length
+        total = total + values[index]
+        index = index + 1
+    }
+    counts.add(7)
+    values.add(1.0)
+    return total + counts[counts.length - 1] + values[values.length - 1]
+}
+
+func main() {
+    local var point Point = Point.new()
+    print(write_through(point, point))
+    print(point.count)
+
+    local var chain Point = Point.new(next: Point.new())
+    chain.next.x = 3.0
+    chain.x = chain.next.x + chain.next.bump(1.0)
+    print(chain.x)
+    print(chain.next.count)
+
+    local var grid float64[][] = [[1.0, 2.0], [3.0, 4.0]]
+    print(fill(grid, grid[0]))
+    print(grid)
+
+    local var values int64[] = [0]
+    print(grow_and_read(values))
+    print(values.length)
+
+    local var floats float64[] = [1.0, 2.0, 3.0]
+    local var counts int64[] = [1, 2, 3]
+    print(mixed(floats, counts))
+    print(counts)
+
+    local var points Point[] = [Point.new(), Point.new()]
+    for item, position in points {
+        points[0].x = points[0].x + 1.0
+        item.count = item.count + position
+        points[1].count = points[1].count + 100
+    }
+    print(points[0].x)
+    print(points[0].count)
+    print(points[1].count)
+}

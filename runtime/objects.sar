@@ -1,0 +1,101 @@
+## Objects: a count of references, a descriptor that says which parts of the payload are
+## managed values, and the payload itself.
+
+## An object with every byte of its payload zero.
+func sarlin_object_new(descriptor address) address {
+    local const object address = sarlin_object_allocate(descriptor)
+    memory_fill(address_add(object, SARLIN_OBJECT_PAYLOAD), 0, load_int64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE))
+    return object
+}
+
+## An object whose payload the caller fills.
+func sarlin_object_allocate(descriptor address) address {
+    local const object address = sarlin_pool_allocate(load_uint64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE) + 16)
+    store_uint64(object, SARLIN_OBJECT_REFERENCES, 1)
+    store_address(object, SARLIN_OBJECT_DESCRIPTOR, descriptor)
+    return object
+}
+
+func sarlin_object_require(object address, action uint8, member address) {
+    if object == null {
+        sarlin_null_error(action, member)
+    }
+}
+
+func sarlin_object_duplicate(object address) address {
+    if object == null {
+        return null
+    }
+    local const descriptor address = load_address(object, SARLIN_OBJECT_DESCRIPTOR)
+    if sarlin_socket_is_network_object(descriptor) {
+        sarlin_fail(text_address("runtime error: a network connection cannot be duplicated"))
+    }
+    local const payload_size int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE)
+    local const copy address = sarlin_object_allocate(descriptor)
+    local const payload address = address_add(copy, SARLIN_OBJECT_PAYLOAD)
+    memory_copy(payload, address_add(object, SARLIN_OBJECT_PAYLOAD), payload_size)
+    local const count int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_MANAGED_COUNT)
+    local const offsets address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_OFFSETS)
+    local const kinds address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_KINDS)
+    local var index int64 = 0
+    while index < count {
+        local const kind uint8 = load_uint8(kinds, index)
+        local const place address = address_add(payload, load_int64(offsets, index * 8))
+        if kind == SARLIN_KIND_C_STORAGE {
+            sarlin_c_copy_storage(copy, place, payload_size)
+        } else {
+            sarlin_managed_copy(kind, place)
+        }
+        index = index + 1
+    }
+    return copy
+}
+
+func sarlin_object_retain(object address) {
+    if object == null {
+        return
+    }
+    store_uint64(object, SARLIN_OBJECT_REFERENCES, load_uint64(object, SARLIN_OBJECT_REFERENCES) + 1)
+}
+
+func sarlin_object_release(object address) {
+    if object == null {
+        return
+    }
+    local const references uint64 = load_uint64(object, SARLIN_OBJECT_REFERENCES) - 1
+    store_uint64(object, SARLIN_OBJECT_REFERENCES, references)
+    if references == 0 {
+        sarlin_object_destroy(object)
+    }
+}
+
+func sarlin_object_destroy(object address) {
+    local const descriptor address = load_address(object, SARLIN_OBJECT_DESCRIPTOR)
+    if sarlin_socket_is_network_object(descriptor) {
+        sarlin_socket_discard(object)
+    }
+    local const count int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_MANAGED_COUNT)
+    local const offsets address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_OFFSETS)
+    local const kinds address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_KINDS)
+    local const payload address = address_add(object, SARLIN_OBJECT_PAYLOAD)
+    local var index int64 = 0
+    while index < count {
+        local const kind uint8 = load_uint8(kinds, index)
+        local const place address = address_add(payload, load_int64(offsets, index * 8))
+        # Objects mostly hold other objects, so those are released here, without a call.
+        if kind == SARLIN_KIND_OBJECT {
+            local const held address = load_address(place, 0)
+            if held != null {
+                local const references uint64 = load_uint64(held, SARLIN_OBJECT_REFERENCES) - 1
+                store_uint64(held, SARLIN_OBJECT_REFERENCES, references)
+                if references == 0 {
+                    sarlin_object_destroy(held)
+                }
+            }
+        } else {
+            sarlin_managed_release(kind, place)
+        }
+        index = index + 1
+    }
+    sarlin_pool_free(object, load_uint64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE) + 16)
+}

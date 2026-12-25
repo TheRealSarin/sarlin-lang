@@ -1,0 +1,5 @@
+external C "c_headers/scalars.h"
+
+func main() {
+    print(huge(70))
+}

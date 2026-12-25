@@ -1,0 +1,1 @@
+define Health { var current int32 = 100 func reset() { current = 100 } } class Player [Health] { var name string = "Unknown" } func main() { local var player Player = Player.new(name: "Bob" name: "Alice" missing: 1 health: 2 health.reset: 3 health.current: "wrong") }

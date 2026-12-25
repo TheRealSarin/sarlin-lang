@@ -1,0 +1,1111 @@
+## Expressions: evaluating each
+## kind of expression to a value, working out an expression's type without evaluating
+## it, and converting numbers between types.
+
+## What operand_numeric_type gives for a number written in the source, which has no
+## type until its context gives it one, and for an operand whose type is not known.
+const LITERAL_NUMBER int32 = -1
+const UNKNOWN_NUMBER int32 = -2
+
+func emit_expression(g Generator, parser Parser, expression int32, expected int32) Value {
+    g.expression_depth = g.expression_depth + 1
+    local const result Value = evaluate(g, parser, expression, expected)
+    g.expression_depth = g.expression_depth - 1
+    if g.expression_depth == 0 {
+        g.flush_pending_releases()
+    }
+    return result
+}
+
+func is_binary_kind(kind uint8) bool {
+    return kind >= NODE_ADD and kind <= NODE_OR
+}
+
+func is_arithmetic_kind(kind uint8) bool {
+    return kind >= NODE_ADD and kind <= NODE_MODULO
+}
+
+func is_comparison_kind(kind uint8) bool {
+    return kind >= NODE_EQUAL and kind <= NODE_LESS_EQUAL
+}
+
+func evaluate(g Generator, parser Parser, expression int32, expected int32) Value {
+    local const kind uint8 = parser.kinds[expression]
+    if expected != NO_NATIVE and NATIVE.string[expected] and not NATIVE.is_array(expected) and not expression_is_string(g, parser, expression) {
+        local const value Value = emit_expression(g, parser, expression, NO_NATIVE)
+        return convert_to_string(g, value)
+    }
+    if expected != NO_NATIVE and NATIVE.is_numeric(expected) and kind != NODE_INTEGER and kind != NODE_FLOAT {
+        local const source int32 = known_type(g, parser, expression)
+        if source != NO_NATIVE and NATIVE.is_numeric(source) and source != expected {
+            local const value Value = emit_expression(g, parser, expression, NO_NATIVE)
+            return convert_numeric(g, value, expected)
+        }
+    }
+    local const parts int32[] = parser.children(expression)
+    if kind == NODE_DICTIONARY {
+        if expected == NO_NATIVE or not NATIVE.is_dictionary(expected) {
+            BACKEND.fail("native dictionary literal requires a dictionary type context")
+            return g.void_value()
+        }
+        local const key_type int32 = NATIVE.dictionary_keys[expected]
+        local const value_type int32 = NATIVE.dictionary_values[expected]
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_dictionary_new(i64 " + parts.length + ", " + dictionary_shape(expected) + ")\n")
+        for entry in parts {
+            local const pair int32[] = parser.children(entry)
+            local const key Value = emit_expression(g, parser, pair[0], key_type)
+            local const value Value = emit_expression(g, parser, pair[1], value_type)
+            local const key_bits string = dictionary_key_bits(g, key)
+            local const value_address string = g.temporary()
+            g.allocate("  " + value_address + " = alloca " + NATIVE.llvm(value.value_type) + "\n")
+            g.put("  store " + NATIVE.llvm(value.value_type) + " " + value.operand + ", ptr " + value_address + "\n  call void @sarlin_dictionary_insert_initial(ptr " + result + ", i64 " + key_bits + ", ptr " + value_address + ")\n")
+        }
+        return Value.new(operand: result value_type: expected)
+    }
+    if kind == NODE_ARRAY {
+        if expected == NO_NATIVE {
+            BACKEND.fail("native array literal requires an array type context")
+            return g.void_value()
+        }
+        if NATIVE.is_dictionary(expected) and parts.is_empty() {
+            local const result string = g.temporary()
+            g.put("  " + result + " = call ptr @sarlin_dictionary_new(i64 0, " + dictionary_shape(expected) + ")\n")
+            return Value.new(operand: result value_type: expected)
+        }
+        if not NATIVE.is_array(expected) {
+            BACKEND.fail("native array literal requires an array type")
+            return g.void_value()
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_array_new(i64 " + parts.length + ", i64 " + NATIVE.element_size(expected) + ", i8 " + NATIVE.element_kind(expected) + ")\n")
+        local const element_type int32 = NATIVE.element(expected)
+        local var position int64 = 0
+        for element in parts {
+            local const value Value = emit_expression(g, parser, element, element_type)
+            local const address string = g.element_address(result, "" + position, element_type, false)
+            g.store(value, address)
+            position = position + 1
+        }
+        return Value.new(operand: result value_type: expected)
+    }
+    if kind == NODE_INTEGER {
+        local var value_type int32 = expected
+        if value_type == NO_NATIVE {
+            value_type = NATIVE.from_name("int32")
+        }
+        local var operand string = number_digits(parser, expression)
+        if NATIVE.floating[value_type] {
+            operand = operand + ".0"
+        }
+        return Value.new(operand: operand value_type: value_type)
+    }
+    if kind == NODE_SELF {
+        if g.owner.length == 0 {
+            BACKEND.fail("native self requires a class function")
+            return g.void_value()
+        }
+        local const value_type int32 = NATIVE.from_name(g.owner)
+        g.retain_operand("%self", value_type)
+        return Value.new(operand: "%self" value_type: value_type)
+    }
+    if kind == NODE_NULL {
+        if expected == NO_NATIVE or not NATIVE.is_object(expected) {
+            BACKEND.fail("native null requires a class type context")
+            return g.void_value()
+        }
+        return Value.new(operand: "null" value_type: expected)
+    }
+    if kind == NODE_TRUE or kind == NODE_FALSE {
+        local var operand string = "0"
+        if kind == NODE_TRUE {
+            operand = "1"
+        }
+        return Value.new(operand: operand value_type: NATIVE.from_name("bool"))
+    }
+    if kind == NODE_FLOAT {
+        local var value_type int32 = expected
+        if value_type == NO_NATIVE {
+            value_type = NATIVE.from_name("float32")
+        }
+        local var operand string = number_digits(parser, expression)
+        if not NATIVE.floating[value_type] {
+            operand = truncated_text(operand, NATIVE.signed[value_type])
+        }
+        return Value.new(operand: operand value_type: value_type)
+    }
+    if kind == NODE_STRING {
+        local const text string = parser.token_text(parser.first_tokens[expression])
+        local var id string = BACKEND.literals.get(text, "")
+        if id.length == 0 {
+            id = "literal." + BACKEND.literals.length
+            BACKEND.literals[text] = id
+            g.literal_definitions.add(string_definition(id, text))
+        }
+        return Value.new(operand: "@.str.obj." + id value_type: NATIVE.from_name("string"))
+    }
+    if kind == NODE_IDENTIFIER {
+        return identifier_value(g, parser, expression, expected)
+    }
+    if kind == NODE_INDEX {
+        return index_value(g, parser, expression)
+    }
+    if kind == NODE_MEMBER {
+        return member_value(g, parser, expression)
+    }
+    if is_binary_kind(kind) {
+        return binary_value(g, parser, expression, expected)
+    }
+    if kind == NODE_NOT {
+        local const value Value = emit_expression(g, parser, parts[0], NATIVE.from_name("bool"))
+        local const result string = g.temporary()
+        g.put("  " + result + " = xor i1 " + value.operand + ", true\n")
+        return Value.new(operand: result value_type: value.value_type)
+    }
+    if kind == NODE_NEGATE {
+        local var context int32 = expected
+        if context != NO_NATIVE and NATIVE.boolean[context] {
+            context = NO_NATIVE
+        }
+        local const value Value = emit_expression(g, parser, parts[0], context)
+        if NATIVE.floating[value.value_type] {
+            local const result string = g.temporary()
+            g.put("  " + result + " = fneg " + NATIVE.llvm(value.value_type) + " " + value.operand + "\n")
+            return Value.new(operand: result value_type: value.value_type)
+        }
+        local const zero Value = Value.new(operand: "0" value_type: value.value_type)
+        local const intrinsic string = overflow_intrinsic(NODE_SUBTRACT, value.value_type)
+        if intrinsic.length > 0 and g.wrapping_depth == 0 {
+            return Value.new(operand: checked_integer_arithmetic(g, intrinsic, zero, value) value_type: value.value_type)
+        }
+        local const result string = g.temporary()
+        g.put("  " + result + " = sub " + NATIVE.llvm(value.value_type) + " 0, " + value.operand + "\n")
+        return Value.new(operand: result value_type: value.value_type)
+    }
+    if kind == NODE_CALL {
+        return emit_call(g, parser, expression, expected)
+    }
+    return run_value(g, parser, expression)
+}
+
+## The sizes and kinds sarlin_dictionary_new takes after its capacity.
+func dictionary_shape(dictionary_type int32) string {
+    local const key_type int32 = NATIVE.dictionary_keys[dictionary_type]
+    local const value_type int32 = NATIVE.dictionary_values[dictionary_type]
+    local var fixed string = "0"
+    if NATIVE.dictionary_lengths[dictionary_type] >= 0 {
+        fixed = "1"
+    }
+    return "i64 " + NATIVE.storage_size(key_type) + ", i8 " + NATIVE.kind(key_type) + ", i64 " + NATIVE.storage_size(value_type) + ", i8 " + NATIVE.kind(value_type) + ", i8 " + fixed
+}
+
+func identifier_value(g Generator, parser Parser, expression int32, expected int32) Value {
+    local const name string = parser.token_text(parser.first_tokens[expression])
+    if expected != NO_NATIVE and NATIVE.is_callable(expected) and known_type(g, parser, expression) == NO_NATIVE {
+        local const target string = function_target(g, name)
+        if target.length > 0 {
+            return Value.new(operand: "@" + target value_type: expected)
+        }
+    }
+    if not g.local_addresses.contains(name) and not BACKEND.global_addresses.contains(name) and g.owner.length > 0 and BACKEND.component_offsets.contains(g.owner + "." + name) {
+        local const key string = g.owner + "." + name
+        local const address string = g.self_address(BACKEND.component_offsets[key])
+        return Value.new(operand: address value_type: NATIVE.from_name(BACKEND.component_defines[key]))
+    }
+    local const storage Storage = g.storage(name)
+    local const result string = g.temporary()
+    g.put("  " + result + " = load " + NATIVE.llvm(storage.value_type) + ", ptr " + storage.address + "\n")
+    local const span int64 = node_span(parser, expression)
+    local const moved bool = BACKEND.moves.contains(span)
+    local const borrowed bool = g.local_addresses.contains(name) and BACKEND.borrows.contains(span)
+    local const value_type int32 = storage.value_type
+    if moved and NATIVE.is_managed(value_type) {
+        g.put("  store ptr null, ptr " + storage.address + "\n")
+    } else if borrowed and NATIVE.is_managed(value_type) {
+        g.borrowed_operands[result] = true
+    } else if NATIVE.is_job(value_type) {
+        g.retain_operand(result, value_type)
+    } else if NATIVE.is_object(value_type) and not NATIVE.is_array(value_type) and not NATIVE.is_dictionary(value_type) and NATIVE.objects[value_type] != "Time" and g.is_component(value_type) {
+        # A define reached through its owner is never retained.
+    } else {
+        local const symbol string = retain_symbol(value_type)
+        if symbol.length > 0 {
+            g.put("  call void @" + symbol + "(ptr " + result + ")\n")
+        }
+    }
+    return Value.new(operand: result value_type: value_type)
+}
+
+## The function a name calls, through a callable alias, or "".
+func function_target(g Generator, name string) string {
+    if g.callable_aliases.contains(name) {
+        return function_symbol(g.callable_aliases[name])
+    }
+    if BACKEND.has_signature(name) {
+        return function_symbol(name)
+    }
+    return ""
+}
+
+## The LLVM symbol of a function: main is the entry point, so the program's own main is
+## kept apart from the C one only by being the entry point.
+## The symbol a function is called by: the wrapper for a function imported from C.
+func function_symbol(name string) string {
+    if IMPORTS.functions.contains(name) {
+        return IMPORTS.functions[name].symbol
+    }
+    if BACKEND.external_names.contains(name) {
+        return name
+    }
+    return program_symbol(name)
+}
+
+func binary_value(g Generator, parser Parser, expression int32, expected int32) Value {
+    local const parts int32[] = parser.children(expression)
+    return binary_parts(g, parser, parser.kinds[expression], parts[0], parts[1], expected)
+}
+
+## A binary operation evaluated as a whole expression, for the operations made
+## from another one: a comparison with null swapped to put null on the right, and
+## arithmetic done in a wider type.
+func emit_binary(g Generator, parser Parser, operator uint8, left_node int32, right_node int32, expected int32) Value {
+    g.expression_depth = g.expression_depth + 1
+    local var result Value = Value.new()
+    local const joins_text bool = operator == NODE_ADD and (expression_is_string(g, parser, left_node) or expression_is_string(g, parser, right_node))
+    if expected != NO_NATIVE and NATIVE.string[expected] and not NATIVE.is_array(expected) and not joins_text {
+        result = convert_to_string(g, emit_binary(g, parser, operator, left_node, right_node, NO_NATIVE))
+    } else {
+        result = binary_parts(g, parser, operator, left_node, right_node, expected)
+    }
+    g.expression_depth = g.expression_depth - 1
+    if g.expression_depth == 0 {
+        g.flush_pending_releases()
+    }
+    return result
+}
+
+func binary_parts(g Generator, parser Parser, operator uint8, left_node int32, right_node int32, expected int32) Value {
+    local const boolean int32 = NATIVE.from_name("bool")
+    if operator == NODE_AND or operator == NODE_OR {
+        return short_circuit(g, parser, operator, left_node, right_node)
+    }
+    if operator == NODE_ADD and (expression_is_string(g, parser, left_node) or expression_is_string(g, parser, right_node)) {
+        local const string_type int32 = NATIVE.from_name("string")
+        local const left Value = emit_expression(g, parser, left_node, string_type)
+        local const right Value = emit_expression(g, parser, right_node, string_type)
+        local const result string = g.temporary()
+        g.put("  " + result + " = call ptr @sarlin_string_concat(ptr " + left.operand + ", ptr " + right.operand + ")\n")
+        g.release_value(left)
+        g.release_value(right)
+        return Value.new(operand: result value_type: string_type)
+    }
+    if (operator == NODE_EQUAL or operator == NODE_NOT_EQUAL) and parser.kinds[left_node] == NODE_NULL {
+        if parser.kinds[right_node] == NODE_NULL {
+            return Value.new(operand: pick(operator == NODE_EQUAL, "1", "0") value_type: boolean)
+        }
+        return emit_binary(g, parser, operator, right_node, left_node, expected)
+    }
+    local const arithmetic bool = is_arithmetic_kind(operator)
+    local const comparison bool = is_comparison_kind(operator)
+    local var destination int32 = NO_NATIVE
+    if expected != NO_NATIVE and NATIVE.is_numeric(expected) {
+        destination = expected
+    }
+    local var operation_type int32 = NO_NATIVE
+    if arithmetic {
+        operation_type = operation_type_of(g, parser, destination, left_node, right_node)
+    } else if comparison {
+        operation_type = operation_type_of(g, parser, NO_NATIVE, left_node, right_node)
+    }
+    if arithmetic and operation_type != NO_NATIVE and destination != NO_NATIVE and operation_type != destination {
+        local const value Value = emit_binary(g, parser, operator, left_node, right_node, operation_type)
+        return convert_numeric(g, value, destination)
+    }
+    local var operand_context int32 = operation_type
+    if operand_context == NO_NATIVE and expected != NO_NATIVE and not NATIVE.boolean[expected] {
+        operand_context = expected
+    }
+    local const left_kind uint8 = parser.kinds[left_node]
+    local const right_kind uint8 = parser.kinds[right_node]
+    if operand_context == NO_NATIVE and (left_kind == NODE_INTEGER or left_kind == NODE_FLOAT) {
+        operand_context = known_type(g, parser, right_node)
+    }
+    if operand_context == NO_NATIVE and ((left_kind == NODE_FLOAT and (right_kind == NODE_FLOAT or right_kind == NODE_INTEGER)) or (left_kind == NODE_INTEGER and right_kind == NODE_FLOAT)) {
+        operand_context = NATIVE.from_name("float32")
+    }
+    local const left Value = emit_expression(g, parser, left_node, operand_context)
+    local var right_context int32 = operation_type
+    if right_context == NO_NATIVE {
+        right_context = left.value_type
+    }
+    local const right Value = emit_expression(g, parser, right_node, right_context)
+    local const left_type int32 = left.value_type
+    local const equality bool = operator == NODE_EQUAL or operator == NODE_NOT_EQUAL
+    if equality and ((NATIVE.string[left_type] and not NATIVE.is_array(left_type)) or NATIVE.is_array(left_type) or NATIVE.is_dictionary(left_type)) {
+        local var function string = "sarlin_string_equal"
+        if NATIVE.is_array(left_type) {
+            function = "sarlin_array_equal"
+        } else if NATIVE.is_dictionary(left_type) {
+            function = "sarlin_dictionary_equal"
+        }
+        local const compared string = g.temporary()
+        g.put("  " + compared + " = call i8 @" + function + "(ptr " + left.operand + ", ptr " + right.operand + ")\n")
+        g.release_value(left)
+        g.release_value(right)
+        local const result string = g.temporary()
+        g.put("  " + result + " = trunc i8 " + compared + " to i1\n")
+        if operator == NODE_NOT_EQUAL {
+            local const inverted string = g.temporary()
+            g.put("  " + inverted + " = xor i1 " + result + ", true\n")
+            return Value.new(operand: inverted value_type: boolean)
+        }
+        return Value.new(operand: result value_type: boolean)
+    }
+    if equality and NATIVE.is_object(left_type) {
+        local const result string = g.temporary()
+        local var operation string = "icmp ne"
+        if operator == NODE_EQUAL {
+            operation = "icmp eq"
+        }
+        g.put("  " + result + " = " + operation + " ptr " + left.operand + ", " + right.operand + "\n")
+        g.release_value(left)
+        g.release_value(right)
+        return Value.new(operand: result value_type: boolean)
+    }
+    local const floating bool = NATIVE.floating[left_type]
+    local const signed_values bool = NATIVE.signed[left_type]
+    if (operator == NODE_DIVIDE or operator == NODE_MODULO) and not floating {
+        guard_integer_division(g, left, right, operator)
+    }
+    local var operation string = ""
+    if operator == NODE_ADD {
+        operation = pick(floating, "fadd", "add")
+    } else if operator == NODE_SUBTRACT {
+        operation = pick(floating, "fsub", "sub")
+    } else if operator == NODE_MULTIPLY {
+        operation = pick(floating, "fmul", "mul")
+    } else if operator == NODE_DIVIDE {
+        operation = pick(floating, "fdiv", pick(signed_values, "sdiv", "udiv"))
+    } else if operator == NODE_MODULO {
+        operation = pick(floating, "frem", pick(signed_values, "srem", "urem"))
+    } else if operator == NODE_EQUAL {
+        operation = pick(floating, "fcmp oeq", "icmp eq")
+    } else if operator == NODE_NOT_EQUAL {
+        operation = pick(floating, "fcmp une", "icmp ne")
+    } else if operator == NODE_GREATER {
+        operation = pick(floating, "fcmp ogt", pick(signed_values, "icmp sgt", "icmp ugt"))
+    } else if operator == NODE_GREATER_EQUAL {
+        operation = pick(floating, "fcmp oge", pick(signed_values, "icmp sge", "icmp uge"))
+    } else if operator == NODE_LESS {
+        operation = pick(floating, "fcmp olt", pick(signed_values, "icmp slt", "icmp ult"))
+    } else {
+        operation = pick(floating, "fcmp ole", pick(signed_values, "icmp sle", "icmp ule"))
+    }
+    local var result string = ""
+    local const intrinsic string = overflow_intrinsic(operator, left_type)
+    if intrinsic.length > 0 and g.wrapping_depth == 0 {
+        result = checked_integer_arithmetic(g, intrinsic, left, right)
+    } else {
+        result = g.temporary()
+        g.put("  " + result + " = " + operation + " " + NATIVE.llvm(left_type) + " " + left.operand + ", " + right.operand + "\n")
+    }
+    if comparison {
+        return Value.new(operand: result value_type: boolean)
+    }
+    return Value.new(operand: result value_type: left_type)
+}
+
+func pick(condition bool, when_true string, when_false string) string {
+    if condition {
+        return when_true
+    }
+    return when_false
+}
+
+func short_circuit(g Generator, parser Parser, operator uint8, left_node int32, right_node int32) Value {
+    local const left Value = emit_condition(g, parser, left_node)
+    local const result string = g.temporary()
+    g.allocate("  " + result + " = alloca i1\n")
+    g.put("  store i1 " + left.operand + ", ptr " + result + "\n")
+    local const right_label string = g.label("logic.right")
+    local const end_label string = g.label("logic.end")
+    local var when_true string = end_label
+    local var when_false string = right_label
+    if operator == NODE_AND {
+        when_true = right_label
+        when_false = end_label
+    }
+    g.put("  br i1 " + left.operand + ", label %" + when_true + ", label %" + when_false + "\n" + right_label + ":\n")
+    # Temporaries made by the right side exist only on this path, so they are released
+    # here rather than at the end of the whole expression.
+    local const outer_operands string[] = g.pending_operands.duplicate()
+    local const outer_types int32[] = g.pending_types.duplicate()
+    g.pending_operands = []
+    g.pending_types = []
+    local const right Value = emit_condition(g, parser, right_node)
+    g.flush_pending_releases()
+    g.pending_operands = outer_operands.duplicate()
+    g.pending_types = outer_types.duplicate()
+    local const loaded string = g.temporary()
+    g.put("  store i1 " + right.operand + ", ptr " + result + "\n  br label %" + end_label + "\n" + end_label + ":\n  " + loaded + " = load i1, ptr " + result + "\n")
+    return Value.new(operand: loaded value_type: NATIVE.from_name("bool"))
+}
+
+## The overflow-checking LLVM intrinsic for an operation on integers, or "".
+func overflow_intrinsic(operator uint8, value_type int32) string {
+    if NATIVE.floating[value_type] or NATIVE.boolean[value_type] or NATIVE.bits[value_type] == 1 {
+        return ""
+    }
+    local var name string = ""
+    if operator == NODE_ADD {
+        name = "add"
+    } else if operator == NODE_SUBTRACT {
+        name = "sub"
+    } else if operator == NODE_MULTIPLY {
+        name = "mul"
+    } else {
+        return ""
+    }
+    local var sign string = "u"
+    if NATIVE.signed[value_type] {
+        sign = "s"
+    }
+    return "llvm." + sign + name + ".with.overflow.i" + NATIVE.bits[value_type]
+}
+
+func checked_integer_arithmetic(g Generator, intrinsic string, left Value, right Value) string {
+    local const width string = NATIVE.llvm(left.value_type)
+    local const pair string = g.temporary()
+    local const result string = g.temporary()
+    local const overflowed string = g.temporary()
+    local const error string = g.label("integer.arithmetic.error")
+    local const safe string = g.label("integer.arithmetic.safe")
+    # Added in pieces rather than joined first: it is written for most arithmetic, and
+    # it has no load or store for put to tag.
+    g.instructions.add("  ")
+    g.instructions.add(pair)
+    g.instructions.add(" = call {")
+    g.instructions.add(width)
+    g.instructions.add(", i1} @")
+    g.instructions.add(intrinsic)
+    g.instructions.add("(")
+    g.instructions.add(width)
+    g.instructions.add(" ")
+    g.instructions.add(left.operand)
+    g.instructions.add(", ")
+    g.instructions.add(width)
+    g.instructions.add(" ")
+    g.instructions.add(right.operand)
+    g.instructions.add(")\n               ")
+    g.instructions.add(result)
+    g.instructions.add(" = extractvalue {")
+    g.instructions.add(width)
+    g.instructions.add(", i1} ")
+    g.instructions.add(pair)
+    g.instructions.add(", 0\n               ")
+    g.instructions.add(overflowed)
+    g.instructions.add(" = extractvalue {")
+    g.instructions.add(width)
+    g.instructions.add(", i1} ")
+    g.instructions.add(pair)
+    g.instructions.add(", 1\n               br i1 ")
+    g.instructions.add(overflowed)
+    g.instructions.add(", label %")
+    g.instructions.add(error)
+    g.instructions.add(", label %")
+    g.instructions.add(safe)
+    g.instructions.add("\n             ")
+    g.instructions.add(error)
+    g.instructions.add(":\n  call void @sarlin_integer_overflow_error()\n  unreachable\n             ")
+    g.instructions.add(safe)
+    g.instructions.add(":\n")
+    return result
+}
+
+func guard_integer_division(g Generator, left Value, right Value, operator uint8) {
+    local var zero_error_function string = "sarlin_integer_division_by_zero_error"
+    local var overflow_error_function string = "sarlin_integer_division_overflow_error"
+    if operator == NODE_MODULO {
+        zero_error_function = "sarlin_integer_modulo_by_zero_error"
+        overflow_error_function = "sarlin_integer_modulo_overflow_error"
+    }
+    local const zero string = g.temporary()
+    local const zero_error string = g.label("integer.zero.error")
+    local const zero_safe string = g.label("integer.zero.safe")
+    g.put("  " + zero + " = icmp eq " + NATIVE.llvm(right.value_type) + " " + right.operand + ", 0\n  br i1 " + zero + ", label %" + zero_error + ", label %" + zero_safe + "\n" + zero_error + ":\n  call void @" + zero_error_function + "()\n  unreachable\n" + zero_safe + ":\n")
+    if not NATIVE.signed[left.value_type] {
+        return
+    }
+    local const bits int64 = NATIVE.bits[left.value_type]
+    local var minimum string = "-9223372036854775808"
+    if bits == 8 {
+        minimum = "-128"
+    } else if bits == 16 {
+        minimum = "-32768"
+    } else if bits == 32 {
+        minimum = "-2147483648"
+    }
+    local const is_minimum string = g.temporary()
+    local const is_negative_one string = g.temporary()
+    local const overflow string = g.temporary()
+    local const overflow_error string = g.label("integer.overflow.error")
+    local const overflow_safe string = g.label("integer.overflow.safe")
+    g.put("  " + is_minimum + " = icmp eq " + NATIVE.llvm(left.value_type) + " " + left.operand + ", " + minimum + "\n  " + is_negative_one + " = icmp eq " + NATIVE.llvm(right.value_type) + " " + right.operand + ", -1\n  " + overflow + " = and i1 " + is_minimum + ", " + is_negative_one + "\n  br i1 " + overflow + ", label %" + overflow_error + ", label %" + overflow_safe + "\n" + overflow_error + ":\n  call void @" + overflow_error_function + "()\n  unreachable\n" + overflow_safe + ":\n")
+}
+
+## Whether an expression is a number written in the source, possibly negated or combined
+## with other such numbers.
+func is_number_literal(parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_INTEGER or kind == NODE_FLOAT {
+        return true
+    }
+    if kind == NODE_NEGATE {
+        return is_number_literal(parser, parser.children(expression)[0])
+    }
+    if is_arithmetic_kind(kind) {
+        local const parts int32[] = parser.children(expression)
+        return is_number_literal(parser, parts[0]) and is_number_literal(parser, parts[1])
+    }
+    return false
+}
+
+func numeric_rank_above(first int32, second int32) bool {
+    if NATIVE.floating[first] != NATIVE.floating[second] {
+        return NATIVE.floating[first]
+    }
+    return NATIVE.bits[first] > NATIVE.bits[second]
+}
+
+## The wider of two numeric types, or NO_NATIVE when both are missing. Between equally
+## wide types the first wins.
+func widest_numeric(first int32, second int32) int32 {
+    if first == NO_NATIVE {
+        return second
+    }
+    if second != NO_NATIVE and numeric_rank_above(second, first) {
+        return second
+    }
+    return first
+}
+
+## The type two operands are combined in.
+func operand_type(left int32, right int32) int32 {
+    if left != NO_NATIVE and right != NO_NATIVE and not NATIVE.floating[left] and not NATIVE.floating[right] and NATIVE.signed[left] != NATIVE.signed[right] {
+        local var unsigned_type int32 = left
+        local var signed_type int32 = right
+        if NATIVE.signed[left] {
+            unsigned_type = right
+            signed_type = left
+        }
+        if NATIVE.bits[unsigned_type] < 64 {
+            local var bits int64 = NATIVE.bits[unsigned_type] * 2
+            if NATIVE.bits[signed_type] > bits {
+                bits = NATIVE.bits[signed_type]
+            }
+            return NATIVE.from_name("int" + bits)
+        }
+    }
+    return widest_numeric(left, right)
+}
+
+func holds_every_value(destination int32, source int32) bool {
+    if NATIVE.signed[destination] and not NATIVE.signed[source] {
+        return NATIVE.bits[destination] > NATIVE.bits[source]
+    }
+    if not NATIVE.signed[destination] and NATIVE.signed[source] {
+        return false
+    }
+    return NATIVE.bits[destination] >= NATIVE.bits[source]
+}
+
+## The type a binary operation works in, or NO_NATIVE.
+func operation_type_of(g Generator, parser Parser, destination int32, left int32, right int32) int32 {
+    local const left_type int32 = operand_numeric_type(g, parser, left)
+    if left_type == UNKNOWN_NUMBER {
+        return NO_NATIVE
+    }
+    local const right_type int32 = operand_numeric_type(g, parser, right)
+    if right_type == UNKNOWN_NUMBER {
+        return NO_NATIVE
+    }
+    if left_type == LITERAL_NUMBER and right_type == LITERAL_NUMBER {
+        return NO_NATIVE
+    }
+    local const natural int32 = operand_type(left_type, right_type)
+    if destination != NO_NATIVE and natural != NO_NATIVE and not NATIVE.floating[destination] and not NATIVE.floating[natural] {
+        if holds_every_value(destination, natural) {
+            return destination
+        }
+        return natural
+    }
+    return widest_numeric(destination, natural)
+}
+
+func operand_numeric_type(g Generator, parser Parser, expression int32) int32 {
+    if is_number_literal(parser, expression) {
+        return LITERAL_NUMBER
+    }
+    local const found int32 = natural_numeric_type(g, parser, expression)
+    if found == NO_NATIVE {
+        return UNKNOWN_NUMBER
+    }
+    return found
+}
+
+func natural_numeric_type(g Generator, parser Parser, expression int32) int32 {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_NEGATE {
+        return natural_numeric_type(g, parser, parser.children(expression)[0])
+    }
+    if is_arithmetic_kind(kind) {
+        local const parts int32[] = parser.children(expression)
+        if expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1]) {
+            return NO_NATIVE
+        }
+        return operation_type_of(g, parser, NO_NATIVE, parts[0], parts[1])
+    }
+    local const found int32 = known_type(g, parser, expression)
+    if found != NO_NATIVE and NATIVE.is_numeric(found) {
+        return found
+    }
+    return NO_NATIVE
+}
+
+func convert_numeric(g Generator, value Value, destination int32) Value {
+    if not NATIVE.floating[value.value_type] and not NATIVE.floating[destination] and NATIVE.is_numeric(value.value_type) and NATIVE.is_numeric(destination) {
+        check_integer_fits(g, value, destination)
+    }
+    return reinterpret_numeric(g, value, destination)
+}
+
+func check_integer_fits(g Generator, value Value, destination int32) {
+    local const source int32 = value.value_type
+    local const source_llvm string = NATIVE.llvm(source)
+    local const destination_llvm string = NATIVE.llvm(destination)
+    local var fits string = ""
+    if NATIVE.bits[destination] < NATIVE.bits[source] {
+        local const cut string = g.temporary()
+        local const back string = g.temporary()
+        local const same string = g.temporary()
+        g.put("  " + cut + " = trunc " + source_llvm + " " + value.operand + " to " + destination_llvm + "\n  " + back + " = " + pick(NATIVE.signed[destination], "sext", "zext") + " " + destination_llvm + " " + cut + " to " + source_llvm + "\n  " + same + " = icmp eq " + source_llvm + " " + back + ", " + value.operand + "\n")
+        fits = same
+    } else if NATIVE.signed[source] != NATIVE.signed[destination] and (NATIVE.signed[source] or NATIVE.bits[destination] == NATIVE.bits[source]) {
+        local const positive string = g.temporary()
+        g.put("  " + positive + " = icmp sge " + source_llvm + " " + value.operand + ", 0\n")
+        fits = positive
+    } else {
+        return
+    }
+    local const error string = g.label("integer.range.error")
+    local const safe string = g.label("integer.range.safe")
+    local const details string = pick(NATIVE.signed[source], "1", "0") + ", i8 " + NATIVE.bits[destination] + ", i8 " + pick(NATIVE.signed[destination], "1", "0")
+    if NATIVE.bits[source] == 64 {
+        g.put("  br i1 " + fits + ", label %" + safe + ", label %" + error + "\n" + error + ":\n  call void @sarlin_integer_range_error(i64 " + value.operand + ", i8 " + details + ")\n  unreachable\n" + safe + ":\n")
+        return
+    }
+    local const extended string = g.temporary()
+    g.put("  br i1 " + fits + ", label %" + safe + ", label %" + error + "\n" + error + ":\n  " + extended + " = " + pick(NATIVE.signed[source], "sext", "zext") + " " + source_llvm + " " + value.operand + " to i64\n")
+    g.put("  call void @sarlin_integer_range_error(i64 " + extended + ", i8 " + details + ")\n  unreachable\n" + safe + ":\n")
+}
+
+func reinterpret_numeric(g Generator, value Value, destination int32) Value {
+    local const source int32 = value.value_type
+    if source == destination {
+        return value.duplicate()
+    }
+    if not NATIVE.is_numeric(source) or not NATIVE.is_numeric(destination) {
+        BACKEND.fail("native numeric conversion requires numeric values")
+        return value.duplicate()
+    }
+    if NATIVE.floating[source] and not NATIVE.floating[destination] {
+        local var argument string = value.operand
+        if NATIVE.bits[source] == 32 {
+            argument = g.temporary()
+            g.put("  " + argument + " = fpext float " + value.operand + " to double\n")
+        }
+        return float_to_integer(g, argument, destination)
+    }
+    local const result string = g.temporary()
+    local var operation string = ""
+    if NATIVE.floating[source] and NATIVE.floating[destination] {
+        operation = pick(NATIVE.bits[source] < NATIVE.bits[destination], "fpext", "fptrunc")
+    } else if NATIVE.floating[destination] {
+        operation = pick(NATIVE.signed[source], "sitofp", "uitofp")
+    } else if NATIVE.bits[source] > NATIVE.bits[destination] {
+        operation = "trunc"
+    } else if NATIVE.bits[source] < NATIVE.bits[destination] {
+        operation = pick(NATIVE.signed[source], "sext", "zext")
+    } else {
+        return Value.new(operand: value.operand value_type: destination)
+    }
+    g.put("  " + result + " = " + operation + " " + NATIVE.llvm(source) + " " + value.operand + " to " + NATIVE.llvm(destination) + "\n")
+    return Value.new(operand: result value_type: destination)
+}
+
+## The smallest and largest float64 an integer type of this width stops before, as LLVM
+## constants. Every number between them, cut toward zero, fits the type. Below -2^63 the
+## next float64 is too small already, so int64 includes its lower limit.
+func float_limits(bits int64, signed_result bool) string[] {
+    if signed_result {
+        if bits == 8 {
+            return ["ogt", "-129.0", "128.0"]
+        }
+        if bits == 16 {
+            return ["ogt", "-32769.0", "32768.0"]
+        }
+        if bits == 32 {
+            return ["ogt", "-2147483649.0", "2147483648.0"]
+        }
+        return ["oge", "-9223372036854775808.0", "9223372036854775808.0"]
+    }
+    if bits == 8 {
+        return ["ogt", "-1.0", "256.0"]
+    }
+    if bits == 16 {
+        return ["ogt", "-1.0", "65536.0"]
+    }
+    if bits == 32 {
+        return ["ogt", "-1.0", "4294967296.0"]
+    }
+    return ["ogt", "-1.0", "18446744073709551616.0"]
+}
+
+## A float64 cut toward zero to an integer type. The range is checked in place; the
+## runtime is only called to stop the program when the value does not fit or is not a
+## number.
+func float_to_integer(g Generator, argument string, destination int32) Value {
+    local const llvm string = NATIVE.llvm(destination)
+    local const signed_result bool = NATIVE.signed[destination]
+    local const limits string[] = float_limits(NATIVE.bits[destination], signed_result)
+    local const above string = g.temporary()
+    local const below string = g.temporary()
+    local const fits string = g.temporary()
+    local const result string = g.temporary()
+    local const failed string = g.label("float.range.error")
+    local const safe string = g.label("float.range.safe")
+    g.put("  " + above + " = fcmp " + limits[0] + " double " + argument + ", " + limits[1] + "\n  " + below + " = fcmp olt double " + argument + ", " + limits[2] + "\n  " + fits + " = and i1 " + above + ", " + below + "\n  br i1 " + fits + ", label %" + safe + ", label %" + failed + ", !prof !2\n")
+    g.put(failed + ":\n  call i64 @sarlin_float_to_integer(double " + argument + ", i8 " + NATIVE.bits[destination] + ", i8 " + pick(signed_result, "1", "0") + ")\n  unreachable\n")
+    g.put(safe + ":\n  " + result + " = " + pick(signed_result, "fptosi", "fptoui") + " double " + argument + " to " + llvm + "\n")
+    return Value.new(operand: result value_type: destination)
+}
+
+func integer_to_i64(g Generator, value Value) string {
+    local const value_type int32 = value.value_type
+    if NATIVE.boolean[value_type] or NATIVE.floating[value_type] or NATIVE.is_managed(value_type) {
+        BACKEND.fail("native array index must be an integer")
+        return value.operand
+    }
+    if NATIVE.bits[value_type] == 64 {
+        return value.operand
+    }
+    local const result string = g.temporary()
+    g.put("  " + result + " = " + pick(NATIVE.signed[value_type], "sext", "zext") + " " + NATIVE.llvm(value_type) + " " + value.operand + " to i64\n")
+    return result
+}
+
+func convert_to_string(g Generator, value Value) Value {
+    local const value_type int32 = value.value_type
+    if NATIVE.string[value_type] {
+        return value.duplicate()
+    }
+    local const result string = g.temporary()
+    if NATIVE.boolean[value_type] {
+        local const extended string = g.temporary()
+        g.put("  " + extended + " = zext i1 " + value.operand + " to i8\n")
+        g.put("  " + result + " = call ptr @sarlin_string_from_bool(i8 " + extended + ")\n")
+    } else if NATIVE.floating[value_type] {
+        local var argument string = value.operand
+        if NATIVE.bits[value_type] == 32 {
+            argument = g.temporary()
+            g.put("  " + argument + " = fpext float " + value.operand + " to double\n")
+        }
+        g.put("  " + result + " = call ptr @sarlin_string_from_f64(double " + argument + ")\n")
+    } else {
+        local var argument string = value.operand
+        if NATIVE.bits[value_type] < 64 {
+            argument = g.temporary()
+            g.put("  " + argument + " = " + pick(NATIVE.signed[value_type], "sext", "zext") + " " + NATIVE.llvm(value_type) + " " + value.operand + " to i64\n")
+        }
+        g.put("  " + result + " = call ptr @" + pick(NATIVE.signed[value_type], "sarlin_string_from_i64", "sarlin_string_from_u64") + "(i64 " + argument + ")\n")
+    }
+    return Value.new(operand: result value_type: NATIVE.from_name("string"))
+}
+
+func expression_is_string(g Generator, parser Parser, expression int32) bool {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_CALL {
+        local const callee int32 = parser.children(expression)[0]
+        if parser.kinds[callee] == NODE_MEMBER and parser.name_of(callee) == "parse" {
+            local const object int32 = parser.children(callee)[0]
+            if parser.kinds[object] == NODE_IDENTIFIER and parser.token_text(parser.first_tokens[object]) == "JSON" {
+                return true
+            }
+        }
+    }
+    local const found int32 = known_type(g, parser, expression)
+    if found != NO_NATIVE and NATIVE.string[found] and not NATIVE.is_array(found) {
+        return true
+    }
+    if kind == NODE_ADD {
+        local const parts int32[] = parser.children(expression)
+        return expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1])
+    }
+    return false
+}
+
+## The type of a field or component of a class or define, or NO_NATIVE.
+func member_type_of(owner string, member string) int32 {
+    local const key string = owner + "." + member
+    if BACKEND.field_types.contains(key) {
+        return BACKEND.field_types[key]
+    }
+    if BACKEND.component_defines.contains(key) {
+        return NATIVE.from_name(BACKEND.component_defines[key])
+    }
+    return NO_NATIVE
+}
+
+## An expression's type when it can be known without evaluating it, or NO_NATIVE.
+func known_type(g Generator, parser Parser, expression int32) int32 {
+    local const kind uint8 = parser.kinds[expression]
+    if kind == NODE_NEGATE {
+        return known_type(g, parser, parser.children(expression)[0])
+    }
+    if kind == NODE_STRING {
+        return NATIVE.from_name("string")
+    }
+    if kind == NODE_SELF {
+        if g.owner.length == 0 {
+            return NO_NATIVE
+        }
+        return NATIVE.from_name(g.owner)
+    }
+    if kind == NODE_IDENTIFIER {
+        local const name string = parser.token_text(parser.first_tokens[expression])
+        if g.local_types.contains(name) {
+            return g.local_types[name]
+        }
+        if BACKEND.global_types.contains(name) {
+            return BACKEND.global_types[name]
+        }
+        if g.owner.length == 0 {
+            return NO_NATIVE
+        }
+        return member_type_of(g.owner, name)
+    }
+    if kind == NODE_MEMBER {
+        local const object int32 = parser.children(expression)[0]
+        local const member string = parser.name_of(expression)
+        if member == "length" {
+            local const owner int32 = known_type(g, parser, object)
+            if owner == NO_NATIVE {
+                return NO_NATIVE
+            }
+            if NATIVE.string[owner] or NATIVE.is_array(owner) or NATIVE.is_dictionary(owner) {
+                return NATIVE.from_name("int64")
+            }
+        }
+        if member == "new" and parser.kinds[object] == NODE_IDENTIFIER {
+            local const owner_name string = parser.token_text(parser.first_tokens[object])
+            if BACKEND.has_layout(owner_name) {
+                return NATIVE.from_name(owner_name)
+            }
+            return NO_NATIVE
+        }
+        local const owner int32 = known_type(g, parser, object)
+        if owner == NO_NATIVE or NATIVE.objects[owner].length == 0 {
+            return NO_NATIVE
+        }
+        local const name string = NATIVE.objects[owner]
+        if not BACKEND.has_layout(name) {
+            return NO_NATIVE
+        }
+        return member_type_of(name, member)
+    }
+    if kind == NODE_CALL {
+        return known_call_type(g, parser, expression)
+    }
+    if kind == NODE_INDEX {
+        local const collection int32 = known_type(g, parser, parser.children(expression)[0])
+        if collection == NO_NATIVE {
+            return NO_NATIVE
+        }
+        if NATIVE.is_dictionary(collection) {
+            return NATIVE.dictionary_values[collection]
+        }
+        if NATIVE.is_array(collection) {
+            return NATIVE.element(collection)
+        }
+        return NO_NATIVE
+    }
+    return NO_NATIVE
+}
+
+## The signature of the shape a callable value has, as "shape:Name", or "".
+func shape_signature(value_type int32) string {
+    if value_type == NO_NATIVE or not NATIVE.is_callable(value_type) {
+        return ""
+    }
+    local const key string = "shape:" + NATIVE.callables[value_type]
+    if BACKEND.has_signature(key) {
+        return key
+    }
+    return ""
+}
+
+func known_call_type(g Generator, parser Parser, call int32) int32 {
+    local const parts int32[] = parser.children(call)
+    local const callee int32 = parts[0]
+    local const shape string = shape_signature(known_type(g, parser, callee))
+    if shape.length > 0 {
+        return BACKEND.signature_returns[shape]
+    }
+    local const callee_kind uint8 = parser.kinds[callee]
+    if callee_kind == NODE_IDENTIFIER {
+        local const name string = parser.token_text(parser.first_tokens[callee])
+        if is_random_function(name) {
+            return NATIVE.from_name(slice_bytes(name.to_bytes(), 7, name.length).to_text())
+        }
+        if BIT_FUNCTIONS.contains(name) {
+            return bit_call_type(g, parser, name, call_arguments(parser, parts))
+        }
+        if name == "wrapping" and positional_count(parser, parts) == 1 {
+            return known_type(g, parser, parts[1])
+        }
+        if g.owner.length > 0 and BACKEND.has_method(g.owner + "." + name) {
+            return BACKEND.method_returns[g.owner + "." + name]
+        }
+        if BACKEND.has_signature(name) {
+            return BACKEND.signature_returns[name]
+        }
+        return NO_NATIVE
+    }
+    if callee_kind != NODE_MEMBER {
+        return NO_NATIVE
+    }
+    local const object int32 = parser.children(callee)[0]
+    local const member string = parser.name_of(callee)
+    local var namespace string = ""
+    if parser.kinds[object] == NODE_IDENTIFIER {
+        namespace = parser.token_text(parser.first_tokens[object])
+    }
+    if member == "new" {
+        if namespace == "TextBuilder" and not g.local_addresses.contains("TextBuilder") {
+            return NATIVE.from_name("TextBuilder")
+        }
+        if namespace.length > 0 and BACKEND.has_layout(namespace) {
+            return NATIVE.from_name(namespace)
+        }
+        return NO_NATIVE
+    }
+    if namespace == "Network" {
+        if member == "connect" {
+            return NATIVE.from_name("Connection")
+        }
+        if member == "listen" {
+            return NATIVE.from_name("Server")
+        }
+        return NO_NATIVE
+    }
+    if LIBRARY_FUNCTIONS.contains(namespace + "." + member) and not g.names_a_value(namespace) {
+        local const given string = library_result(namespace + "." + member)
+        if given.length == 0 {
+            return NO_NATIVE
+        }
+        return library_native(given)
+    }
+    if namespace == "Time" {
+        if member == "countdown" or member == "stopwatch" {
+            return NATIVE.from_name("Time")
+        }
+        if member == "get_local" {
+            return NATIVE.from_name("string")
+        }
+        return NO_NATIVE
+    }
+    if namespace == "JSON" or namespace == "CSV" {
+        if member == "stringify" {
+            return NATIVE.from_name("string")
+        }
+        if namespace == "CSV" and member == "parse" {
+            return NATIVE.with_depth(NATIVE.from_name("string"), 2)
+        }
+        return NO_NATIVE
+    }
+    local const owner int32 = known_type(g, parser, object)
+    if owner == NO_NATIVE {
+        return NO_NATIVE
+    }
+    local const owner_name string = NATIVE.objects[owner]
+    local const plain_object bool = not NATIVE.is_array(owner)
+    if owner_name == "Time" and plain_object {
+        if member == "remaining" or member == "elapsed" {
+            return NATIVE.from_name("uint64")
+        }
+        if member == "running" or member == "paused" or member == "finished" {
+            return NATIVE.from_name("bool")
+        }
+        return NO_NATIVE
+    }
+    if owner_name == "Connection" or owner_name == "Server" {
+        if member == "send" {
+            return NATIVE.from_name("bool")
+        }
+        if member == "receive" {
+            return NATIVE.from_name("string")
+        }
+        if member == "accept" {
+            return NATIVE.from_name("Connection")
+        }
+        if member == "port" {
+            return NATIVE.from_name("int32")
+        }
+        return NO_NATIVE
+    }
+    if NATIVE.string[owner] {
+        if member == "contains" or member == "starts_with" or member == "ends_with" {
+            return NATIVE.from_name("bool")
+        }
+        if member == "to_upper" or member == "to_lower" or member == "trim" or member == "replace" {
+            return NATIVE.from_name("string")
+        }
+        if member.starts_with("to_") and NUMERIC_TYPE_NAMES.contains(slice_bytes(member.to_bytes(), 3, member.length).to_text()) {
+            return NATIVE.from_name(slice_bytes(member.to_bytes(), 3, member.length).to_text())
+        }
+        if member == "split" {
+            return NATIVE.with_depth(NATIVE.from_name("string"), 1)
+        }
+        if member == "to_bytes" {
+            return NATIVE.bytes_type()
+        }
+        return NO_NATIVE
+    }
+    if NATIVE.is_array(owner) and member == "to_text" {
+        return NATIVE.from_name("string")
+    }
+    if owner_name == "TextBuilder" and plain_object and member == "build" {
+        return NATIVE.from_name("string")
+    }
+    if owner_name.length == 0 {
+        return NO_NATIVE
+    }
+    local const key string = owner_name + "." + member
+    if BACKEND.has_method(key) {
+        return BACKEND.method_returns[key]
+    }
+    return NO_NATIVE
+}
+
+## How many positional arguments a call's children hold after the callee.
+func positional_count(parser Parser, parts int32[]) int64 {
+    local var count int64 = 0
+    local var index int64 = 1
+    while index < parts.length {
+        if parser.kinds[parts[index]] != NODE_NAMED {
+            count = count + 1
+        }
+        index = index + 1
+    }
+    return count
+}

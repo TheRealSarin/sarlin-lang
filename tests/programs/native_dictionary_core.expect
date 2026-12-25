@@ -1,0 +1,9 @@
+test: program_native_dictionary_core
+build: ok
+exit: 0
+stdout:
+|["Bob": 100, "Alice": 80]
+|100
+|true
+|["Bob": 120, "Alice": 80, "Danny": 70]
+|3

@@ -1,0 +1,3 @@
+test: rejects_printing_a_callable_without_calling_it
+check: fails
+message-contains: a callable cannot be printed directly

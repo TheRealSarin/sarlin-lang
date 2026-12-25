@@ -1,0 +1,40 @@
+#### Unary minus negates any numeric expression and binds tighter than multiplication.
+
+class Player {
+    var speed int32 = 7
+    var drag float64 = 0.5
+}
+
+func double(value int32) int32 {
+    return value * 2
+}
+
+func main() {
+    local var a int32 = 5
+    local var b int32 = 3
+    local var speed int32 = 4
+    local var values int32[] = [10, 20]
+    local var player Player = Player.new()
+    local var ratio float64 = 2.5
+
+    print(-speed)
+    print(-(a + b))
+    print(-player.speed)
+    print(-values[0])
+    print(-double(a))
+    print(a - -b)
+    print(a * -b)
+    print(2 * -b)
+    print(- -a)
+    print(-a * b)
+    print(-ratio)
+    print(-player.drag)
+    print(-5)
+    print(-1.5)
+    local var low int8 = -128
+    print(low)
+    local var none uint8 = 0
+    print(-none)
+    local var offset int64 = -a
+    print(offset)
+}

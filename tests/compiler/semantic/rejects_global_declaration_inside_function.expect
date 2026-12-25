@@ -1,0 +1,3 @@
+test: rejects_global_declaration_inside_function
+check: fails
+first: global declarations are not allowed inside functions; use 'local var' or 'local const'
