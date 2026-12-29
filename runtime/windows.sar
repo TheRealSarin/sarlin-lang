@@ -1,0 +1,39 @@
+## Text for the wide calls of Windows. Sarlin keeps text as UTF-8, and the calls that take
+## it as bytes read it in the code page of the computer, which loses most characters. So
+## every path, variable and command goes through the UTF-16 calls. Not for other systems.
+
+external symbol func MultiByteToWideChar(page uint32, flags uint32, text address, length int32, wide address, capacity int32) int32
+external symbol func WideCharToMultiByte(page uint32, flags uint32, wide address, length int32, text address, capacity int32, fallback address, used address) int32
+
+const SARLIN_CODE_PAGE_UTF8 uint32 = 65001
+const SARLIN_REFUSE_INVALID uint32 = 8
+
+## The longest path asked for, in units of UTF-16.
+const SARLIN_WIDE_PATH_LIMIT int64 = 4096
+
+## A zero-terminated UTF-8 text as UTF-16, to be freed by the caller. Text that is not
+## UTF-8 cannot name anything: then it is null, and errno says the argument is invalid.
+func sarlin_wide_text(text address) address {
+    local const units int32 = MultiByteToWideChar(SARLIN_CODE_PAGE_UTF8, SARLIN_REFUSE_INVALID, text, -1, null, 0)
+    if units <= 0 {
+        sarlin_set_errno(sarlin_invalid_argument())
+        return null
+    }
+    local const count int64 = units
+    local const wide address = sarlin_allocate(count * 2)
+    MultiByteToWideChar(SARLIN_CODE_PAGE_UTF8, SARLIN_REFUSE_INVALID, text, -1, wide, units)
+    return wide
+}
+
+## A zero-terminated UTF-16 text as a Sarlin string. A half of a pair on its own is U+FFFD.
+func sarlin_text_from_wide(wide address) address {
+    local const count int32 = WideCharToMultiByte(SARLIN_CODE_PAGE_UTF8, 0, wide, -1, null, 0, null, null)
+    if count <= 1 {
+        return sarlin_string_allocate(0)
+    }
+    local const length int64 = count - 1
+    local const result address = sarlin_string_allocate(length)
+    # The string has room for the zero at its end.
+    WideCharToMultiByte(SARLIN_CODE_PAGE_UTF8, 0, wide, -1, load_address(result, SARLIN_STRING_DATA), count, null, null)
+    return result
+}

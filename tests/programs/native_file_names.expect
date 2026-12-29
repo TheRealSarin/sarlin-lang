@@ -1,0 +1,26 @@
+test: program_native_file_names
+build: ok
+exit: 0
+stdout:
+|true
+|["資料"]
+|true
+|first ✓
+|9
+|["naïve ✓.txt"]
+|true
+|false
+|true
+|true
+|false
+|["Привет 😀.txt"]
+|true
+|[1, 2, 3]
+|true
+|3
+|Zoë 資料
+|true
+|0
+|true
+|0
+|false

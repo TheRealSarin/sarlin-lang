@@ -2,6 +2,7 @@
 ## failure is a runtime error that names the path and the system's reason.
 
 external symbol func fopen(path address, mode address) address
+external symbol func _wfopen(path address, mode address) address
 external symbol func fclose(stream address) int32
 external symbol func fread(data address, width size, count size, stream address) size
 external symbol func fputc(byte int32, stream address) int32
@@ -11,24 +12,25 @@ external symbol func _fseeki64(stream address, offset int64, origin int32) int32
 external symbol func _ftelli64(stream address) int64
 external symbol func strerror(code int32) address
 external symbol func remove(path address) int32
+external symbol func _wremove(path address) int32
 external symbol func rename(from address, to address) int32
 external symbol func chmod(path address, mode uint32) int32
-external symbol func _chmod(path address, mode int32) int32
+external symbol func _wchmod(path address, mode int32) int32
 external symbol func mkdir(path address, mode uint32) int32
-external symbol func _mkdir(path address) int32
+external symbol func _wmkdir(path address) int32
 external symbol func rmdir(path address) int32
-external symbol func _rmdir(path address) int32
+external symbol func _wrmdir(path address) int32
 external symbol func opendir(path address) address
 external symbol func readdir(folder address) address
 external symbol func closedir(folder address) int32
 external symbol func open(path address, flags int32, ...) int32
 external symbol func close(handle int32) int32
 external symbol func getattrlistbulk(handle int32, attributes address, buffer address, count size, options uint64) int32
-external symbol func FindFirstFileA(pattern address, entry address) address
-external symbol func FindNextFileA(search address, entry address) int32
+external symbol func FindFirstFileW(pattern address, entry address) address
+external symbol func FindNextFileW(search address, entry address) int32
 external symbol func FindClose(search address) int32
-external symbol func GetFileAttributesA(path address) uint32
-external symbol func MoveFileExA(from address, to address, flags uint32) int32
+external symbol func GetFileAttributesW(path address) uint32
+external symbol func MoveFileExW(from address, to address, flags uint32) int32
 
 const SARLIN_SEEK_START int32 = 0
 const SARLIN_SEEK_END int32 = 2
@@ -91,8 +93,25 @@ func sarlin_file_position(stream address) int64 {
     return ftello(stream)
 }
 
+## Opens a file as C's fopen does: null on failure, with errno set.
+func sarlin_file_open(path address, mode address) address {
+    local const data address = load_address(path, SARLIN_STRING_DATA)
+    if target_is("windows") {
+        local const wide address = sarlin_wide_text(data)
+        if wide == null {
+            return null
+        }
+        local const wide_mode address = sarlin_wide_text(mode)
+        local const stream address = _wfopen(wide, wide_mode)
+        free(wide_mode)
+        free(wide)
+        return stream
+    }
+    return fopen(data, mode)
+}
+
 func sarlin_file_open_read(path address) address {
-    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), text_address("rb"))
+    local const stream address = sarlin_file_open(path, text_address("rb"))
     if stream == null {
         sarlin_io_error(text_address("read"), path)
     }
@@ -146,7 +165,7 @@ func sarlin_file_read_bytes(path address) address {
 }
 
 func sarlin_file_write_mode(path address, data address, length int64, mode address, newline bool) {
-    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), mode)
+    local const stream address = sarlin_file_open(path, mode)
     if stream == null {
         sarlin_io_error(text_address("write"), path)
     }
@@ -181,7 +200,7 @@ func sarlin_file_write_bytes(path address, bytes address) {
 }
 
 func sarlin_file_ensure(path address) {
-    local const stream address = fopen(load_address(path, SARLIN_STRING_DATA), text_address("ab"))
+    local const stream address = sarlin_file_open(path, text_address("ab"))
     if stream == null {
         sarlin_io_error(text_address("ensure file"), path)
     }
@@ -190,8 +209,22 @@ func sarlin_file_ensure(path address) {
     }
 }
 
+## Removes a file: 0, or another number with errno set.
+func sarlin_remove_file(path address) int32 {
+    if target_is("windows") {
+        local const wide address = sarlin_wide_text(path)
+        if wide == null {
+            return -1
+        }
+        local const result int32 = _wremove(wide)
+        free(wide)
+        return result
+    }
+    return remove(path)
+}
+
 func sarlin_file_remove(path address) {
-    if remove(load_address(path, SARLIN_STRING_DATA)) != 0 {
+    if sarlin_remove_file(load_address(path, SARLIN_STRING_DATA)) != 0 {
         if sarlin_errno() != sarlin_no_entry() {
             sarlin_io_error(text_address("remove"), path)
         }
@@ -216,7 +249,15 @@ func sarlin_file_rename(from address, to address) uint8 {
     local const target address = load_address(to, SARLIN_STRING_DATA)
     if target_is("windows") {
         # C's rename on Windows refuses to replace a file. 1 is MOVEFILE_REPLACE_EXISTING.
-        if MoveFileExA(source, target, 1) != 0 {
+        local const wide_source address = sarlin_wide_text(source)
+        local const wide_target address = sarlin_wide_text(target)
+        local var moved int32 = 0
+        if wide_source != null and wide_target != null {
+            moved = MoveFileExW(wide_source, wide_target, 1)
+        }
+        free(wide_source)
+        free(wide_target)
+        if moved != 0 {
             return 1
         }
     } else {
@@ -233,12 +274,17 @@ func sarlin_file_set_mode(path address, mode int32) uint8 {
     local const data address = load_address(path, SARLIN_STRING_DATA)
     local var result int32 = 0
     if target_is("windows") {
+        local const wide address = sarlin_wide_text(data)
+        if wide == null {
+            return 0
+        }
         # _S_IREAD, with _S_IWRITE when the owner may write.
         if bit_and(mode, 128) != 0 {
-            result = _chmod(data, 384)
+            result = _wchmod(wide, 384)
         } else {
-            result = _chmod(data, 256)
+            result = _wchmod(wide, 256)
         }
+        free(wide)
     } else {
         result = chmod(data, mode)
     }
@@ -251,8 +297,13 @@ func sarlin_file_set_mode(path address, mode int32) uint8 {
 func sarlin_file_is_link(path address) uint8 {
     local const data address = load_address(path, SARLIN_STRING_DATA)
     if target_is("windows") {
+        local const wide address = sarlin_wide_text(data)
+        if wide == null {
+            return 0
+        }
         # A reparse point is how Windows marks a symbolic link.
-        local const attributes uint32 = GetFileAttributesA(data)
+        local const attributes uint32 = GetFileAttributesW(wide)
+        free(wide)
         if attributes != 4294967295 and bit_and(attributes, 1024) != 0 {
             return 1
         }
@@ -270,7 +321,13 @@ func sarlin_file_is_link(path address) uint8 {
 
 func sarlin_make_folder(path address) int32 {
     if target_is("windows") {
-        return _mkdir(path)
+        local const wide address = sarlin_wide_text(path)
+        if wide == null {
+            return -1
+        }
+        local const result int32 = _wmkdir(wide)
+        free(wide)
+        return result
     }
     return mkdir(path, 511)
 }
@@ -334,7 +391,13 @@ func sarlin_directory_remove(path address) {
     local const data address = load_address(path, SARLIN_STRING_DATA)
     local var result int32 = 0
     if target_is("windows") {
-        result = _rmdir(data)
+        local const wide address = sarlin_wide_text(data)
+        if wide == null {
+            result = -1
+        } else {
+            result = _wrmdir(wide)
+            free(wide)
+        }
     } else {
         result = rmdir(data)
     }
@@ -426,9 +489,14 @@ func sarlin_directory_read_windows(path address, result address) {
     local const pattern address = sarlin_allocate(length + 3)
     memory_copy(pattern, load_address(path, SARLIN_STRING_DATA), length)
     memory_copy(address_add(pattern, length), text_address("\\*"), 3)
-    local const entry address = stack_bytes(320)
-    local const search address = FindFirstFileA(pattern, entry)
+    local const wide address = sarlin_wide_text(pattern)
     free(pattern)
+    if wide == null {
+        sarlin_io_error(text_address("list directory"), path)
+    }
+    local const entry address = stack_bytes(592)
+    local const search address = FindFirstFileW(wide, entry)
+    free(wide)
     # INVALID_HANDLE_VALUE is -1.
     if address_to_integer(search) == 18446744073709551615 {
         # The Windows functions do not set errno; asking for the status does.
@@ -439,8 +507,10 @@ func sarlin_directory_read_windows(path address, result address) {
         sarlin_io_error(text_address("list directory"), path)
     }
     while true {
-        sarlin_directory_add_name(result, address_add(entry, SARLIN_FIND_DATA_NAME))
-        if FindNextFileA(search, entry) == 0 {
+        local const name address = sarlin_text_from_wide(address_add(entry, SARLIN_FIND_DATA_NAME))
+        sarlin_directory_add_name(result, load_address(name, SARLIN_STRING_DATA))
+        sarlin_string_release(name)
+        if FindNextFileW(search, entry) == 0 {
             break
         }
     }
@@ -520,23 +590,24 @@ func sarlin_directory_list(path address) address {
 }
 
 func sarlin_directory_current() address {
-    local const buffer address = stack_bytes(4096)
-    if sarlin_current_folder(buffer) == null {
+    local const folder address = sarlin_current_folder()
+    if folder == null {
         local const reason address = strerror(sarlin_errno())
         sarlin_error_text(text_address("runtime error: could not find the current directory: "))
         sarlin_error_text(reason)
         sarlin_error_end()
     }
-    return sarlin_string_from_bytes(buffer, strlen(buffer))
+    return folder
 }
 
-## The value of a variable when it is set to something, or null.
+## The value of a variable as a Sarlin string when it is set to something, or null.
 func sarlin_filled_variable(name address) address {
-    local const value address = getenv(name)
+    local const value address = sarlin_variable(name)
     if value == null {
         return null
     }
-    if load_uint8(value, 0) == 0 {
+    if load_int64(value, SARLIN_STRING_LENGTH) == 0 {
+        sarlin_string_release(value)
         return null
     }
     return value
@@ -558,13 +629,13 @@ func sarlin_directory_temporary() address {
             found = sarlin_filled_variable(text_address("SystemRoot"))
         }
         if found == null {
-            found = text_address("C:\\Windows")
+            found = sarlin_text_from_c(text_address("C:\\Windows"))
         }
     } else {
         found = sarlin_filled_variable(text_address("TMPDIR"))
         if found == null {
-            found = text_address("/tmp")
+            found = sarlin_text_from_c(text_address("/tmp"))
         }
     }
-    return sarlin_string_from_bytes(found, strlen(found))
+    return found
 }
