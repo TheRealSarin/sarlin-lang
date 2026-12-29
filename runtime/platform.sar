@@ -100,14 +100,20 @@ const SARLIN_MODE_LINK uint32 = 40960
 
 external symbol func stat(path address, status address) int32
 external symbol func stat64(path address, status address) int32
-external symbol func _stat64(path address, status address) int32
+external symbol func _wstat64(path address, status address) int32
 external symbol func lstat(path address, status address) int32
 external symbol func lstat64(path address, status address) int32
 
 ## Fills status for a path, following links: 0, or -1 with errno set.
 func sarlin_stat(path address, status address) int32 {
     if target_is("windows") {
-        return _stat64(path, status)
+        local const wide address = sarlin_wide_text(path)
+        if wide == null {
+            return -1
+        }
+        local const result int32 = _wstat64(wide, status)
+        free(wide)
+        return result
     }
     # On Intel Macs 'stat' is the old call with 32-bit file numbers.
     if target_is("macos") {
@@ -153,8 +159,8 @@ func sarlin_stat_length(status address) uint64 {
     return load_uint64(status, 48)
 }
 
-## Reading a folder. Windows: the size of WIN32_FIND_DATAA and where its name is.
-const SARLIN_FIND_DATA_SIZE int64 = 320
+## Reading a folder. Windows: the size of WIN32_FIND_DATAW and where its name is.
+const SARLIN_FIND_DATA_SIZE int64 = 592
 const SARLIN_FIND_DATA_NAME int64 = 44
 
 ## Where the name is in the 64-bit struct dirent of Linux.

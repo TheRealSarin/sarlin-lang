@@ -2,9 +2,9 @@
 ## ask the system where a path leads.
 
 external symbol func getcwd(buffer address, count size) address
-external symbol func _getcwd(buffer address, count int32) address
+external symbol func _wgetcwd(buffer address, count int32) address
 external symbol func realpath(path address, buffer address) address
-external symbol func _fullpath(buffer address, path address, count size) address
+external symbol func _wfullpath(buffer address, path address, count size) address
 
 const SARLIN_PATH_LIMIT int64 = 4096
 const SARLIN_SLASH uint8 = 47
@@ -92,12 +92,20 @@ func sarlin_path_parent(path address) address {
     return sarlin_string_from_bytes(data, end)
 }
 
-## Writes the current folder into a buffer of SARLIN_PATH_LIMIT bytes: null on failure.
-func sarlin_current_folder(buffer address) address {
+## The current folder as a Sarlin string: null on failure.
+func sarlin_current_folder() address {
     if target_is("windows") {
-        return _getcwd(buffer, SARLIN_PATH_LIMIT)
+        local const wide address = stack_bytes(8192)
+        if _wgetcwd(wide, SARLIN_WIDE_PATH_LIMIT) == null {
+            return null
+        }
+        return sarlin_text_from_wide(wide)
     }
-    return getcwd(buffer, SARLIN_PATH_LIMIT)
+    local const buffer address = stack_bytes(4096)
+    if getcwd(buffer, SARLIN_PATH_LIMIT) == null {
+        return null
+    }
+    return sarlin_string_from_bytes(buffer, strlen(buffer))
 }
 
 func sarlin_path_absolute(path address) address {
@@ -106,11 +114,10 @@ func sarlin_path_absolute(path address) address {
     if length != 0 and load_uint8(data, 0) == SARLIN_SLASH {
         return sarlin_string_from_bytes(data, length)
     }
-    local const current address = stack_bytes(4096)
-    if sarlin_current_folder(current) == null {
+    local const folder address = sarlin_current_folder()
+    if folder == null {
         sarlin_io_error(text_address("find current directory for"), path)
     }
-    local const folder address = sarlin_string_from_bytes(current, strlen(current))
     local const result address = sarlin_path_join(folder, path)
     sarlin_string_release(folder)
     return result
@@ -120,14 +127,21 @@ func sarlin_path_absolute(path address) address {
 ## except on Windows, where links are left as they are and nothing has to exist.
 func sarlin_path_real(path address) address {
     local const data address = load_address(path, SARLIN_STRING_DATA)
-    local const buffer address = stack_bytes(4096)
-    local var found address = null
     if target_is("windows") {
-        found = _fullpath(buffer, data, SARLIN_PATH_LIMIT)
-    } else {
-        found = realpath(data, buffer)
+        local const wide address = sarlin_wide_text(data)
+        local const full address = stack_bytes(8192)
+        local var full_found address = null
+        if wide != null {
+            full_found = _wfullpath(full, wide, SARLIN_WIDE_PATH_LIMIT)
+            free(wide)
+        }
+        if full_found == null {
+            sarlin_io_error(text_address("find the real path of"), path)
+        }
+        return sarlin_text_from_wide(full)
     }
-    if found == null {
+    local const buffer address = stack_bytes(4096)
+    if realpath(data, buffer) == null {
         sarlin_io_error(text_address("find the real path of"), path)
     }
     return sarlin_string_from_bytes(buffer, strlen(buffer))

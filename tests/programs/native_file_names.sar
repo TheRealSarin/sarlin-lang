@@ -1,0 +1,59 @@
+#### Files, folders, variables and commands with names outside ASCII.
+
+func main() {
+    local const root string = "build/sarlin_names_café"
+    local const nested string = path.join(root, "資料")
+    local const notes string = path.join(nested, "naïve ✓.txt")
+    local const moved string = path.join(nested, "Привет 😀.txt")
+
+    directory.create(root)
+    directory.ensure(nested)
+    print(directory.exists(nested))
+    print(directory.list(root))
+
+    file.write(notes, "first")
+    file.append(notes, " ✓")
+    print(file.exists(notes))
+    print(file.read(notes))
+    print(file.size(notes))
+    print(directory.list(nested))
+    print(is_one_name(notes, path.join(nested, "NAÏVE ✓.TXT")))
+    print(file.is_link(notes))
+    print(path.real(notes).replace("\\", "/").ends_with(notes))
+
+    print(file.rename(notes, moved))
+    print(file.exists(notes))
+    print(directory.list(nested))
+    print(file.set_mode(moved, 420))
+    file.write_bytes(notes, [1, 2, 3])
+    print(file.read_bytes(notes))
+    print(file.rename(notes, moved))
+    print(file.size(moved))
+
+    system.set_environment("SARLIN_TEST_NAME", "Zoë 資料")
+    print(system.environment("SARLIN_TEST_NAME"))
+    print(system.has_environment("SARLIN_TEST_NAME"))
+
+    # The shell sees the same name as the file calls.
+    local const made string = path.join(nested, "shell é.txt")
+    print(system.run("echo made> \"" + made + "\""))
+    print(file.exists(made))
+
+    file.remove(made)
+    file.remove(moved)
+    file.ensure(moved)
+    print(file.size(moved))
+    file.remove(moved)
+    directory.remove(nested)
+    directory.remove(root)
+    print(directory.exists(root))
+}
+
+## Windows finds a file by capitals too. Bytes read in the wrong code page are garbled the
+## same way each time they are used, and only the system knowing the letters shows it.
+func is_one_name(place string, capitals string) bool {
+    if system.platform() == "windows" {
+        return file.exists(capitals)
+    }
+    return file.exists(place)
+}
