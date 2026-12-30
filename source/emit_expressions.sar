@@ -80,6 +80,10 @@ func evaluate(g Generator, parser Parser, expression int32, expected int32) Valu
         local const result string = g.temporary()
         g.put("  " + result + " = call ptr @sarlin_array_new(i64 " + parts.length + ", i64 " + NATIVE.element_size(expected) + ", i8 " + NATIVE.element_kind(expected) + ")\n")
         local const element_type int32 = NATIVE.element(expected)
+        if parts.length >= CONSTANT_TABLE_LENGTH and all_constants(parser, parts, element_type) {
+            fill_from_table(g, parser, parts, result, element_type)
+            return Value.new(operand: result value_type: expected)
+        }
         local var position int64 = 0
         for element in parts {
             local const value Value = emit_expression(g, parser, element, element_type)
@@ -588,6 +592,62 @@ func guard_integer_division(g Generator, left Value, right Value, operator uint8
     local const overflow_error string = g.label("integer.overflow.error")
     local const overflow_safe string = g.label("integer.overflow.safe")
     g.put("  " + is_minimum + " = icmp eq " + NATIVE.llvm(left.value_type) + " " + left.operand + ", " + minimum + "\n  " + is_negative_one + " = icmp eq " + NATIVE.llvm(right.value_type) + " " + right.operand + ", -1\n  " + overflow + " = and i1 " + is_minimum + ", " + is_negative_one + "\n  br i1 " + overflow + ", label %" + overflow_error + ", label %" + overflow_safe + "\n" + overflow_error + ":\n  call void @" + overflow_error_function + "()\n  unreachable\n" + overflow_safe + ":\n")
+}
+
+## From how many constants on an array literal is copied from a table of them. Shorter
+## ones are stored one by one, which clang turns into fewer instructions.
+const CONSTANT_TABLE_LENGTH int64 = 16
+
+func all_constants(parser Parser, elements int32[], element_type int32) bool {
+    local const texts bool = NATIVE.string[element_type]
+    if NATIVE.is_array(element_type) or not (texts or NATIVE.is_numeric(element_type) or NATIVE.boolean[element_type]) {
+        return false
+    }
+    for element in elements {
+        local const kind uint8 = parser.kinds[element]
+        if texts {
+            if kind != NODE_STRING {
+                return false
+            }
+        } else if kind != NODE_TRUE and kind != NODE_FALSE and (is_arithmetic_kind(kind) or not is_number_literal(parser, element)) {
+            return false
+        }
+    }
+    return true
+}
+
+## Fills a new array with constants: a table of them is part of the program.
+func fill_from_table(g Generator, parser Parser, elements int32[], array string, element_type int32) {
+    local var llvm string = NATIVE.llvm(element_type)
+    if NATIVE.boolean[element_type] {
+        # A boolean is stored in a whole byte.
+        llvm = "i8"
+    }
+    local const name string = "@.table." + g.function_prefix + "." + g.next_string
+    g.next_string = g.next_string + 1
+    local var table TextBuilder = TextBuilder.new()
+    local var late_positions int64[] = []
+    local var late_values Value[] = []
+    for element, position in elements {
+        local const value Value = emit_expression(g, parser, element, element_type)
+        local var operand string = value.operand
+        if value.value_type != element_type or operand.starts_with("%") {
+            # Worked out by instructions, such as a number negated twice.
+            late_positions.add(position)
+            late_values.add(value)
+            operand = "zeroinitializer"
+        }
+        if position > 0 {
+            table.add(", ")
+        }
+        table.add(llvm + " " + operand)
+    }
+    g.literal_definitions.add(name + " = private unnamed_addr constant [" + elements.length + " x " + llvm + "] [" + table.build() + "], align 16\n")
+    local const start string = g.element_address(array, "0", element_type, false)
+    g.put("  call void @llvm.memcpy.p0.p0.i64(ptr " + start + ", ptr " + name + ", i64 " + elements.length * NATIVE.storage_size(element_type) + ", i1 false)\n")
+    for value, index in late_values {
+        g.store(value, g.element_address(array, "" + late_positions[index], element_type, false))
+    }
 }
 
 ## Whether an expression is a number written in the source, possibly negated or combined
