@@ -448,6 +448,10 @@ func parse_project_manifest(text string) ProjectManifest {
             continue
         }
         local const bytes uint8[] = line.to_bytes()
+        if broken_byte(bytes) >= 0 {
+            manifest.failure = "sarlin.project line " + line_number + ": the text is not valid UTF-8; save the file as UTF-8"
+            return manifest
+        }
         local const colon int64 = index_of_byte(bytes, 58)
         if colon < 0 {
             manifest.failure = "sarlin.project line " + line_number + ": expected 'key: value'"

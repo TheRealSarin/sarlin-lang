@@ -26,12 +26,15 @@ class Lexer {
     var external_parameters_closed bool = false
     ## Whether 'external' never starts a body, as in runtime files.
     var plain_externals bool = false
+    ## Where the source has bytes that UTF-8 does not allow. A '?' stands in for each.
+    var broken_bytes int64[] = []
     ## Where line and column counting last stopped, so walking forward is cheap.
     var walk_byte int64 = 0
     var walk_line int64 = 1
     var walk_column int64 = 1
 
     func lex() {
+        find_broken_bytes()
         lex_until(bytes.length)
         start = offset
         push(KIND_END_OF_FILE)
@@ -41,6 +44,7 @@ class Lexer {
     ## by one: each file stops at its own end and starts with nothing seen yet.
     ## file_ends holds the byte where each file ends.
     func lex_files(file_ends int64[]) {
+        find_broken_bytes()
         for end in file_ends {
             seen_code = false
             external_header = false
@@ -52,6 +56,39 @@ class Lexer {
         offset = size
         start = offset
         push(KIND_END_OF_FILE)
+    }
+
+    ## Replaces the bytes that are not part of a character, so the text of every token can
+    ## be made, and remembers them for report_broken_bytes.
+    func find_broken_bytes() {
+        local var index int64 = 0
+        while index < bytes.length {
+            if bytes[index] < 128 {
+                index = index + 1
+                continue
+            }
+            local const width int64 = character_bytes(bytes, index)
+            if width == 0 {
+                broken_bytes.add(index)
+                bytes[index] = 63
+                index = index + 1
+            } else {
+                index = index + width
+            }
+        }
+    }
+
+    ## Reports the first byte from the start of the current token to the current offset
+    ## that is not UTF-8, and says whether there was one. In plain comments they are
+    ## harmless.
+    func report_broken_bytes() bool {
+        for broken in broken_bytes {
+            if broken >= start and broken < offset {
+                diagnostics.add(Diagnostic.new(message: "this byte is not valid UTF-8; save the file as UTF-8" start_byte: broken end_byte: broken + 1))
+                return true
+            }
+        }
+        return false
     }
 
     ## Lexes from the current offset up to a byte.
@@ -128,7 +165,9 @@ class Lexer {
                 string_literal()
             } else {
                 offset = offset + char_width(first)
-                error("unexpected character '" + slice(start, offset) + "'")
+                if not report_broken_bytes() {
+                    error("unexpected character '" + slice(start, offset) + "'")
+                }
             }
         }
     }
@@ -240,6 +279,9 @@ class Lexer {
     }
 
     func push(kind uint8) {
+        if not broken_bytes.is_empty() {
+            report_broken_bytes()
+        }
         token_total = token_total + 1
         kinds.add(kind)
         starts.add(start)
@@ -607,6 +649,48 @@ class Lexer {
         walk_to(target)
         return walk_column
     }
+}
+
+## How many bytes the UTF-8 character at index has, or 0 when the bytes there are not one:
+## a wrong or missing following byte, a longer form of a shorter character, half of a
+## surrogate pair or a number past the end of Unicode.
+func character_bytes(bytes uint8[], index int64) int64 {
+    local const first int32 = bytes[index]
+    if first < 128 {
+        return 1
+    }
+    if first < 194 or first > 244 {
+        return 0
+    }
+    local const width int64 = char_width(first)
+    if index + width > bytes.length {
+        return 0
+    }
+    local var following int64 = 1
+    while following < width {
+        if not is_continuation(bytes[index + following]) {
+            return 0
+        }
+        following = following + 1
+    }
+    local const second int32 = bytes[index + 1]
+    if (first == 224 and second < 160) or (first == 237 and second > 159) or (first == 240 and second < 144) or (first == 244 and second > 143) {
+        return 0
+    }
+    return width
+}
+
+## Where the first byte is that UTF-8 does not allow, or -1.
+func broken_byte(bytes uint8[]) int64 {
+    local var index int64 = 0
+    while index < bytes.length {
+        local const width int64 = character_bytes(bytes, index)
+        if width == 0 {
+            return index
+        }
+        index = index + width
+    }
+    return -1
 }
 
 func char_width(first int64) int64 {

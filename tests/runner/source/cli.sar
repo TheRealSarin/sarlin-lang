@@ -2,7 +2,7 @@
 #### the scenarios around C code that need more than one build.
 
 func cli_tests() string[] {
-    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
+    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "invalid_utf8_bytes_are_reported_in_sources_and_project_files", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
 }
 
 func run_cli_test(setting Setting, name string, results Results) {
@@ -20,6 +20,8 @@ func run_cli_test(setting Setting, name string, results Results) {
         emitted_llvm(setting, workspace, results)
     } else if name == "invalid_utf8_bytes_do_not_become_text" {
         invalid_utf8(setting, workspace, results)
+    } else if name == "invalid_utf8_bytes_are_reported_in_sources_and_project_files" {
+        invalid_utf8_sources(setting, workspace, results)
     } else if name == "projects_include_header_folders_and_link_native_files" {
         linked_project(setting, workspace, results)
     } else if name == "packages_build_native_sources_once_and_rebuild_when_headers_change" {
@@ -141,6 +143,41 @@ func invalid_utf8(setting Setting, workspace Workspace, results Results) {
     local const output Output = workspace.capture(Command.new(program: executable folder: workspace.root))
     results.expect(output.code == 0, output.err)
     results.equal(output.out, "9\nvalid ✓\nunreachable\n")
+}
+
+## Bytes that are not UTF-8 are reported where they are, in sources and in project files. A
+## plain comment may have them. Every '~' of the texts below becomes such a byte.
+func invalid_utf8_sources(setting Setting, workspace Workspace, results Results) {
+    write_broken(workspace.folder("broken.sar"), "# caf~\n\n## The caf~.\nfunc main() {\n    print(\"caf~ and é\")\n    ~\n}\n")
+    local const checked Output = compile(setting, workspace, ["check", "broken.sar"])
+    results.expect(checked.code == 1, "a source with broken bytes must not pass")
+    local var expected string = ""
+    local const places string[] = ["3:11", "5:15", "6:5"]
+    for place in places {
+        expected = expected + "broken.sar:" + place + ": error: this byte is not valid UTF-8; save the file as UTF-8\n"
+    }
+    results.equal(checked.err, expected)
+
+    write_broken(workspace.folder("comment.sar"), "# caf~\nfunc main() {\n    print(\"fine\")\n}\n")
+    local const commented Output = compile(setting, workspace, ["check", "comment.sar"])
+    results.expect(commented.code == 0, commented.err)
+
+    ensure_folder(workspace.folder("project/source"))
+    write_broken(workspace.folder("project/sarlin.project"), "name: project\nentry: source/m~in.sar\nlanguage: 1\n")
+    write_file(workspace.folder("project/source/main.sar"), "func main() {\n}\n")
+    local const project Output = compile(setting, workspace, ["check", "project"])
+    results.expect(project.code == 1, "a project file with broken bytes must not pass")
+    results.holds(project.err, "sarlin.project line 2: the text is not valid UTF-8; save the file as UTF-8")
+}
+
+func write_broken(path string, text string) {
+    local var bytes uint8[] = text.to_bytes()
+    for byte, index in bytes {
+        if byte == 126 {
+            bytes[index] = 233
+        }
+    }
+    file.write_bytes(path, bytes)
 }
 
 func linked_project(setting Setting, workspace Workspace, results Results) {
