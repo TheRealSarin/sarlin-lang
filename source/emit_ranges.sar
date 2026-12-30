@@ -60,7 +60,7 @@ func range_indexes(g Generator, parser Parser, name string, body int32) RangeInd
         return found
     }
     for node in candidates {
-        add_range_index(parser, found, node)
+        add_range_index(g, parser, found, node)
     }
     return found
 }
@@ -96,7 +96,7 @@ func computes_a_number(parser Parser, call int32) bool {
     return FIXED_BUILT_INS.contains(name)
 }
 
-func add_range_index(parser Parser, found RangeIndexes, node int32) {
+func add_range_index(g Generator, parser Parser, found RangeIndexes, node int32) {
     local const index int32 = parser.child_at(node, 1)
     local const kind uint8 = parser.kinds[index]
     local var offset int64 = 0
@@ -125,7 +125,7 @@ func add_range_index(parser Parser, found RangeIndexes, node int32) {
         return
     }
     local const array int32 = parser.child_at(node, 0)
-    if not is_steady_array(parser, found, array) {
+    if not is_steady_array(g, parser, found, array) {
         return
     }
     found.nodes.add(node)
@@ -134,8 +134,9 @@ func add_range_index(parser Parser, found RangeIndexes, node int32) {
 }
 
 ## Whether an expression names the same array all through the loop: a variable, a field
-## of an object in a variable, or a row of such an array at a position that stays.
-func is_steady_array(parser Parser, found RangeIndexes, array int32) bool {
+## of an object in a variable, or a row of such an array at a position that stays. The
+## position is a local variable: a field could change through another name of its object.
+func is_steady_array(g Generator, parser Parser, found RangeIndexes, array int32) bool {
     local const kind uint8 = parser.kinds[array]
     if kind == NODE_IDENTIFIER {
         return not found.changed.contains(parser.token_text(parser.first_tokens[array]))
@@ -150,7 +151,7 @@ func is_steady_array(parser Parser, found RangeIndexes, array int32) bool {
             return false
         }
         local const name string = parser.token_text(parser.first_tokens[position])
-        return name != found.name and not found.changed.contains(name) and is_steady_array(parser, found, parser.child_at(array, 0))
+        return name != found.name and g.local_addresses.contains(name) and not found.changed.contains(name) and is_steady_array(g, parser, found, parser.child_at(array, 0))
     }
     return false
 }

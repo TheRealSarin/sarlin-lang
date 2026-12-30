@@ -1,0 +1,5 @@
+test: program_range_index_field_changes_invalid
+build: ok
+exit: nonzero
+error: runtime error: array index 2 is outside the valid range for an array containing 2 values
+stdout:

@@ -1,0 +1,21 @@
+#### A field that picks a row of a table can change through another name of its object while
+#### a loop indexes the row, so the row is looked up and checked each time.
+
+class Grid {
+    var rows int64[][] = [[1, 2, 3], [4, 5, 6]]
+    var k int64 = 0
+
+    func total(other Grid) int64 {
+        local var sum int64 = 0
+        for i in 0 to 2 {
+            sum = sum + rows[k][i]
+            other.k = other.k + 1
+        }
+        return sum
+    }
+}
+
+func main() {
+    local const grid Grid = Grid.new()
+    print(grid.total(grid))
+}
