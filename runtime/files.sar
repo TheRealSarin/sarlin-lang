@@ -5,6 +5,7 @@ external symbol func fopen(path address, mode address) address
 external symbol func _wfopen(path address, mode address) address
 external symbol func fclose(stream address) int32
 external symbol func fread(data address, width size, count size, stream address) size
+external symbol func ferror(stream address) int32
 external symbol func fputc(byte int32, stream address) int32
 external symbol func fseeko(stream address, offset int64, origin int32) int32
 external symbol func ftello(stream address) int64
@@ -138,29 +139,71 @@ func sarlin_file_measure(stream address, path address) int64 {
     return measured
 }
 
-func sarlin_file_read_into(stream address, data address, length int64, path address) {
+## Reads up to length bytes, closes the file and gives how many there were: a file of the
+## system, such as those in /sys, may hold fewer than it says.
+func sarlin_file_read_into(stream address, data address, length int64, path address) int64 {
     local const count int64 = fread(data, 1, length, stream)
-    if count != length {
+    if count != length and ferror(stream) != 0 {
         sarlin_io_error(text_address("read"), path)
     }
     if fclose(stream) != 0 {
         sarlin_io_error(text_address("close"), path)
     }
+    return count
+}
+
+## A file that says it is empty, read to its end as a string: those in /proc say so
+## whatever they hold.
+func sarlin_file_read_unmeasured(stream address, path address) address {
+    local var capacity int64 = 4096
+    local var length int64 = 0
+    local var data address = sarlin_allocate(capacity)
+    while true {
+        local const count int64 = fread(address_add(data, length), 1, capacity - length, stream)
+        length = length + count
+        if length < capacity {
+            break
+        }
+        capacity = capacity * 2
+        data = sarlin_reallocate(data, capacity)
+    }
+    if ferror(stream) != 0 {
+        sarlin_io_error(text_address("read"), path)
+    }
+    if fclose(stream) != 0 {
+        sarlin_io_error(text_address("close"), path)
+    }
+    local const result address = sarlin_string_from_memory(data, length)
+    free(data)
+    return result
 }
 
 func sarlin_file_read(path address) address {
     local const stream address = sarlin_file_open_read(path)
     local const length int64 = sarlin_file_measure(stream, path)
+    if length == 0 {
+        return sarlin_file_read_unmeasured(stream, path)
+    }
     local const result address = sarlin_string_allocate(length)
-    sarlin_file_read_into(stream, load_address(result, SARLIN_STRING_DATA), length, path)
+    local const data address = load_address(result, SARLIN_STRING_DATA)
+    local const count int64 = sarlin_file_read_into(stream, data, length, path)
+    store_int64(result, SARLIN_STRING_LENGTH, count)
+    store_uint8(data, count, 0)
     return result
 }
 
 func sarlin_file_read_bytes(path address) address {
     local const stream address = sarlin_file_open_read(path)
     local const length int64 = sarlin_file_measure(stream, path)
+    if length == 0 {
+        local const text address = sarlin_file_read_unmeasured(stream, path)
+        local const bytes address = sarlin_string_to_bytes(text)
+        sarlin_string_release(text)
+        return bytes
+    }
     local const result address = sarlin_array_new(length, 1, 5)
-    sarlin_file_read_into(stream, load_address(result, SARLIN_ARRAY_DATA), length, path)
+    local const count int64 = sarlin_file_read_into(stream, load_address(result, SARLIN_ARRAY_DATA), length, path)
+    store_int64(result, SARLIN_ARRAY_LENGTH, count)
     return result
 }
 

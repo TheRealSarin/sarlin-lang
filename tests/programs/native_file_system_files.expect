@@ -1,0 +1,5 @@
+test: program_native_file_system_files
+build: ok
+exit: 0
+stdout:
+|name true, bytes true

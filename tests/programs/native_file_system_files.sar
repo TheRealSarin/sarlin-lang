@@ -1,0 +1,12 @@
+#### Linux says that the files in /proc are empty and that those in /sys fill a page. What
+#### they hold is read all the same.
+
+func main() {
+    if system.platform() != "linux" {
+        print("name true, bytes true")
+        return
+    }
+    local const text string = file.read("/proc/self/status")
+    local const bytes uint8[] = file.read_bytes("/proc/self/status")
+    print("name " + text.starts_with("Name:") + ", bytes " + (bytes.length > 100))
+}
