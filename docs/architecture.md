@@ -63,7 +63,7 @@ The parser stops at its first error.
 
 | File | Writes |
 | --- | --- |
-| `emit_statements.sar`, `emit_loops.sar` | Function bodies and control flow |
+| `emit_statements.sar`, `emit_loops.sar`, `emit_ranges.sar` | Function bodies and control flow |
 | `emit_expressions.sar` | Expressions, arithmetic and conversions |
 | `emit_places.sar` | Fields, elements and dictionary entries |
 | `emit_calls.sar`, `emit_library.sar` | Calls and the standard library |
