@@ -1,6 +1,10 @@
 ## Dictionaries: keys, hashes and values in lists, in the order the keys were added, and
 ## a table of buckets that finds a key's place in them. A bucket holds the upper half of
 ## the key's hash and, in the lower half, its position plus one; 0 is an empty bucket.
+##
+## A removed key leaves a gap in the lists, whose hash is 0, which no key has. The lists use
+## as many places as there are keys and gaps. What needs the keys in their order closes the
+## gaps first, so between that and the next removal positions count the keys alone.
 
 external symbol func free(memory address)
 external symbol func memcmp(left address, right address, count size) int32
@@ -85,6 +89,7 @@ inline func sarlin_dictionary_fill_bucket(buckets address, mask uint64, hash uin
     store_uint64(buckets, bucket * 8, bit_or(bit_and(hash, 18446744069414584320), position + 1))
 }
 
+## Fills the buckets again from the lists, which have no gaps.
 func sarlin_dictionary_rebuild_buckets(dictionary address) {
     local const bucket_capacity uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY)
     if bucket_capacity == 0 {
@@ -101,10 +106,47 @@ func sarlin_dictionary_rebuild_buckets(dictionary address) {
     }
 }
 
+## Moves the keys together over the gaps, and leaves the buckets to be filled again.
+func sarlin_dictionary_pack(dictionary address) {
+    local const used int64 = load_int64(dictionary, SARLIN_DICTIONARY_USED)
+    local const width int64 = load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
+    local const keys address = load_address(dictionary, SARLIN_DICTIONARY_KEYS)
+    local const hashes address = load_address(dictionary, SARLIN_DICTIONARY_HASHES)
+    local const values address = load_address(dictionary, SARLIN_DICTIONARY_VALUES)
+    local var to int64 = 0
+    local var from int64 = 0
+    while from < used {
+        local const hash uint64 = load_uint64(hashes, from * 8)
+        if hash != 0 {
+            store_uint64(hashes, to * 8, hash)
+            store_uint64(keys, to * 8, load_uint64(keys, from * 8))
+            if to != from {
+                sarlin_copy_element(address_add(values, to * width), address_add(values, from * width), width)
+            }
+            to = to + 1
+        }
+        from = from + 1
+    }
+    store_int64(dictionary, SARLIN_DICTIONARY_USED, to)
+}
+
+cold func sarlin_dictionary_close_gaps(dictionary address) {
+    sarlin_dictionary_pack(dictionary)
+    sarlin_dictionary_rebuild_buckets(dictionary)
+}
+
+## Closes the gaps, if there are any, so that positions count the keys in their order.
+inline func sarlin_dictionary_settle(dictionary address) {
+    if load_uint64(dictionary, SARLIN_DICTIONARY_USED) != load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH) {
+        sarlin_dictionary_close_gaps(dictionary)
+    }
+}
+
 func sarlin_dictionary_new(length uint64, key_size uint64, key_kind uint8, value_size uint64, value_kind uint8, fixed uint8) address {
     local const dictionary address = sarlin_allocate(SARLIN_DICTIONARY_SIZE)
     store_uint64(dictionary, SARLIN_DICTIONARY_REFERENCES, 1)
     store_uint64(dictionary, SARLIN_DICTIONARY_LENGTH, 0)
+    store_uint64(dictionary, SARLIN_DICTIONARY_USED, 0)
     store_uint64(dictionary, SARLIN_DICTIONARY_KEY_SIZE, key_size)
     store_uint64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE, value_size)
     store_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND, key_kind)
@@ -205,7 +247,17 @@ inline func sarlin_dictionary_find(dictionary address, key uint64) int64 {
     return sarlin_dictionary_find_scalar(dictionary, key)
 }
 
+## Makes room for one more key: over the gaps, when they are a quarter of the places or
+## more, and otherwise in longer lists.
 cold func sarlin_dictionary_grow(dictionary address) {
+    local const gaps uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_USED) - load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH)
+    if gaps != 0 {
+        sarlin_dictionary_pack(dictionary)
+        if gaps >= load_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY) / 4 {
+            sarlin_dictionary_rebuild_buckets(dictionary)
+            return
+        }
+    }
     # The first key gives a dictionary made empty the storage it would have been made
     # with, so it grows from there as others do.
     local var capacity uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY) * 2
@@ -233,16 +285,17 @@ cold func sarlin_dictionary_grow(dictionary address) {
 }
 
 func sarlin_dictionary_append(dictionary address, key uint64, value address) {
-    local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH)
-    if length >= load_int64(dictionary, SARLIN_DICTIONARY_CAPACITY) {
+    if load_int64(dictionary, SARLIN_DICTIONARY_USED) >= load_int64(dictionary, SARLIN_DICTIONARY_CAPACITY) {
         sarlin_dictionary_grow(dictionary)
     }
+    local const position int64 = load_int64(dictionary, SARLIN_DICTIONARY_USED)
     local const hash uint64 = sarlin_dictionary_hash_key(dictionary, key)
-    store_uint64(load_address(dictionary, SARLIN_DICTIONARY_KEYS), length * 8, key)
-    store_uint64(load_address(dictionary, SARLIN_DICTIONARY_HASHES), length * 8, hash)
-    sarlin_copy_element(sarlin_dictionary_value_place(dictionary, length), value, load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE))
-    store_int64(dictionary, SARLIN_DICTIONARY_LENGTH, length + 1)
-    sarlin_dictionary_fill_bucket(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS), load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY) - 1, hash, length)
+    store_uint64(load_address(dictionary, SARLIN_DICTIONARY_KEYS), position * 8, key)
+    store_uint64(load_address(dictionary, SARLIN_DICTIONARY_HASHES), position * 8, hash)
+    sarlin_copy_element(sarlin_dictionary_value_place(dictionary, position), value, load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE))
+    store_int64(dictionary, SARLIN_DICTIONARY_USED, position + 1)
+    store_int64(dictionary, SARLIN_DICTIONARY_LENGTH, load_int64(dictionary, SARLIN_DICTIONARY_LENGTH) + 1)
+    sarlin_dictionary_fill_bucket(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS), load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY) - 1, hash, position)
 }
 
 func sarlin_dictionary_insert_initial(dictionary address, key uint64, value address) {
@@ -320,7 +373,7 @@ func sarlin_dictionary_slot(dictionary address, key uint64, fallback address) ad
         sarlin_string_retain(integer_to_address(key))
     }
     sarlin_dictionary_append(dictionary, key, fallback)
-    return sarlin_dictionary_value_place(dictionary, load_int64(dictionary, SARLIN_DICTIONARY_LENGTH) - 1)
+    return sarlin_dictionary_value_place(dictionary, load_int64(dictionary, SARLIN_DICTIONARY_USED) - 1)
 }
 
 func sarlin_dictionary_retain(dictionary address) {
@@ -328,6 +381,9 @@ func sarlin_dictionary_retain(dictionary address) {
 }
 
 func sarlin_dictionary_release_entries(dictionary address) {
+    if load_uint64(dictionary, SARLIN_DICTIONARY_USED) != load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH) {
+        sarlin_dictionary_pack(dictionary)
+    }
     local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH)
     local const key_kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND)
     local const value_kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND)
@@ -394,25 +450,49 @@ func sarlin_dictionary_get_default(dictionary address, key uint64, fallback addr
     return sarlin_dictionary_value_place(dictionary, position)
 }
 
+## Empties the bucket that holds a position. The entries after it move back into the free
+## place as far as their own first buckets allow, so that every search still finds them.
+func sarlin_dictionary_empty_bucket(dictionary address, position int64) {
+    local const buckets address = load_address(dictionary, SARLIN_DICTIONARY_BUCKETS)
+    local const hashes address = load_address(dictionary, SARLIN_DICTIONARY_HASHES)
+    local const mask uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY) - 1
+    local const wanted uint64 = position + 1
+    local var free_bucket uint64 = bit_and(load_uint64(hashes, position * 8), mask)
+    while bit_and(load_uint64(buckets, free_bucket * 8), 4294967295) != wanted {
+        free_bucket = bit_and(free_bucket + 1, mask)
+    }
+    local var bucket uint64 = bit_and(free_bucket + 1, mask)
+    local var entry uint64 = load_uint64(buckets, bucket * 8)
+    while entry != 0 {
+        local const first uint64 = bit_and(load_uint64(hashes, (bit_and(entry, 4294967295) - 1) * 8), mask)
+        if bit_and(bucket - first, mask) >= bit_and(bucket - free_bucket, mask) {
+            store_uint64(buckets, free_bucket * 8, entry)
+            free_bucket = bucket
+        }
+        bucket = bit_and(bucket + 1, mask)
+        entry = load_uint64(buckets, bucket * 8)
+    }
+    store_uint64(buckets, free_bucket * 8, 0)
+}
+
 func sarlin_dictionary_remove(dictionary address, key uint64) uint8 {
     sarlin_dictionary_require_resizable(dictionary, text_address("runtime error: cannot remove a key from a fixed dictionary because its size cannot change"))
     local const position int64 = sarlin_dictionary_find(dictionary, key)
     if position < 0 {
         return 0
     }
-    local const key_place address = sarlin_dictionary_key_place(dictionary, position)
-    local const value_place address = sarlin_dictionary_value_place(dictionary, position)
-    local const hash_place address = address_add(load_address(dictionary, SARLIN_DICTIONARY_HASHES), position * 8)
-    local const width int64 = load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
-    sarlin_managed_release(load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND), key_place)
-    sarlin_managed_release(load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND), value_place)
-    local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH) - 1
-    local const remaining int64 = length - position
-    memory_move(key_place, address_add(key_place, 8), remaining * 8)
-    memory_move(hash_place, address_add(hash_place, 8), remaining * 8)
-    memory_move(value_place, address_add(value_place, width), remaining * width)
-    store_int64(dictionary, SARLIN_DICTIONARY_LENGTH, length)
-    sarlin_dictionary_rebuild_buckets(dictionary)
+    sarlin_dictionary_empty_bucket(dictionary, position)
+    sarlin_managed_release(load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND), sarlin_dictionary_key_place(dictionary, position))
+    sarlin_managed_release(load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND), sarlin_dictionary_value_place(dictionary, position))
+    local const hashes address = load_address(dictionary, SARLIN_DICTIONARY_HASHES)
+    store_uint64(hashes, position * 8, 0)
+    store_int64(dictionary, SARLIN_DICTIONARY_LENGTH, load_int64(dictionary, SARLIN_DICTIONARY_LENGTH) - 1)
+    # Gaps at the end are not kept.
+    local var used int64 = load_int64(dictionary, SARLIN_DICTIONARY_USED)
+    while used > 0 and load_uint64(hashes, used * 8 - 8) == 0 {
+        used = used - 1
+    }
+    store_int64(dictionary, SARLIN_DICTIONARY_USED, used)
     return 1
 }
 
@@ -420,11 +500,13 @@ func sarlin_dictionary_clear(dictionary address) {
     sarlin_dictionary_require_resizable(dictionary, text_address("runtime error: cannot clear a fixed dictionary because its size cannot change"))
     sarlin_dictionary_release_entries(dictionary)
     store_uint64(dictionary, SARLIN_DICTIONARY_LENGTH, 0)
+    store_uint64(dictionary, SARLIN_DICTIONARY_USED, 0)
     sarlin_dictionary_rebuild_buckets(dictionary)
 }
 
 ## An array of the keys, or of the values.
 func sarlin_dictionary_items(dictionary address, values uint8) address {
+    sarlin_dictionary_settle(dictionary)
     local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH)
     local var width int64 = load_int64(dictionary, SARLIN_DICTIONARY_KEY_SIZE)
     local var kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND)
@@ -455,6 +537,7 @@ func sarlin_dictionary_items(dictionary address, values uint8) address {
 }
 
 func sarlin_dictionary_duplicate(dictionary address, deep uint8) address {
+    sarlin_dictionary_settle(dictionary)
     local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH)
     local const width int64 = load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
     local const key_kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND)
@@ -464,6 +547,7 @@ func sarlin_dictionary_duplicate(dictionary address, deep uint8) address {
         return copy
     }
     store_int64(copy, SARLIN_DICTIONARY_LENGTH, length)
+    store_int64(copy, SARLIN_DICTIONARY_USED, length)
     local const keys address = load_address(copy, SARLIN_DICTIONARY_KEYS)
     local const values address = load_address(copy, SARLIN_DICTIONARY_VALUES)
     memory_copy(keys, load_address(dictionary, SARLIN_DICTIONARY_KEYS), length * 8)
@@ -488,6 +572,7 @@ func sarlin_dictionary_duplicate(dictionary address, deep uint8) address {
 }
 
 func sarlin_dictionary_equal(left address, right address) uint8 {
+    sarlin_dictionary_settle(left)
     local const length int64 = load_int64(left, SARLIN_DICTIONARY_LENGTH)
     local const value_kind uint8 = load_uint8(left, SARLIN_DICTIONARY_VALUE_KIND)
     if length != load_int64(right, SARLIN_DICTIONARY_LENGTH) or load_uint8(left, SARLIN_DICTIONARY_KEY_KIND) != load_uint8(right, SARLIN_DICTIONARY_KEY_KIND) or value_kind != load_uint8(right, SARLIN_DICTIONARY_VALUE_KIND) {
@@ -510,6 +595,7 @@ func sarlin_dictionary_equal(left address, right address) uint8 {
 }
 
 func sarlin_dictionary_print_value(dictionary address) {
+    sarlin_dictionary_settle(dictionary)
     local const length int64 = load_int64(dictionary, SARLIN_DICTIONARY_LENGTH)
     local const key_kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND)
     local const value_kind uint8 = load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND)
@@ -541,6 +627,7 @@ func sarlin_dictionary_value_at(dictionary address, position uint64) address {
 }
 
 func sarlin_dictionary_begin_iteration(dictionary address) {
+    sarlin_dictionary_settle(dictionary)
     store_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS, load_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS) + 1)
 }
 

@@ -1,0 +1,17 @@
+test: program_native_dictionary_removals
+build: ok
+exit: 0
+stdout:
+|["again": "value of again"]
+|{"and again":"one"}
+|0
+|["again": "value of again"]
+|{"and again":"one"}
+|0
+|["again": "value of again"]
+|{"and again":"one"}
+|0
+|["again": "value of again"]
+|{"and again":"one"}
+|0
+|[5: false, 21: false, 37: false, 53: false, 69: false, 85: false, 101: false, 117: false, 133: false, 149: false, 165: false, 181: false, 197: false, 213: false, 229: false, 245: false]

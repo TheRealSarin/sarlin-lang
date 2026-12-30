@@ -1,0 +1,81 @@
+#### Keys added and removed in every order, checked against lists kept beside the dictionary.
+
+func check(values dictionary[string, string], names string[]) {
+    if values.length != names.length {
+        print("wrong length")
+    }
+    for name in names {
+        if not values.contains(name) or values[name] != "value of " + name {
+            print("lost " + name)
+        }
+    }
+    local var position int64 = 0
+    for value, name in values {
+        if name != names[position] or value != "value of " + name {
+            print("wrong order at " + position)
+        }
+        position = position + 1
+    }
+    local const copy dictionary[string, string] = values.duplicate()
+    if copy != values or values.keys() != names or values.values().length != names.length {
+        print("wrong copy")
+    }
+}
+
+func churn(checked_every int32) {
+    local var values dictionary[string, string] = []
+    local var names string[] = []
+    local var next int32 = 0
+    for round in 1 to 6000 {
+        # The dictionary grows, shrinks to nothing and grows again.
+        if random_int32(0, 99) < 70 - round / 1500 * 15 or names.length == 0 {
+            local const name string = "name " + next
+            next = next + 1
+            values[name] = "value of " + name
+            names.add(name)
+        } else {
+            local const place int64 = random_int64(0, names.length - 1)
+            local const name string = names[place]
+            names.remove_at(place)
+            if not values.remove(name) or values.contains(name) or values.remove(name) {
+                print("not removed: " + name)
+            }
+        }
+        if round % checked_every == 0 {
+            check(values, names)
+        }
+    }
+    check(values, names)
+    while names.length > 0 {
+        values.remove(names[0])
+        names.remove_at(0)
+    }
+    check(values, names)
+    values["again"] = "value of again"
+    print(values)
+    values["and again"] = "one"
+    values.remove("again")
+    print(JSON.stringify(values))
+    values.clear()
+    print(values.length)
+}
+
+func main() {
+    random_seed(11)
+    churn(1)
+    churn(7)
+    churn(1000)
+    churn(7000)
+    local var numbers dictionary[uint8, bool] = []
+    for number in 0 to 255 {
+        local const key uint8 = number
+        numbers[key] = number % 2 == 0
+    }
+    for number in 0 to 255 {
+        local const key uint8 = number
+        if number % 16 != 5 {
+            numbers.remove(key)
+        }
+    }
+    print(numbers)
+}

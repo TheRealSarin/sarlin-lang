@@ -172,6 +172,7 @@ func sarlin_json_append_dictionary(output address, dictionary address) {
     if load_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND) != SARLIN_KIND_STRING {
         sarlin_serialization_error(text_address("JSON dictionaries must use "), text_address("string"), text_address(" keys"))
     }
+    sarlin_dictionary_settle(dictionary)
     local const length uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_LENGTH)
     local const keys address = load_address(dictionary, SARLIN_DICTIONARY_KEYS)
     local const values address = load_address(dictionary, SARLIN_DICTIONARY_VALUES)
