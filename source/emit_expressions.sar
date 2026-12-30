@@ -623,6 +623,11 @@ func fill_from_table(g Generator, parser Parser, elements int32[], array string,
         # A boolean is stored in a whole byte.
         llvm = "i8"
     }
+    # An array's slots are 8 bytes, and an address on WebAssembly is 4.
+    local const padded bool = targets_wasi() and NATIVE.string[element_type]
+    if padded {
+        llvm = "{ptr, i32}"
+    }
     local const name string = "@.table." + g.function_prefix + "." + g.next_string
     g.next_string = g.next_string + 1
     local var table TextBuilder = TextBuilder.new()
@@ -636,6 +641,8 @@ func fill_from_table(g Generator, parser Parser, elements int32[], array string,
             late_positions.add(position)
             late_values.add(value)
             operand = "zeroinitializer"
+        } else if padded {
+            operand = "{ptr " + operand + ", i32 0}"
         }
         if position > 0 {
             table.add(", ")
