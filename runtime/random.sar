@@ -80,10 +80,14 @@ func sarlin_random_offset(width uint64) uint64 {
         return sarlin_random_next()
     }
     local const bound uint64 = width + 1
-    local const threshold uint64 = (0 - bound) % bound
     local var value uint64 = sarlin_random_next()
-    while value < threshold {
-        value = sarlin_random_next()
+    # The lowest numbers are left out, fewer than bound of them, or some results would be
+    # likelier than others. How many they are takes a division, and is rarely needed.
+    if value < bound {
+        local const threshold uint64 = (0 - bound) % bound
+        while value < threshold {
+            value = sarlin_random_next()
+        }
     }
     return value % bound
 }

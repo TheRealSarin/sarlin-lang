@@ -39,13 +39,19 @@ func sarlin_float_to_integer(value float64, bits uint8, is_signed uint8) uint64 
 ## Writes digits so that the last is just before end, and gives where they start from end,
 ## as a negative number.
 inline func sarlin_write_digits(end address, number uint64) int64 {
+    local const pairs address = text_address("00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899")
     local var value uint64 = number
     local var at int64 = 0
-    while value >= 10 {
-        local const rest uint64 = value / 10
-        at = at - 1
-        store_uint8(end, at, 48 + (value - rest * 10))
+    while value >= 100 {
+        local const rest uint64 = value / 100
+        at = at - 2
+        store_unaligned_uint16(end, at, load_unaligned_uint16(pairs, (value - rest * 100) * 2))
         value = rest
+    }
+    if value >= 10 {
+        at = at - 2
+        store_unaligned_uint16(end, at, load_unaligned_uint16(pairs, value * 2))
+        return at
     }
     at = at - 1
     store_uint8(end, at, 48 + value)
