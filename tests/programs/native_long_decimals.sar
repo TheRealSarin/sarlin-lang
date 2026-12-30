@@ -1,0 +1,25 @@
+#### Decimals with more digits than a float64 holds are rounded once, to the nearest number
+#### and to the even one when two are as near.
+
+func same(text string, whole int64, halvings int64) {
+    local var expected float64 = whole
+    local var left int64 = halvings
+    while left > 0 {
+        expected = expected / 2.0
+        left = left - 1
+    }
+    local const read float64[] = JSON.parse("[" + text + "]")
+    print(text.to_float64() == expected and read[0] == expected)
+}
+
+func main() {
+    same("9007199254740993.0", 9007199254740992, 0)
+    same("9007199254740995.0", 9007199254740996, 0)
+    same("4503599627370497.5", 4503599627370498, 0)
+    same("4503599627370496.5", 4503599627370496, 0)
+    same("2251799813685248.2501", 4503599627370497, 1)
+    same("0.1000000000000000055", 7205759403792794, 56)
+    same("0.00012207031250000000", 1, 13)
+    same("110.00000000000001", 7740561859543041, 46)
+    same("-110.00000000000001", -7740561859543041, 46)
+}

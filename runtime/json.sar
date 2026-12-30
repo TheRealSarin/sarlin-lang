@@ -490,6 +490,44 @@ func sarlin_json_store_integer(destination address, bits uint8, value uint64) {
     }
 }
 
+## How long the text between two positions is without the zeros and the point it starts
+## with.
+func sarlin_significant_length(data address, start uint64, end uint64) uint64 {
+    local var position uint64 = start
+    while position < end and (load_uint8(data, position) == 48 or load_uint8(data, position) == 46) {
+        position = position + 1
+    }
+    return end - position
+}
+
+## A number from 1 to 2^64 - 1 divided by ten to the power of 1 to 19, rounded once. The
+## number is divided by the power of five in 64 bits, a few bits of the quotient at a time,
+## and halved exactly for the power of two. Whatever is left sets the last bit of the
+## quotient, which lies below the ones a float64 keeps, so it rounds as the full result.
+func sarlin_divided_by_power_of_ten(digits uint64, power int64) float64 {
+    local const divisor uint64 = shift_right(sarlin_power_of_ten(power), power)
+    local const room uint64 = count_leading_zeros(divisor)
+    local var quotient uint64 = digits / divisor
+    local var left uint64 = digits % divisor
+    local var halvings uint64 = power
+    while quotient < 18014398509481984 {
+        # The quotient stays below 2^63, and what is left below 2^64.
+        local var step uint64 = count_leading_zeros(quotient) - 1
+        if step > room {
+            step = room
+        }
+        left = shift_left(left, step)
+        quotient = shift_left(quotient, step) + left / divisor
+        left = left % divisor
+        halvings = halvings + step
+    }
+    if left != 0 {
+        quotient = bit_or(quotient, 1)
+    }
+    local const value float64 = quotient
+    return value * float_from_bits(shift_left(1023 - halvings, 52))
+}
+
 ## The value of the number text between two positions, as strtod reads it. The caller has
 ## checked that it is a number.
 func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
@@ -500,8 +538,8 @@ func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
     }
     # Up to 19 digits and a small power of ten need no strtod: whole numbers up to 2^53
     # and powers up to 10^22 are exact, and one operation on them is rounded once.
-    local const first uint64 = position
     local var digits uint64 = 0
+    local const first uint64 = position
     local var exponent int64 = 0
     local var fraction bool = false
     while position < end {
@@ -518,7 +556,7 @@ func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
         }
         position = position + 1
     }
-    local var exact bool = position - first <= 19
+    local var exact bool = position - first <= 19 or sarlin_significant_length(data, first, position) <= 19
     if position < end {
         # At the 'e'.
         position = position + 1
@@ -559,6 +597,13 @@ func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
         if negative {
             # Setting the sign bit gives negative zero too.
             return float_from_bits(bit_or(float_bits(value), 9223372036854775808))
+        }
+        return value
+    }
+    if exact and digits != 0 and exponent < 0 and exponent >= -19 {
+        local const value float64 = sarlin_divided_by_power_of_ten(digits, 0 - exponent)
+        if negative {
+            return 0.0 - value
         }
         return value
     }

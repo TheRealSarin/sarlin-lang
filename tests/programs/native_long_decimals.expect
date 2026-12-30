@@ -1,0 +1,13 @@
+test: program_native_long_decimals
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
+|true
