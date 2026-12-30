@@ -1,0 +1,82 @@
+#### A listener may disconnect itself or others while its signal is emitted. The rest are
+#### still called once each, and those connected meanwhile wait when something was removed.
+
+signal saved()
+signal swapped()
+signal grown()
+signal again()
+
+func once() {
+    print("once")
+    saved.disconnect(once)
+}
+func second() {
+    print("second")
+}
+func third() {
+    print("third")
+    saved.disconnect(second)
+    saved.disconnect(fourth)
+}
+func fourth() {
+    print("fourth")
+}
+func fifth() {
+    print("fifth")
+}
+func first_state() {
+    print("first state")
+    swapped.disconnect(first_state)
+    swapped.connect(second_state)
+}
+func second_state() {
+    print("second state")
+    swapped.disconnect(second_state)
+    swapped.connect(first_state)
+}
+func grower() {
+    print("grower")
+    grown.connect(late)
+}
+func late() {
+    print("late")
+}
+func renewed() {
+    print("renewed")
+    again.disconnect(renewed)
+    again.connect(renewed)
+}
+var depth int32 = 0
+func nested() {
+    depth = depth + 1
+    print("nested " + depth)
+    if depth < 3 {
+        emit again()
+    }
+    again.disconnect(nested)
+}
+func main() {
+    saved.connect(once)
+    saved.connect(second)
+    saved.connect(third)
+    saved.connect(fourth)
+    saved.connect(fifth)
+    emit saved()
+    print("-")
+    emit saved()
+    print("-")
+    swapped.connect(first_state)
+    emit swapped()
+    emit swapped()
+    emit swapped()
+    print("-")
+    grown.connect(grower)
+    emit grown()
+    print("-")
+    again.connect(nested)
+    again.connect(renewed)
+    again.connect(fifth)
+    emit again()
+    print("-")
+    emit again()
+}

@@ -1,0 +1,29 @@
+test: program_native_signal_disconnects
+build: ok
+exit: 0
+stdout:
+|once
+|second
+|third
+|fifth
+|-
+|third
+|fifth
+|-
+|first state
+|second state
+|first state
+|-
+|grower
+|late
+|-
+|nested 1
+|nested 2
+|nested 3
+|renewed
+|fifth
+|fifth
+|fifth
+|-
+|fifth
+|renewed

@@ -8,8 +8,12 @@ func collect_signal_targets(parser Parser, types TypeCheck) {
         BACKEND.signal_targets[parser.name_of(signal_node)] = []
     }
     local var bodies int32[] = []
+    local var entry int32 = -1
     for function in types.function_nodes {
         bodies.add(parser.child_of_kind(function, NODE_BLOCK))
+        if parser.name_of(function) == "main" and is_named_once(parser, "main") {
+            entry = parser.child_of_kind(function, NODE_BLOCK)
+        }
     }
     for class_node in types.class_nodes {
         for member in parser.children(class_node) {
@@ -27,8 +31,21 @@ func collect_signal_targets(parser Parser, types TypeCheck) {
     }
     for body in bodies {
         local var locals dictionary[string, bool] = []
+        BACKEND.walks_entry = body == entry
         walk_signal_calls(parser, types, body, locals)
     }
+}
+
+## Whether a name is written only once in the program, so that nothing refers to what it
+## declares.
+func is_named_once(parser Parser, name string) bool {
+    local var count int32 = 0
+    for size, node in parser.sizes {
+        if size == 1 and parser.token_text(parser.first_tokens[node]) == name {
+            count = count + 1
+        }
+    }
+    return count == 1
 }
 
 ## Walks a block as walk_calls does: the names declared on the way stay known to the end
@@ -144,7 +161,11 @@ func walk_signal_expression(parser Parser, types TypeCheck, expression int32, lo
 
 func visit_signal_call(parser Parser, types TypeCheck, parts int32[], locals dictionary[string, bool]) {
     local const callee int32 = parts[0]
-    if parser.kinds[callee] != NODE_MEMBER or parser.name_of(callee) != "connect" {
+    if parser.kinds[callee] != NODE_MEMBER {
+        return
+    }
+    local const member string = parser.name_of(callee)
+    if member != "connect" and member != "disconnect" {
         return
     }
     local const object int32 = parser.child_at(callee, 0)
@@ -153,6 +174,12 @@ func visit_signal_call(parser Parser, types TypeCheck, parts int32[], locals dic
     }
     local const signal_name string = parser.token_text(parser.first_tokens[object])
     if not BACKEND.signal_targets.contains(signal_name) {
+        return
+    }
+    if member == "disconnect" {
+        if not BACKEND.walks_entry {
+            BACKEND.changing_signals[signal_name] = true
+        }
         return
     }
     local var target string = ""
@@ -238,6 +265,12 @@ func emit_signal(g Generator, parser Parser, parts int32[]) {
     local const position_address string = g.temporary()
     g.allocate("  " + position_address + " = alloca i64\n")
     g.put("  " + signal_value + " = load ptr, ptr @signal." + signal_name + "\n  store i64 0, ptr " + position_address + "\n")
+    # Disconnecting a listener moves those after it.
+    local const changing bool = BACKEND.changing_signals.contains(signal_name)
+    local const changes string = g.temporary()
+    if changing {
+        g.put("  " + changes + " = call i64 @sarlin_signal_changes(ptr " + signal_value + ")\n")
+    }
     local const condition string = g.label("signal.condition")
     local const body string = g.label("signal.body")
     local const end string = g.label("signal.end")
@@ -248,6 +281,10 @@ func emit_signal(g Generator, parser Parser, parts int32[]) {
     g.put("  " + position + " = load i64, ptr " + position_address + "\n  " + length + " = call i64 @sarlin_signal_length(ptr " + signal_value + ")\n  " + more + " = icmp ult i64 " + position + ", " + length + "\n  br i1 " + more + ", label %" + body + ", label %" + end + "\n" + body + ":\n")
     local const listener string = g.temporary()
     g.put("  " + listener + " = call ptr @sarlin_signal_listener(ptr " + signal_value + ", i64 " + position + ")\n")
+    local const number string = g.temporary()
+    if changing {
+        g.put("  " + number + " = call i64 @sarlin_signal_number(ptr " + signal_value + ", i64 " + position + ")\n")
+    }
     local var known string[] = []
     if not BACKEND.unknown_signal_targets.contains(signal_name) and BACKEND.signal_targets.contains(signal_name) {
         known = BACKEND.signal_targets[signal_name].duplicate()
@@ -260,6 +297,15 @@ func emit_signal(g Generator, parser Parser, parts int32[]) {
         g.put("  " + matches + " = icmp eq ptr " + listener + ", @" + target + "\n  br i1 " + matches + ", label %" + direct + ", label %" + other + "\n" + direct + ":\n  call void @" + target + "(" + arguments + ")\n  br label %" + after + "\n" + other + ":\n")
     }
     g.put("  call void " + listener + "(" + arguments + ")\n  br label %" + after + "\n" + after + ":\n")
+    if changing {
+        local const latest string = g.temporary()
+        local const changed string = g.temporary()
+        local const found string = g.temporary()
+        local const moved string = g.label("signal.moved")
+        local const steady string = g.label("signal.steady")
+        g.put("  " + latest + " = call i64 @sarlin_signal_changes(ptr " + signal_value + ")\n  " + changed + " = icmp ne i64 " + latest + ", " + changes + "\n  br i1 " + changed + ", label %" + moved + ", label %" + steady + "\n" + moved + ":\n")
+        g.put("  " + found + " = call i64 @sarlin_signal_following(ptr " + signal_value + ", i64 " + position + ", i64 " + number + ", i64 " + changes + ")\n  store i64 " + found + ", ptr " + position_address + "\n  br label %" + condition + "\n" + steady + ":\n")
+    }
     local const following string = g.temporary()
     g.put("  " + following + " = add i64 " + position + ", 1\n  store i64 " + following + ", ptr " + position_address + "\n  br label %" + condition + "\n" + end + ":\n")
     for value in values {

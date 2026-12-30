@@ -47,6 +47,10 @@ class Backend {
     ## to something else, whose listeners are only called through their pointers.
     var signal_targets dictionary[string, string[]] = []
     var unknown_signal_targets dictionary[string, bool] = []
+    ## The signals something may be disconnected from while they are emitted, and whether
+    ## the body being walked runs only once, before and after everything it emits.
+    var changing_signals dictionary[string, bool] = []
+    var walks_entry bool = false
     ## The type of the field constructor_offset found last.
     var constructor_type int32 = NO_NATIVE
 

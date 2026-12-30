@@ -1,4 +1,7 @@
-## Signals: the list of functions connected to each, in the order they were connected.
+## Signals: the list of functions connected to each, in the order they were connected. Each
+## has the number of changes made to the signal before it was connected, which only grows,
+## so that a function being called can still be placed among the others after it was
+## disconnected.
 
 func sarlin_signal_new() address {
     return sarlin_allocate_zeroed(1, SARLIN_SIGNAL_SIZE)
@@ -12,12 +15,17 @@ func sarlin_signal_release(signal address) {
     free(signal)
 }
 
+## Where the listener at a position is kept.
+inline func sarlin_signal_place(listeners address, position int64) address {
+    return address_add(listeners, position * SARLIN_LISTENER_SIZE)
+}
+
 func sarlin_signal_connect(signal address, listener address) {
     local const length int64 = load_int64(signal, SARLIN_SIGNAL_LENGTH)
     local var listeners address = load_address(signal, SARLIN_SIGNAL_LISTENERS)
     local var position int64 = 0
     while position < length {
-        if load_address(listeners, position * 8) == listener {
+        if load_address(sarlin_signal_place(listeners, position), SARLIN_LISTENER_FUNCTION) == listener {
             return
         }
         position = position + 1
@@ -28,11 +36,15 @@ func sarlin_signal_connect(signal address, listener address) {
         if capacity == 0 {
             capacity = 4
         }
-        listeners = sarlin_reallocate(listeners, capacity * 8)
+        listeners = sarlin_reallocate(listeners, capacity * SARLIN_LISTENER_SIZE)
         store_address(signal, SARLIN_SIGNAL_LISTENERS, listeners)
         store_int64(signal, SARLIN_SIGNAL_CAPACITY, capacity)
     }
-    store_address(listeners, length * 8, listener)
+    local const number int64 = load_int64(signal, SARLIN_SIGNAL_CHANGES)
+    local const place address = sarlin_signal_place(listeners, length)
+    store_address(place, SARLIN_LISTENER_FUNCTION, listener)
+    store_int64(place, SARLIN_LISTENER_NUMBER, number)
+    store_int64(signal, SARLIN_SIGNAL_CHANGES, number + 1)
     store_int64(signal, SARLIN_SIGNAL_LENGTH, length + 1)
 }
 
@@ -41,10 +53,13 @@ func sarlin_signal_disconnect(signal address, listener address) {
     local const listeners address = load_address(signal, SARLIN_SIGNAL_LISTENERS)
     local var position int64 = 0
     while position < length {
-        if load_address(listeners, position * 8) == listener {
-            local const place address = address_add(listeners, position * 8)
-            memory_move(place, address_add(place, 8), (length - position - 1) * 8)
+        local const place address = sarlin_signal_place(listeners, position)
+        if load_address(place, SARLIN_LISTENER_FUNCTION) == listener {
+            memory_move(place, address_add(place, SARLIN_LISTENER_SIZE), (length - position - 1) * SARLIN_LISTENER_SIZE)
             store_int64(signal, SARLIN_SIGNAL_LENGTH, length - 1)
+            local const changes int64 = load_int64(signal, SARLIN_SIGNAL_CHANGES) + 1
+            store_int64(signal, SARLIN_SIGNAL_CHANGES, changes)
+            store_int64(signal, SARLIN_SIGNAL_REMOVED, changes)
             return
         }
         position = position + 1
@@ -56,5 +71,40 @@ func sarlin_signal_length(signal address) uint64 {
 }
 
 func sarlin_signal_listener(signal address, position uint64) address {
-    return load_address(load_address(signal, SARLIN_SIGNAL_LISTENERS), position * 8)
+    return load_address(sarlin_signal_place(load_address(signal, SARLIN_SIGNAL_LISTENERS), position), SARLIN_LISTENER_FUNCTION)
+}
+
+func sarlin_signal_number(signal address, position int64) int64 {
+    return load_int64(sarlin_signal_place(load_address(signal, SARLIN_SIGNAL_LISTENERS), position), SARLIN_LISTENER_NUMBER)
+}
+
+## How many times a listener was connected or disconnected.
+func sarlin_signal_changes(signal address) int64 {
+    return load_int64(signal, SARLIN_SIGNAL_CHANGES)
+}
+
+## The position to go on from once the listener with this number was called and the signal
+## has changed since it was emitted, when it had the changes given. If something was
+## disconnected, those connected since then wait for the next time.
+func sarlin_signal_following(signal address, position int64, number int64, changes int64) int64 {
+    if load_int64(signal, SARLIN_SIGNAL_REMOVED) <= changes {
+        return position + 1
+    }
+    local const length int64 = load_int64(signal, SARLIN_SIGNAL_LENGTH)
+    local var following int64 = position + 1
+    if following > length {
+        following = length
+    }
+    while following > 0 {
+        if sarlin_signal_number(signal, following - 1) <= number {
+            break
+        }
+        following = following - 1
+    }
+    if following < length {
+        if sarlin_signal_number(signal, following) >= changes {
+            return length
+        }
+    }
+    return following
 }
