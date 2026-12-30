@@ -110,7 +110,7 @@ func sarlin_dictionary_new(length uint64, key_size uint64, key_kind uint8, value
     store_uint8(dictionary, SARLIN_DICTIONARY_KEY_KIND, key_kind)
     store_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND, value_kind)
     store_uint8(dictionary, SARLIN_DICTIONARY_FIXED, fixed)
-    store_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS, 0)
+    store_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS, 0)
     local var capacity uint64 = 0
     local var bucket_capacity uint64 = 0
     local var buckets address = null
@@ -284,7 +284,7 @@ inline func sarlin_dictionary_require_resizable(dictionary address, fixed_messag
     if load_uint8(dictionary, SARLIN_DICTIONARY_FIXED) != 0 {
         sarlin_fail(fixed_message)
     }
-    if load_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS) != 0 {
+    if load_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS) != 0 {
         sarlin_fail(text_address("runtime error: cannot change a dictionary's size while looping through it"))
     }
 }
@@ -541,9 +541,9 @@ func sarlin_dictionary_value_at(dictionary address, position uint64) address {
 }
 
 func sarlin_dictionary_begin_iteration(dictionary address) {
-    store_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS, load_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS) + 1)
+    store_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS, load_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS) + 1)
 }
 
 func sarlin_dictionary_end_iteration(dictionary address) {
-    store_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS, load_uint8(dictionary, SARLIN_DICTIONARY_ITERATIONS) - 1)
+    store_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS, load_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS) - 1)
 }

@@ -1,0 +1,6 @@
+test: program_native_dictionary_deep_loops
+build: ok
+exit: nonzero
+error: runtime error: cannot change a dictionary's size while looping through it
+stdout:
+|changing

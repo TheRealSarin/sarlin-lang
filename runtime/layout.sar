@@ -20,7 +20,7 @@ const SARLIN_ARRAY_ELEMENT_SIZE int64 = 40
 const SARLIN_ARRAY_ELEMENT_KIND int64 = 48
 const SARLIN_ARRAY_SIZE int64 = 56
 
-## The kinds and flags of a dictionary are single bytes.
+## The kinds and flags of a dictionary are single bytes, and its iterations an uint32.
 const SARLIN_DICTIONARY_REFERENCES int64 = 0
 const SARLIN_DICTIONARY_LENGTH int64 = 8
 const SARLIN_DICTIONARY_CAPACITY int64 = 16
@@ -30,7 +30,7 @@ const SARLIN_DICTIONARY_BUCKET_CAPACITY int64 = 40
 const SARLIN_DICTIONARY_KEY_KIND int64 = 48
 const SARLIN_DICTIONARY_VALUE_KIND int64 = 49
 const SARLIN_DICTIONARY_FIXED int64 = 50
-const SARLIN_DICTIONARY_ITERATIONS int64 = 51
+const SARLIN_DICTIONARY_ITERATIONS int64 = 52
 const SARLIN_DICTIONARY_BUCKETS int64 = 56
 const SARLIN_DICTIONARY_KEYS int64 = 64
 const SARLIN_DICTIONARY_HASHES int64 = 72

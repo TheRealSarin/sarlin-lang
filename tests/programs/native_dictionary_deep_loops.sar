@@ -1,0 +1,18 @@
+#### A dictionary stays guarded however many loops go through it at once.
+
+func nest(values dictionary[int32, int32], depth int32) {
+    for value in values {
+        if depth > 1 {
+            nest(values, depth - 1)
+        } else {
+            print("changing")
+            values[2] = value
+        }
+    }
+}
+
+func main() {
+    local var values dictionary[int32, int32] = [1: 1]
+    nest(values, 256)
+    print("changed")
+}
