@@ -152,7 +152,7 @@ func sarlin_json_append_float(output address, value float64, precision int32, ty
 func sarlin_json_append_array(output address, array address) {
     local const length uint64 = load_uint64(array, SARLIN_ARRAY_LENGTH)
     local const data address = load_address(array, SARLIN_ARRAY_DATA)
-    local const width uint64 = load_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width uint64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
     sarlin_output_byte(output, 91)
     local var position uint64 = 0

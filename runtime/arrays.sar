@@ -91,8 +91,8 @@ inline func sarlin_array_describe(array address, pooled uint8, data address, len
     store_uint64(array, SARLIN_ARRAY_LENGTH, length)
     store_address(array, SARLIN_ARRAY_DATA, data)
     store_uint64(array, SARLIN_ARRAY_CAPACITY, sarlin_array_first_capacity(length))
-    store_uint64(array, SARLIN_ARRAY_ITERATIONS, 0)
-    store_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE, element_size)
+    store_uint32(array, SARLIN_ARRAY_ITERATIONS, 0)
+    store_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE, element_size)
     store_uint8(array, SARLIN_ARRAY_ELEMENT_KIND, element_kind)
     store_uint8(array, SARLIN_ARRAY_POOLED, pooled)
     return array
@@ -140,7 +140,7 @@ func sarlin_array_element(array address, index int64) address {
     if position < 0 or position >= length {
         sarlin_array_index_error(index, length)
     }
-    return address_add(load_address(array, SARLIN_ARRAY_DATA), position * load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE))
+    return address_add(load_address(array, SARLIN_ARRAY_DATA), position * load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE))
 }
 
 func sarlin_array_retain(array address) {
@@ -197,7 +197,7 @@ cold func sarlin_array_reserve(array address, needed uint64) {
     while capacity < needed {
         capacity = capacity * 2
     }
-    local const data address = sarlin_reallocate(load_address(array, SARLIN_ARRAY_DATA), capacity * load_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE))
+    local const data address = sarlin_reallocate(load_address(array, SARLIN_ARRAY_DATA), capacity * load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE))
     store_address(array, SARLIN_ARRAY_DATA, data)
     store_uint64(array, SARLIN_ARRAY_CAPACITY, capacity)
 }
@@ -207,7 +207,7 @@ never func sarlin_array_resize_error() {
 }
 
 inline func sarlin_array_require_resizable(array address) {
-    if load_uint64(array, SARLIN_ARRAY_ITERATIONS) != 0 {
+    if load_uint32(array, SARLIN_ARRAY_ITERATIONS) != 0 {
         sarlin_array_resize_error()
     }
 }
@@ -224,7 +224,7 @@ inline func sarlin_array_next(array address, width int64) address {
 }
 
 func sarlin_array_add(array address, value address) {
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     memory_copy(sarlin_array_next(array, width), value, width)
 }
 
@@ -255,7 +255,7 @@ func sarlin_array_insert(array address, position int64, value address) {
         sarlin_error_end()
     }
     sarlin_array_reserve(array, length + 1)
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const target address = address_add(load_address(array, SARLIN_ARRAY_DATA), position * width)
     memory_move(address_add(target, width), target, (length - position) * width)
     memory_copy(target, value, width)
@@ -266,7 +266,7 @@ func sarlin_array_remove_at(array address, index int64) {
     sarlin_array_require_resizable(array)
     local const element address = sarlin_array_element(array, index)
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local var position int64 = index
     if position < 0 {
         position = position + length
@@ -283,17 +283,17 @@ func sarlin_array_clear(array address) {
 }
 
 func sarlin_array_begin_iteration(array address) {
-    store_uint64(array, SARLIN_ARRAY_ITERATIONS, load_uint64(array, SARLIN_ARRAY_ITERATIONS) + 1)
+    store_uint32(array, SARLIN_ARRAY_ITERATIONS, load_uint32(array, SARLIN_ARRAY_ITERATIONS) + 1)
 }
 
 func sarlin_array_end_iteration(array address) {
-    store_uint64(array, SARLIN_ARRAY_ITERATIONS, load_uint64(array, SARLIN_ARRAY_ITERATIONS) - 1)
+    store_uint32(array, SARLIN_ARRAY_ITERATIONS, load_uint32(array, SARLIN_ARRAY_ITERATIONS) - 1)
 }
 
 ## Copies are always whole: 'deep' is part of the call compiled programs make.
 func sarlin_array_duplicate(array address, deep uint8) address {
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
     local const copy address = sarlin_array_allocate(length, width, kind)
     local const data address = load_address(copy, SARLIN_ARRAY_DATA)
@@ -341,7 +341,7 @@ func sarlin_array_equal(left address, right address) uint8 {
     if length != load_int64(right, SARLIN_ARRAY_LENGTH) or kind != load_uint8(right, SARLIN_ARRAY_ELEMENT_KIND) {
         return 0
     }
-    local const width int64 = load_int64(left, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(left, SARLIN_ARRAY_ELEMENT_SIZE)
     local const left_data address = load_address(left, SARLIN_ARRAY_DATA)
     local const right_data address = load_address(right, SARLIN_ARRAY_DATA)
     if sarlin_kind_is_plain(kind) {
@@ -422,7 +422,7 @@ func sarlin_texts_contain(data address, count int64, wanted address) bool {
 func sarlin_array_contains(array address, value address) uint8 {
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const data address = load_address(array, SARLIN_ARRAY_DATA)
     if kind == SARLIN_KIND_STRING or sarlin_kind_is_plain(kind) {
         local var found bool = false
@@ -565,7 +565,7 @@ func sarlin_print_element(kind uint8, element address) {
 func sarlin_array_print_value(array address) {
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
-    local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
+    local const width int64 = load_uint8(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const data address = load_address(array, SARLIN_ARRAY_DATA)
     sarlin_print_text(text_address("["))
     local var position int64 = 0

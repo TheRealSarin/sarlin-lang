@@ -15,12 +15,14 @@ const SARLIN_ARRAY_REFERENCES int64 = 0
 const SARLIN_ARRAY_LENGTH int64 = 8
 const SARLIN_ARRAY_DATA int64 = 16
 const SARLIN_ARRAY_CAPACITY int64 = 24
+## An uint32, and the three after it are single bytes: a small header keeps more of the
+## rows of a nested array in the processor's cache.
 const SARLIN_ARRAY_ITERATIONS int64 = 32
-const SARLIN_ARRAY_ELEMENT_SIZE int64 = 40
-const SARLIN_ARRAY_ELEMENT_KIND int64 = 48
+const SARLIN_ARRAY_ELEMENT_SIZE int64 = 36
+const SARLIN_ARRAY_ELEMENT_KIND int64 = 37
 ## Whether the memory of the header came from the pool.
-const SARLIN_ARRAY_POOLED int64 = 49
-const SARLIN_ARRAY_SIZE int64 = 56
+const SARLIN_ARRAY_POOLED int64 = 38
+const SARLIN_ARRAY_SIZE int64 = 40
 
 ## The kinds and flags of a dictionary are single bytes, and its iterations an uint32.
 const SARLIN_DICTIONARY_REFERENCES int64 = 0
