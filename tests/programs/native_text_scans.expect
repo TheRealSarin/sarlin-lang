@@ -1,0 +1,17 @@
+test: program_native_text_scans
+build: ok
+exit: 0
+stdout:
+|7380
+|["tab\tquote\"slash\\line\nbell\u0007"]
+|0
+|-0
+|0.1
+|123456789.125
+|1e+22
+|1e+23
+|-0.0025
+|9.00719925474099e+15
+|1e-06
+|1.79769313486232e+308
+|true

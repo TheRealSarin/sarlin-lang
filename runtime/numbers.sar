@@ -434,11 +434,14 @@ func sarlin_string_to_float(value address, bits int32) float64 {
     if not valid or position != length {
         sarlin_string_number_fail(value, sarlin_number_type_name(true, true, bits), text_address(""), text_address("not a number"))
     }
-    local var result float64 = 0.0
+    local var result float64 = sarlin_json_float_value(text, 0, length)
     if bits == 32 {
-        result = strtof(text, null)
-    } else {
-        result = strtod(text, null)
+        if sarlin_float32_is_unsure(result) {
+            result = strtof(text, null)
+        } else {
+            local const narrow float32 = result
+            result = narrow
+        }
     }
     # All exponent bits set: infinity, since the text cannot spell "nan".
     if bit_and(shift_right(float_bits(result), 52), 2047) == 2047 {

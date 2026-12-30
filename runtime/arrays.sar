@@ -606,12 +606,14 @@ func sarlin_string_split(value address, separator address) address {
 func sarlin_string_split_byte(value address, mark uint8) address {
     local const data address = load_address(value, SARLIN_STRING_DATA)
     local const end address = address_add(data, load_int64(value, SARLIN_STRING_LENGTH))
+    local const length int64 = load_int64(value, SARLIN_STRING_LENGTH)
     local var count int64 = 1
-    local var found address = memchr(data, mark, address_difference(end, data))
-    while found != null {
-        count = count + 1
-        local const after address = address_add(found, 1)
-        found = memchr(after, mark, address_difference(end, after))
+    local var position int64 = 0
+    while position < length {
+        if load_uint8(data, position) == mark {
+            count = count + 1
+        }
+        position = position + 1
     }
     local const result address = sarlin_array_allocate(count, 8, SARLIN_KIND_STRING)
     local const parts address = load_address(result, SARLIN_ARRAY_DATA)
@@ -629,13 +631,31 @@ func sarlin_string_split_byte(value address, mark uint8) address {
     return result
 }
 
+## Passes bytes below 128 from start on, eight at a time, and gives where it stopped: at
+## most seven bytes before the first other byte or the end.
+inline func sarlin_ascii_end(text address, start int64, length int64) int64 {
+    local var position int64 = start
+    while position + 32 <= length {
+        local const first uint64 = bit_or(load_unaligned_uint64(text, position), load_unaligned_uint64(text, position + 8))
+        local const second uint64 = bit_or(load_unaligned_uint64(text, position + 16), load_unaligned_uint64(text, position + 24))
+        if bit_and(bit_or(first, second), 9259542123273814144) != 0 {
+            break
+        }
+        position = position + 32
+    }
+    while position + 8 <= length and bit_and(load_unaligned_uint64(text, position), 9259542123273814144) == 0 {
+        position = position + 8
+    }
+    return position
+}
+
 ## Where the first byte is that UTF-8 does not allow, or -1.
 func sarlin_utf8_error_position(text address, length int64) int64 {
     local var position int64 = 0
     while position < length {
         local const lead uint32 = load_uint8(text, position)
         if lead < 128 {
-            position = position + 1
+            position = sarlin_ascii_end(text, position + 1, length)
             continue
         }
         local var continuation int64 = 0

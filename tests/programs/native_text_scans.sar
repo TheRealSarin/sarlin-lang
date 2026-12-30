@@ -1,0 +1,50 @@
+#### Characters that JSON, CSV and UTF-8 treat apart are found at every place in a text.
+
+func filled(length int64) string {
+    local var text string = ""
+    while text.length < length {
+        text = text + "x"
+    }
+    return text
+}
+
+func character(byte uint8) string {
+    local const bytes uint8[] = [byte]
+    return bytes.to_text()
+}
+
+func main() {
+    local const marks string[] = ["\"", "\\", "\n", "\r", "\t", ",", " ", "~", "é", "€", "𝄞", character(1), character(31), character(127), "!", "#", "[", "]"]
+    local var checked int64 = 0
+    for before in 0 to 40 {
+        for after in 0 to 9 {
+            for mark in marks {
+                local const text string = filled(before) + mark + filled(after) + mark
+                local const list string[] = [text, mark]
+                local const back string[] = JSON.parse(JSON.stringify(list))
+                if back != list {
+                    print("JSON changed " + JSON.stringify(list))
+                }
+                local const rows string[][] = [[text, mark, "end"], ["", text]]
+                if CSV.parse(CSV.stringify(rows)) != rows {
+                    print("CSV changed " + CSV.stringify(rows))
+                }
+                if text.to_bytes().to_text() != text {
+                    print("bytes changed " + text)
+                }
+                if text.split(mark).length != 3 {
+                    print("split " + text + " into " + text.split(mark).length)
+                }
+                checked = checked + 1
+            }
+        }
+    }
+    print(checked)
+    local const special string[] = ["tab\tquote\"slash\\line\nbell" + character(7)]
+    print(JSON.stringify(special))
+    local const numbers string[] = ["0", "-0", "0.1", "123456789.125", "1e22", "1e23", "-2.5E-3", "9007199254740993", "0.000001", "179769313486231570000000000000000000000e270"]
+    for number in numbers {
+        print("" + number.to_float64())
+    }
+    print("16777217".to_float32() == 16777216.0)
+}

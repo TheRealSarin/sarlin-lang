@@ -281,6 +281,27 @@ func sarlin_string_to_lower(value address) address {
     return sarlin_string_change_case(value, 65, 32)
 }
 
+## The eight bytes that are the same as byte.
+inline func sarlin_eight_times(byte uint64) uint64 {
+    return byte * 72340172838076673
+}
+
+## Marks the first byte of a word, read as a little-endian number, that is zero: its highest
+## bit is set, and none below it. Bytes after that one may be marked wrongly.
+inline func sarlin_first_zero(word uint64) uint64 {
+    return bit_and(bit_and(word - 72340172838076673, bit_not(word)), 9259542123273814144)
+}
+
+## As sarlin_first_zero, for the first byte that is equal to byte.
+inline func sarlin_first_equal(word uint64, byte uint64) uint64 {
+    return sarlin_first_zero(bit_xor(word, sarlin_eight_times(byte)))
+}
+
+## How many bytes come before the first one marked.
+inline func sarlin_marked_byte(marks uint64) uint64 {
+    return shift_right(count_trailing_zeros(marks), 3)
+}
+
 inline func sarlin_string_is_space(byte uint8) bool {
     return byte == 32 or byte == 9 or byte == 10 or byte == 13
 }

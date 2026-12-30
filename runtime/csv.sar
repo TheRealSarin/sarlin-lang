@@ -8,6 +8,28 @@ never func sarlin_csv_fail(position uint64, message address) {
     sarlin_error_end()
 }
 
+## The first position from start on that holds a comma, a line end or a quote, or length.
+inline func sarlin_csv_plain_end(data address, start uint64, length uint64) uint64 {
+    local var position uint64 = start
+    while position + 8 <= length {
+        local const word uint64 = load_unaligned_uint64(data, position)
+        local const breaks uint64 = bit_or(sarlin_first_equal(word, 44), sarlin_first_equal(word, 34))
+        local const marks uint64 = bit_or(breaks, bit_or(sarlin_first_equal(word, 10), sarlin_first_equal(word, 13)))
+        if marks != 0 {
+            return position + sarlin_marked_byte(marks)
+        }
+        position = position + 8
+    }
+    while position < length {
+        local const byte uint8 = load_uint8(data, position)
+        if byte == 44 or byte == 34 or byte == 13 or byte == 10 {
+            break
+        }
+        position = position + 1
+    }
+    return position
+}
+
 ## A quoted field whose opening quote is at start. The position after it goes to after.
 func sarlin_csv_quoted_field(data address, length uint64, start uint64, after address) address {
     local var position uint64 = start + 1
@@ -57,16 +79,9 @@ func sarlin_csv_field(data address, length uint64, start uint64, after address) 
     if start < length and load_uint8(data, start) == 34 {
         return sarlin_csv_quoted_field(data, length, start, after)
     }
-    local var position uint64 = start
-    while position < length {
-        local const byte uint8 = load_uint8(data, position)
-        if byte == 44 or byte == 13 or byte == 10 {
-            break
-        }
-        if byte == 34 {
-            sarlin_csv_fail(position, text_address("quote inside an unquoted field"))
-        }
-        position = position + 1
+    local const position uint64 = sarlin_csv_plain_end(data, start, length)
+    if position < length and load_uint8(data, position) == 34 {
+        sarlin_csv_fail(position, text_address("quote inside an unquoted field"))
     }
     store_uint64(after, 0, position)
     return sarlin_string_from_memory(address_add(data, start), position - start)
@@ -107,17 +122,8 @@ func sarlin_csv_parse(text address) address {
 func sarlin_csv_append_field(output address, field address) {
     local const length uint64 = load_uint64(field, SARLIN_STRING_LENGTH)
     local const data address = load_address(field, SARLIN_STRING_DATA)
-    local var quoted bool = false
-    local var position uint64 = 0
-    while position < length {
-        local const byte uint8 = load_uint8(data, position)
-        if byte == 44 or byte == 34 or byte == 13 or byte == 10 {
-            quoted = true
-            break
-        }
-        position = position + 1
-    }
-    if not quoted {
+    local var position uint64 = sarlin_csv_plain_end(data, 0, length)
+    if position == length {
         sarlin_output_bytes(output, data, length)
         return
     }

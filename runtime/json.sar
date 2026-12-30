@@ -102,17 +102,15 @@ func sarlin_json_append_string(output address, value address) {
     sarlin_output_byte(output, 34)
     # Bytes that need no escape are copied a run at a time.
     local var start uint64 = 0
-    local var position uint64 = 0
-    while position < length {
-        local const byte uint8 = load_uint8(data, position)
-        if byte < 32 or byte == 34 or byte == 92 {
-            sarlin_output_bytes(output, address_add(data, start), position - start)
-            sarlin_json_append_escaped(output, byte)
-            start = position + 1
+    while true {
+        local const plain uint64 = sarlin_json_plain_end(data, start, length)
+        sarlin_output_bytes(output, address_add(data, start), plain - start)
+        if plain == length {
+            break
         }
-        position = position + 1
+        sarlin_json_append_escaped(output, load_uint8(data, plain))
+        start = plain + 1
     }
-    sarlin_output_bytes(output, address_add(data, start), length - start)
     sarlin_output_byte(output, 34)
 }
 
@@ -366,6 +364,15 @@ func sarlin_write_code_point(target address, code_point uint32) int64 {
 ## character, or length.
 inline func sarlin_json_plain_end(data address, start uint64, length uint64) uint64 {
     local var position uint64 = start
+    while position + 8 <= length {
+        local const word uint64 = load_unaligned_uint64(data, position)
+        local const control uint64 = bit_and(bit_and(word - sarlin_eight_times(32), bit_not(word)), 9259542123273814144)
+        local const marks uint64 = bit_or(control, bit_or(sarlin_first_equal(word, 34), sarlin_first_equal(word, 92)))
+        if marks != 0 {
+            return position + sarlin_marked_byte(marks)
+        }
+        position = position + 8
+    }
     while position < length {
         local const byte uint8 = load_uint8(data, position)
         if byte < 32 or byte == 34 or byte == 92 {
