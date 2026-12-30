@@ -1,5 +1,5 @@
-#### Objects that hold each other in a long chain are released without a call for each,
-#### whether a field, an array or a dictionary holds the next one.
+#### Objects that hold each other in a long chain are released and copied without a call
+#### for each, whether a field, an array or a dictionary holds the next one.
 
 class Link {
     var name string = ""
@@ -68,4 +68,20 @@ func main() {
     print(both.link.name)
     both = mixed(1)
     print(both.rows[1][1].link.name)
+
+    chain = links(300000)
+    local var copied Link = chain.duplicate()
+    copied.next.name = "changed"
+    print(chain.next.name)
+    print(copied.next.next.name)
+    tree = trees(100000)
+    local const twin Tree = tree.duplicate()
+    twin.children[0].named["only"].children[1].name = "changed"
+    print(tree.children[0].named["only"].children[1].name)
+    print(twin.children[0].named["only"].children[0].name)
+    both = mixed(100001)
+    local const again Mixed = both.duplicate()
+    again.link.next.name = "changed"
+    print(both.link.next.name)
+    print(again.rows[0][0].link.name + again.rows[1].length)
 }

@@ -22,33 +22,75 @@ func sarlin_object_require(object address, action uint8, member address) {
     }
 }
 
-func sarlin_object_duplicate(object address) address {
-    if object == null {
-        return null
-    }
+## The copies whose managed values are still those of the original while a collection in an
+## object is copied, each holding the next one in place of its count, and whether that is
+## happening.
+thread var sarlin_object_unfinished address = null
+thread var sarlin_object_copying int32 = 0
+
+## A copy of an object that still shares its managed values.
+inline func sarlin_object_copy_bytes(object address) address {
     local const descriptor address = load_address(object, SARLIN_OBJECT_DESCRIPTOR)
     if sarlin_socket_is_network_object(descriptor) {
         sarlin_fail(text_address("runtime error: a network connection cannot be duplicated"))
     }
-    local const payload_size int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE)
     local const copy address = sarlin_object_allocate(descriptor)
-    local const payload address = address_add(copy, SARLIN_OBJECT_PAYLOAD)
-    memory_copy(payload, address_add(object, SARLIN_OBJECT_PAYLOAD), payload_size)
-    local const count int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_MANAGED_COUNT)
-    local const offsets address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_OFFSETS)
-    local const kinds address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_KINDS)
-    local var index int64 = 0
-    while index < count {
-        local const kind uint8 = load_uint8(kinds, index)
-        local const place address = address_add(payload, load_int64(offsets, index * 8))
-        if kind == SARLIN_KIND_C_STORAGE {
-            sarlin_c_copy_storage(copy, place, payload_size)
-        } else {
-            sarlin_managed_copy(kind, place)
-        }
-        index = index + 1
-    }
+    memory_copy(address_add(copy, SARLIN_OBJECT_PAYLOAD), address_add(object, SARLIN_OBJECT_PAYLOAD), load_int64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE))
     return copy
+}
+
+## Copies an object and everything in it. Objects inside it wait in a list for their turn,
+## as when one is destroyed.
+func sarlin_object_duplicate(object address) address {
+    if object == null {
+        return null
+    }
+    local const result address = sarlin_object_copy_bytes(object)
+    if sarlin_object_copying != 0 {
+        store_address(result, SARLIN_OBJECT_REFERENCES, sarlin_object_unfinished)
+        sarlin_object_unfinished = result
+        return result
+    }
+    local var copy address = result
+    local var waiting address = null
+    while copy != null {
+        local const descriptor address = load_address(copy, SARLIN_OBJECT_DESCRIPTOR)
+        local const payload address = address_add(copy, SARLIN_OBJECT_PAYLOAD)
+        local const count int64 = load_int64(descriptor, SARLIN_DESCRIPTOR_MANAGED_COUNT)
+        local const offsets address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_OFFSETS)
+        local const kinds address = load_address(descriptor, SARLIN_DESCRIPTOR_MANAGED_KINDS)
+        local var index int64 = 0
+        while index < count {
+            local const kind uint8 = load_uint8(kinds, index)
+            local const place address = address_add(payload, load_int64(offsets, index * 8))
+            if kind == SARLIN_KIND_STRING {
+                sarlin_string_retain(load_address(place, 0))
+            } else if kind == SARLIN_KIND_OBJECT {
+                local const held address = load_address(place, 0)
+                if held != null {
+                    local const inner address = sarlin_object_copy_bytes(held)
+                    store_address(place, 0, inner)
+                    store_address(inner, SARLIN_OBJECT_REFERENCES, waiting)
+                    waiting = inner
+                }
+            } else if kind == SARLIN_KIND_C_STORAGE {
+                sarlin_c_copy_storage(copy, place, load_int64(descriptor, SARLIN_DESCRIPTOR_PAYLOAD_SIZE))
+            } else {
+                sarlin_object_unfinished = waiting
+                sarlin_object_copying = 1
+                sarlin_managed_copy(kind, place)
+                sarlin_object_copying = 0
+                waiting = sarlin_object_unfinished
+            }
+            index = index + 1
+        }
+        copy = waiting
+        if copy != null {
+            waiting = load_address(copy, SARLIN_OBJECT_REFERENCES)
+            store_uint64(copy, SARLIN_OBJECT_REFERENCES, 1)
+        }
+    }
+    return result
 }
 
 func sarlin_object_retain(object address) {
