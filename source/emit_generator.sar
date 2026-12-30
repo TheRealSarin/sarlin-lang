@@ -49,6 +49,8 @@ class Generator {
     var managed_types int32[] = []
     var function_prefix string = ""
     var next_string int64 = 0
+    ## The constants with the names of members, for the messages about null.
+    var member_names dictionary[string, string] = []
     var next_type_descriptor int64 = 0
     var pending_operands string[] = []
     var pending_types int32[] = []
@@ -132,7 +134,8 @@ class Generator {
     }
 
     func release_operand(operand string, value_type int32) {
-        if is_component(value_type) or borrowed_operands.contains(operand) {
+        # A constant text is never freed.
+        if is_component(value_type) or operand.starts_with("@") or borrowed_operands.contains(operand) {
             return
         }
         local const symbol string = NATIVE.release_symbol(value_type)
@@ -142,7 +145,7 @@ class Generator {
     }
 
     func retain_operand(operand string, value_type int32) {
-        if is_component(value_type) {
+        if is_component(value_type) or operand.starts_with("@") {
             return
         }
         local const symbol string = retain_symbol(value_type)
@@ -274,9 +277,12 @@ class Generator {
         if is_component(value_type) {
             return
         }
-        local const id string = function_prefix + "." + next_string
-        next_string = next_string + 1
-        literal_definitions.add("@.member." + id + " = private constant [" + (member.length + 1) + " x i8] c\"" + escape_bytes(member.to_bytes()) + "\\00\"\n")
+        if not member_names.contains(member) {
+            member_names[member] = function_prefix + "." + next_string
+            next_string = next_string + 1
+            literal_definitions.add("@.member." + member_names[member] + " = private constant [" + (member.length + 1) + " x i8] c\"" + escape_bytes(member.to_bytes()) + "\\00\"\n")
+        }
+        local const id string = member_names[member]
         local const is_null string = temporary()
         local const failed string = label("null.failed")
         local const passed string = label("null.passed")
