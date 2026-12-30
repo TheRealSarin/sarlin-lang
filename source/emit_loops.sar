@@ -107,46 +107,89 @@ func emit_for(g Generator, parser Parser, parts int32[]) {
     local const position_address string = g.temporary()
     g.allocate("  " + position_address + " = alloca i64\n")
     g.put("  store i64 0, ptr " + position_address + "\n")
+    local var guard string = array.operand
+    if fixed {
+        guard = ""
+    }
+    local const loop ElementLoop = ElementLoop.new(array: array.operand element_type: element_type length: length guard: guard position_address: position_address end_label: g.label("for.end") value_name: value_name position_name: position_name body: body)
+    if position_name >= 0 {
+        local const found RangeIndexes = range_indexes(g, parser, parser.token_text(parser.first_tokens[position_name]), body)
+        if not found.nodes.is_empty() {
+            # The loop is emitted twice, as in emit_range_for.
+            local const other_label string = g.label("for.checked")
+            local const steady string = array_length(g, array.operand)
+            local const last string = g.temporary()
+            g.put("  " + last + " = sub nsw i64 " + steady + ", 1\n")
+            local const proven int32[] = prove_range_indexes(g, parser, found, "0", last, other_label)
+            for node in proven {
+                g.known_indexes[node] = true
+            }
+            loop.length = steady
+            emit_element_loop(g, parser, loop)
+            loop.length = length
+            g.known_indexes = []
+            g.put(other_label + ":\n")
+        }
+    }
+    emit_element_loop(g, parser, loop)
+    g.put(loop.end_label + ":\n")
+    if not fixed {
+        g.put("  call void @sarlin_array_end_iteration(ptr " + array.operand + ")\n")
+    }
+    g.release_value(array)
+}
+
+## A loop through the elements of an array. The length is "" when the body may change
+## it, and the guard is the array to stop guarding when a function returns, or "".
+class ElementLoop {
+    var array string = ""
+    var element_type int32 = NO_NATIVE
+    var length string = ""
+    var guard string = ""
+    var position_address string = ""
+    var end_label string = ""
+    var value_name int32 = -1
+    var position_name int32 = -1
+    var body int32 = -1
+}
+
+func emit_element_loop(g Generator, parser Parser, loop ElementLoop) {
     local const condition_label string = g.label("for.condition")
     local const body_label string = g.label("for.body")
     local const increment_label string = g.label("for.increment")
-    local const end_label string = g.label("for.end")
     g.put("  br label %" + condition_label + "\n" + condition_label + ":\n")
     local const position string = g.temporary()
-    g.put("  " + position + " = load i64, ptr " + position_address + "\n")
-    if not fixed {
+    g.put("  " + position + " = load i64, ptr " + loop.position_address + "\n")
+    local var length string = loop.length
+    if length.length == 0 {
         length = g.temporary()
-        g.put("  " + length + " = call i64 @sarlin_array_length(ptr " + array.operand + ")\n")
+        g.put("  " + length + " = call i64 @sarlin_array_length(ptr " + loop.array + ")\n")
     }
     local const condition string = g.temporary()
-    g.put("  " + condition + " = icmp ult i64 " + position + ", " + length + "\n  br i1 " + condition + ", label %" + body_label + ", label %" + end_label + "\n")
+    g.put("  " + condition + " = icmp ult i64 " + position + ", " + length + "\n  br i1 " + condition + ", label %" + body_label + ", label %" + loop.end_label + "\n")
     g.put(body_label + ":\n")
     local const outer OuterScope = enter_scope(g)
-    local const address string = g.element_address(array.operand, position, element_type, false)
+    local const address string = g.element_address(loop.array, position, loop.element_type, false)
     local const element_value string = g.temporary()
-    local const llvm string = NATIVE.llvm(element_type)
+    local const llvm string = NATIVE.llvm(loop.element_type)
     g.put("  " + element_value + " = load " + llvm + ", ptr " + address + "\n")
-    local const kept bool = BACKEND.borrows.contains(node_span(parser, value_name))
+    local const kept bool = BACKEND.borrows.contains(node_span(parser, loop.value_name))
     if not kept {
-        g.retain_operand(element_value, element_type)
+        g.retain_operand(element_value, loop.element_type)
     }
     local const value_address string = g.temporary()
     g.allocate("  " + value_address + " = alloca " + llvm + "\n")
     g.put("  store " + llvm + " " + element_value + ", ptr " + value_address + "\n")
-    g.set_local(parser.token_text(parser.first_tokens[value_name]), value_address, element_type)
-    if NATIVE.is_managed(element_type) and not kept {
-        g.add_managed_local(value_address, element_type)
+    g.set_local(parser.token_text(parser.first_tokens[loop.value_name]), value_address, loop.element_type)
+    if NATIVE.is_managed(loop.element_type) and not kept {
+        g.add_managed_local(value_address, loop.element_type)
     }
-    if position_name >= 0 {
-        g.set_local(parser.token_text(parser.first_tokens[position_name]), position_address, NATIVE.from_name("int64"))
+    if loop.position_name >= 0 {
+        g.set_local(parser.token_text(parser.first_tokens[loop.position_name]), loop.position_address, NATIVE.from_name("int64"))
     }
-    local var guard string = ""
-    if not fixed {
-        guard = array.operand
-    }
-    push_loop(g, increment_label, end_label, outer.managed_count, guard, false)
+    push_loop(g, increment_label, loop.end_label, outer.managed_count, loop.guard, false)
     g.terminated = false
-    emit_statements(g, parser, body)
+    emit_statements(g, parser, loop.body)
     pop_loop(g)
     if not g.terminated {
         g.cleanup_from(outer.managed_count)
@@ -154,12 +197,7 @@ func emit_for(g Generator, parser Parser, parts int32[]) {
     }
     g.put(increment_label + ":\n")
     local const following string = g.temporary()
-    g.put("  " + following + " = add i64 " + position + ", 1\n  store i64 " + following + ", ptr " + position_address + "\n  br label %" + condition_label + "\n")
-    g.put(end_label + ":\n")
-    if not fixed {
-        g.put("  call void @sarlin_array_end_iteration(ptr " + array.operand + ")\n")
-    }
-    g.release_value(array)
+    g.put("  " + following + " = add i64 " + position + ", 1\n  store i64 " + following + ", ptr " + loop.position_address + "\n  br label %" + condition_label + "\n")
     leave_scope(g, outer)
 }
 

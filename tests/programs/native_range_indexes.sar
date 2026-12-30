@@ -44,6 +44,20 @@ func brighten(image Image, last int64) {
     }
 }
 
+func differences(values int64[], result int64[]) {
+    for value, i in values {
+        if i > 0 {
+            result[i] = value - values[i - 1]
+        }
+    }
+}
+
+func copy_names(names string[], lengths int64[]) {
+    for name, i in names {
+        lengths[i] = name.length
+    }
+}
+
 func main() {
     local var values float32[] = [1.0, 2.0, 3.0]
     scale(values, 2.0)
@@ -75,5 +89,10 @@ func main() {
         grown[i] = grown[i] + grown[-1]
     }
     print(grown)
+    differences(grown, sums)
+    print(sums)
+    copy_names(["one", "three", "five"], sums)
+    print(sums)
+    copy_names([], sums)
     brighten(image, 6)
 }
