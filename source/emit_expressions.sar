@@ -662,7 +662,8 @@ func is_number_literal(parser Parser, expression int32) bool {
     }
     if is_arithmetic_kind(kind) {
         local const parts int32[] = parser.children(expression)
-        return is_number_literal(parser, parts[0]) and is_number_literal(parser, parts[1])
+        # The right one first: in a long chain the left one holds all the others.
+        return is_number_literal(parser, parts[1]) and is_number_literal(parser, parts[0])
     }
     return false
 }

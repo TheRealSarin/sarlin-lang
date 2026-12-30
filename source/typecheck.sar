@@ -32,6 +32,9 @@ class TypeCheck {
     ## The type each expression has by itself, before it is converted to the one its place
     ## asks for.
     var own_types int32[] = []
+    ## Whether each '+' joins text: 0 when nothing asked yet, 1 for no and 2 for yes. Each
+    ## '+' of a long expression asks for those of all the ones inside it.
+    var text_joins uint8[] = []
 
     ## Top-level items by kind, in source order.
     var class_nodes int32[] = []
@@ -65,6 +68,7 @@ class TypeCheck {
         while node < parser.node_count {
             expression_types.add(NO_TYPE)
             own_types.add(NO_TYPE)
+            text_joins.add(0)
             node = node + 1
         }
         for item in parser.children(parser.root) {
@@ -2388,8 +2392,14 @@ class TypeCheck {
             return functions.contains(name) and TYPES.return_types[functions[name]] == TYPE_STRING
         }
         if kind == NODE_ADD {
-            local const parts int32[] = parser.children(expression)
-            return expression_is_string(parser, parts[0], locals, visible) or expression_is_string(parser, parts[1], locals, visible)
+            if text_joins[expression] == 0 {
+                local const parts int32[] = parser.children(expression)
+                text_joins[expression] = 1
+                if expression_is_string(parser, parts[0], locals, visible) or expression_is_string(parser, parts[1], locals, visible) {
+                    text_joins[expression] = 2
+                }
+            }
+            return text_joins[expression] == 2
         }
         return false
     }
@@ -2534,7 +2544,8 @@ func is_numeric_literal(parser Parser, expression int32) bool {
     }
     if kind >= NODE_ADD and kind <= NODE_MODULO {
         local const parts int32[] = parser.children(expression)
-        return is_numeric_literal(parser, parts[0]) and is_numeric_literal(parser, parts[1])
+        # The right one first: in a long chain the left one holds all the others.
+        return is_numeric_literal(parser, parts[1]) and is_numeric_literal(parser, parts[0])
     }
     return false
 }
