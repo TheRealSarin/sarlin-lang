@@ -142,6 +142,62 @@ inline func sarlin_dictionary_settle(dictionary address) {
     }
 }
 
+## Up to this many keys, the keys, their hashes, the values and the buckets share one block,
+## which starts with the keys: a small dictionary then costs two allocations instead of
+## five. In a large one each part has its own, which can often grow where it is.
+const SARLIN_DICTIONARY_BLOCK_KEYS uint64 = 1024
+
+## Gives a dictionary room for a number of keys, larger than it had, and moves its entries
+## there. The buckets are left to be filled.
+func sarlin_dictionary_make_room(dictionary address, capacity uint64) {
+    local const width uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
+    local const old_capacity uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY)
+    local const old_keys address = load_address(dictionary, SARLIN_DICTIONARY_KEYS)
+    local var bucket_capacity uint64 = 8
+    while bucket_capacity < capacity * 2 {
+        bucket_capacity = bucket_capacity * 2
+    }
+    local var keys address = null
+    local var hashes address = null
+    local var values address = null
+    local var buckets address = null
+    if old_capacity > SARLIN_DICTIONARY_BLOCK_KEYS {
+        # The buckets are all filled again, so the old ones need not be copied.
+        free(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS))
+        keys = sarlin_reallocate(old_keys, capacity * 8)
+        hashes = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_HASHES), capacity * 8)
+        values = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_VALUES), capacity * width)
+        buckets = sarlin_allocate(bucket_capacity * 8)
+    } else {
+        if capacity > SARLIN_DICTIONARY_BLOCK_KEYS {
+            keys = sarlin_allocate(capacity * 8)
+            hashes = sarlin_allocate(capacity * 8)
+            values = sarlin_allocate(capacity * width)
+            buckets = sarlin_allocate(bucket_capacity * 8)
+        } else {
+            # Whole words, so the buckets after narrow values stay aligned.
+            local const value_bytes uint64 = shift_left(shift_right(capacity * width + 7, 3), 3)
+            keys = sarlin_allocate(capacity * 16 + value_bytes + bucket_capacity * 8)
+            hashes = address_add(keys, capacity * 8)
+            values = address_add(hashes, capacity * 8)
+            buckets = address_add(values, value_bytes)
+        }
+        if old_keys != null {
+            local const used uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_USED)
+            memory_copy(keys, old_keys, used * 8)
+            memory_copy(hashes, load_address(dictionary, SARLIN_DICTIONARY_HASHES), used * 8)
+            memory_copy(values, load_address(dictionary, SARLIN_DICTIONARY_VALUES), used * width)
+            free(old_keys)
+        }
+    }
+    store_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY, capacity)
+    store_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY, bucket_capacity)
+    store_address(dictionary, SARLIN_DICTIONARY_KEYS, keys)
+    store_address(dictionary, SARLIN_DICTIONARY_HASHES, hashes)
+    store_address(dictionary, SARLIN_DICTIONARY_VALUES, values)
+    store_address(dictionary, SARLIN_DICTIONARY_BUCKETS, buckets)
+}
+
 func sarlin_dictionary_new(length uint64, key_size uint64, key_kind uint8, value_size uint64, value_kind uint8, fixed uint8) address {
     local const dictionary address = sarlin_allocate(SARLIN_DICTIONARY_SIZE)
     store_uint64(dictionary, SARLIN_DICTIONARY_REFERENCES, 1)
@@ -153,34 +209,22 @@ func sarlin_dictionary_new(length uint64, key_size uint64, key_kind uint8, value
     store_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND, value_kind)
     store_uint8(dictionary, SARLIN_DICTIONARY_FIXED, fixed)
     store_uint32(dictionary, SARLIN_DICTIONARY_ITERATIONS, 0)
-    local var capacity uint64 = 0
-    local var bucket_capacity uint64 = 0
-    local var buckets address = null
-    local var keys address = null
-    local var hashes address = null
-    local var values address = null
     # An empty dictionary gets its storage when its first key is added, so the many
     # dictionaries a program creates and never fills cost one allocation.
+    store_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY, 0)
+    store_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY, 0)
+    store_address(dictionary, SARLIN_DICTIONARY_KEYS, null)
+    store_address(dictionary, SARLIN_DICTIONARY_HASHES, null)
+    store_address(dictionary, SARLIN_DICTIONARY_VALUES, null)
+    store_address(dictionary, SARLIN_DICTIONARY_BUCKETS, null)
     if length != 0 {
-        capacity = length
+        local var capacity uint64 = length
         if capacity < 4 {
             capacity = 4
         }
-        bucket_capacity = 8
-        while bucket_capacity < capacity * 2 {
-            bucket_capacity = bucket_capacity * 2
-        }
-        buckets = sarlin_allocate_zeroed(bucket_capacity, 8)
-        keys = sarlin_allocate_zeroed(capacity, 8)
-        hashes = sarlin_allocate_zeroed(capacity, 8)
-        values = sarlin_allocate_zeroed(capacity, value_size)
+        sarlin_dictionary_make_room(dictionary, capacity)
+        memory_fill(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS), 0, load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY) * 8)
     }
-    store_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY, capacity)
-    store_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY, bucket_capacity)
-    store_address(dictionary, SARLIN_DICTIONARY_BUCKETS, buckets)
-    store_address(dictionary, SARLIN_DICTIONARY_KEYS, keys)
-    store_address(dictionary, SARLIN_DICTIONARY_HASHES, hashes)
-    store_address(dictionary, SARLIN_DICTIONARY_VALUES, values)
     return dictionary
 }
 
@@ -264,25 +308,7 @@ cold func sarlin_dictionary_grow(dictionary address) {
     if capacity == 0 {
         capacity = 4
     }
-    local var bucket_capacity uint64 = load_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY)
-    if bucket_capacity == 0 {
-        bucket_capacity = 8
-    }
-    while bucket_capacity < capacity * 2 {
-        bucket_capacity = bucket_capacity * 2
-    }
-    local const keys address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_KEYS), capacity * 8)
-    local const hashes address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_HASHES), capacity * 8)
-    local const values address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_VALUES), capacity * load_uint64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE))
-    # The buckets are all filled again, so the old ones need not be copied.
-    free(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS))
-    local const buckets address = sarlin_allocate(bucket_capacity * 8)
-    store_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY, capacity)
-    store_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY, bucket_capacity)
-    store_address(dictionary, SARLIN_DICTIONARY_KEYS, keys)
-    store_address(dictionary, SARLIN_DICTIONARY_HASHES, hashes)
-    store_address(dictionary, SARLIN_DICTIONARY_VALUES, values)
-    store_address(dictionary, SARLIN_DICTIONARY_BUCKETS, buckets)
+    sarlin_dictionary_make_room(dictionary, capacity)
     sarlin_dictionary_rebuild_buckets(dictionary)
 }
 
@@ -408,10 +434,12 @@ func sarlin_dictionary_release_entries(dictionary address) {
 
 func sarlin_dictionary_destroy(dictionary address) {
     sarlin_dictionary_release_entries(dictionary)
-    free(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS))
     free(load_address(dictionary, SARLIN_DICTIONARY_KEYS))
-    free(load_address(dictionary, SARLIN_DICTIONARY_HASHES))
-    free(load_address(dictionary, SARLIN_DICTIONARY_VALUES))
+    if load_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY) > SARLIN_DICTIONARY_BLOCK_KEYS {
+        free(load_address(dictionary, SARLIN_DICTIONARY_HASHES))
+        free(load_address(dictionary, SARLIN_DICTIONARY_VALUES))
+        free(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS))
+    }
     free(dictionary)
 }
 

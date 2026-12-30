@@ -1,0 +1,42 @@
+#### Dictionaries of many sizes keep their entries while they grow, lose keys, are copied
+#### and are cleared.
+
+func check(count int64) {
+    local var numbers dictionary[int64, uint8] = []
+    local var words dictionary[string, string] = []
+    for i in 1 to count {
+        numbers[i] = i % 200
+        words["w" + i] = "v" + i
+    }
+    for i in 1 to count {
+        if i % 3 == 0 {
+            numbers.remove(i)
+            words.remove("w" + i)
+        }
+    }
+    for i in 1 to count {
+        numbers[i + count] = i % 100
+    }
+    local const copy dictionary[int64, uint8] = numbers.duplicate()
+    local const word_copy dictionary[string, string] = words.duplicate()
+    local var sum int64 = 0
+    for value, key in copy {
+        sum = sum + value * key
+    }
+    for value, key in word_copy {
+        if value == "v" + key.replace("w", "") {
+            sum = sum + 1
+        }
+    }
+    print("" + count + " " + copy.length + " " + word_copy.length + " " + sum + " " + (copy == numbers))
+    words.clear()
+    words["again"] = "x"
+    print(words.length)
+}
+
+func main() {
+    local const counts int64[] = [3, 4, 5, 511, 512, 513, 1023, 1024, 1025, 2048, 2049, 30000]
+    for count in counts {
+        check(count)
+    }
+}
