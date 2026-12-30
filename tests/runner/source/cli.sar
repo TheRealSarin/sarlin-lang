@@ -2,7 +2,7 @@
 #### the scenarios around C code that need more than one build.
 
 func cli_tests() string[] {
-    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "invalid_utf8_bytes_are_reported_in_sources_and_project_files", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
+    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "invalid_utf8_bytes_are_reported_in_sources_and_project_files", "c_headers_come_from_the_folder_of_the_program", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
 }
 
 func run_cli_test(setting Setting, name string, results Results) {
@@ -22,6 +22,8 @@ func run_cli_test(setting Setting, name string, results Results) {
         invalid_utf8(setting, workspace, results)
     } else if name == "invalid_utf8_bytes_are_reported_in_sources_and_project_files" {
         invalid_utf8_sources(setting, workspace, results)
+    } else if name == "c_headers_come_from_the_folder_of_the_program" {
+        header_folders(setting, workspace, results)
     } else if name == "projects_include_header_folders_and_link_native_files" {
         linked_project(setting, workspace, results)
     } else if name == "packages_build_native_sources_once_and_rebuild_when_headers_change" {
@@ -168,6 +170,18 @@ func invalid_utf8_sources(setting Setting, workspace Workspace, results Results)
     local const project Output = compile(setting, workspace, ["check", "project"])
     results.expect(project.code == 1, "a project file with broken bytes must not pass")
     results.holds(project.err, "sarlin.project line 2: the text is not valid UTF-8; save the file as UTF-8")
+}
+
+## The current folder may have a header of the same name. It must not be the one read.
+func header_folders(setting Setting, workspace Workspace, results Results) {
+    ensure_folder(workspace.folder("own/parts"))
+    ensure_folder(workspace.folder("parts"))
+    write_file(workspace.folder("own/parts/size.h"), "typedef struct { int width; } Size;\nstatic inline int answer(void) { return 1; }\n")
+    write_file(workspace.folder("parts/size.h"), "typedef struct { int height; int width; } Size;\nstatic inline float answer(void) { return 2; }\n")
+    write_file(workspace.folder("own/main.sar"), "external C \"parts/size.h\"\n\nfunc main() {\n    local const size Size = Size.new(width: 4)\n    print(size.width)\n    print(answer())\n}\n")
+    local const ran Output = compile(setting, workspace, ["run", "own/main.sar"])
+    results.expect(ran.code == 0, ran.err)
+    results.expect(ran.out.ends_with("4\n1\n"), ran.out)
 }
 
 func write_broken(path string, text string) {

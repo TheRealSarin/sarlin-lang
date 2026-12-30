@@ -46,7 +46,9 @@ func header_includes(headers string[]) string {
     return text.build()
 }
 
-## Runs clang on C source with the arguments, giving it the source on its input.
+## Runs clang on C source with the arguments. The source is a file and not clang's input,
+## for which clang would look for the headers in the current folder first. The code made
+## for them is compiled from a file, and could find another header of the same name.
 func run_clang_with(arguments string, source string, include_directories string[]) ClangRun {
     local const identity string = "" + system.process_id()
     local const folder string = directory.temporary()
@@ -59,7 +61,7 @@ func run_clang_with(arguments string, source string, include_directories string[
     for folder_name in include_directories {
         command.add(" -I " + shell_quoted(folder_name))
     }
-    command.add(" - < " + shell_quoted(input) + " > " + shell_quoted(output) + " 2> " + shell_quoted(errors))
+    command.add(" " + shell_quoted(input) + " > " + shell_quoted(output) + " 2> " + shell_quoted(errors))
     local var clang_run ClangRun = ClangRun.new()
     clang_run.status = system.run(command.build())
     if file.exists(output) {
