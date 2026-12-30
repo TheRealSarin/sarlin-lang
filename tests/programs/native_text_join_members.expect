@@ -1,0 +1,15 @@
+test: program_native_text_join_members
+build: ok
+exit: 0
+stdout:
+|labellabel
+|textlabely
+|valuetext
+|LABELlabel
+|label12.5
+|3label
+|label2
+|10
+|true
+|textlabel
+|labellabel

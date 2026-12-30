@@ -1,0 +1,31 @@
+#### Fields, elements and results of class functions are joined with '+' where nothing else
+#### says that the expression is text.
+
+class Label {
+    var name string = "label"
+    var list string[] = ["x", "y"]
+    var names dictionary[string, string] = ["k": "value"]
+
+    func text() string {
+        return "text"
+    }
+
+    func own() {
+        print(text() + name)
+        print(name + name)
+    }
+}
+
+func main() {
+    local const label Label = Label.new()
+    print(label.name + label.name)
+    print(label.text() + label.name + label.list[1])
+    print(label.names["k"] + label.text())
+    print(label.name.to_upper() + label.name.trim())
+    print(label.name + 1 + 2.5)
+    print(1 + 2 + label.name)
+    print(label.name + label.list.length)
+    print((label.name + label.name).length)
+    print(label.name + label.name == "labellabel")
+    label.own()
+}

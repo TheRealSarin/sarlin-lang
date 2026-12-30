@@ -2235,6 +2235,12 @@ class TypeCheck {
         if not right_literal {
             right = check_operand(parser, parts[1], context, locals, visible)
         }
+        # Fields, elements and results of class functions are only known to be text here.
+        if parser.kinds[binary] == NODE_ADD and (left == TYPE_STRING or right == TYPE_STRING) {
+            check_joined_part(parser, parts[0], left, left_literal, locals, visible)
+            check_joined_part(parser, parts[1], right, right_literal, locals, visible)
+            return TYPE_STRING
+        }
         local const natural int32 = TYPES.operand_type(left, right)
         local var operation int32 = NO_TYPE
         if natural != NO_TYPE {
@@ -2271,6 +2277,16 @@ class TypeCheck {
             return NO_TYPE
         }
         return result
+    }
+
+    ## Checks that a part joined to text can be text. A part that is not a number written in
+    ## the source was checked already, and found is its type, or NO_TYPE after an error.
+    func check_joined_part(parser Parser, part int32, found int32, literal bool, locals dictionary[string, int32], visible dictionary[string, int32]) {
+        if literal {
+            check_expression(parser, part, TYPE_STRING, locals, visible)
+        } else if found != NO_TYPE {
+            expect_type(parser, found, TYPE_STRING, part)
+        }
     }
 
     func check_operand(parser Parser, operand int32, context int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
