@@ -1,0 +1,106 @@
+#### An object stays while a function of one of its components runs, or while a value for
+#### a field of one is worked out, even when that takes it out of every place it was in.
+
+define Inner {
+    var deep string = "d"
+    var list string[] = []
+
+    func go() string {
+        replace()
+        deep = deep + "x"
+        list.add(deep)
+        return deep + list.length
+    }
+}
+
+define Part [Inner] {
+    var word string = "w"
+    var items string[] = []
+
+    func run_it(text string) string {
+        replace()
+        word = word + text
+        items.add(word)
+        return word + items.length
+    }
+}
+
+class Whole [Part] {
+    var size int64 = 2
+
+    func through() string {
+        return part.run_it("t") + size
+    }
+}
+
+class Holder {
+    var whole Whole = null
+
+    func inside() string {
+        return whole.part.run_it("i")
+    }
+}
+
+var whole Whole = Whole.new()
+var all Whole[] = []
+var named dictionary[string, Whole] = []
+var holder Holder = Holder.new()
+
+func replace() {
+    whole = Whole.new()
+    all = [Whole.new()]
+    named = ["k": Whole.new()]
+    holder.whole = Whole.new()
+}
+
+func text() string {
+    replace()
+    return "z" + all.length
+}
+
+func use(value Whole) string {
+    return value.part.run_it("u")
+}
+
+func fill() {
+    replace()
+    whole.part.word = "W" + all.length
+    whole.part.inner.deep = "D" + all.length
+    all[0].part.word = "A" + all.length
+    named["k"].part.word = "N" + all.length
+    holder.whole.part.word = "H" + all.length
+}
+
+func main() {
+    fill()
+    print(whole.part.run_it("a"))
+    fill()
+    print(whole.part.inner.go())
+    fill()
+    print(all[0].part.run_it("a"))
+    fill()
+    print(named["k"].part.run_it("a"))
+    fill()
+    print(holder.whole.part.inner.go())
+    fill()
+    print(holder.inside())
+    fill()
+    print(whole.part.run_it(whole.part.run_it("n")) + whole.part.run_it("m"))
+    fill()
+    whole.part.word = text()
+    fill()
+    whole.part.inner.list = [text()]
+    fill()
+    whole.part.word = whole.part.word + text()
+    fill()
+    all[whole.part.run_it("a").length - 4].part.word = text()
+    print(whole.part.word)
+    fill()
+    while whole.part.run_it("a").length < 3 {
+        print("again")
+    }
+    for w in all {
+        w.part.word = text()
+        print(w.part.word)
+    }
+}

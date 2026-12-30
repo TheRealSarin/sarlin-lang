@@ -103,7 +103,9 @@ func member_value(g Generator, parser Parser, expression int32) Value {
         }
     }
     local var array Value = Value.new()
-    local var borrowed bool = not expression_calls(parser, object_node) and borrowed_place(g, parser, object_node, array)
+    # No function can replace what a local variable holds.
+    local const steady bool = not g.holds_owners or (parser.kinds[object_node] == NODE_IDENTIFIER and g.local_addresses.contains(parser.token_text(parser.first_tokens[object_node])))
+    local var borrowed bool = steady and not expression_calls(parser, object_node) and borrowed_place(g, parser, object_node, array)
     if not borrowed {
         array = emit_expression(g, parser, object_node, NO_NATIVE)
     }
@@ -178,6 +180,17 @@ func member_value(g Generator, parser Parser, expression int32) Value {
     g.put("  " + result + " = call i64 @" + function + "(ptr " + array.operand + ")\n")
     g.release_value(array)
     return Value.new(operand: result value_type: NATIVE.from_name("int64"))
+}
+
+## An object functions of the program run on or before it is written to. When it is a
+## component, the object it is a part of stays until the statement ends.
+func held_object(g Generator, parser Parser, expression int32) Value {
+    local const before bool = g.holds_owners
+    local const known int32 = known_type(g, parser, expression)
+    g.holds_owners = known != NO_NATIVE and g.is_component(known)
+    local const object Value = emit_expression(g, parser, expression, NO_NATIVE)
+    g.holds_owners = before
+    return object
 }
 
 func index_value(g Generator, parser Parser, expression int32) Value {
@@ -373,6 +386,15 @@ func borrowed_array(g Generator, parser Parser, expression int32, found Value) b
     return false
 }
 
+func end_held_target(g Generator, held bool) {
+    if held {
+        g.expression_depth = g.expression_depth - 1
+        if g.expression_depth == 0 {
+            g.flush_pending_releases()
+        }
+    }
+}
+
 func emit_member_assignment(g Generator, parser Parser, target int32, value_node int32) {
     if try_dictionary_add_assignment(g, parser, target, value_node) {
         return
@@ -381,8 +403,13 @@ func emit_member_assignment(g Generator, parser Parser, target int32, value_node
         local const object_node int32 = parser.child_at(target, 0)
         local const member string = parser.name_of(target)
         local var object Value = Value.new()
-        local var borrowed bool = not expression_calls(parser, object_node) and not expression_calls(parser, value_node) and borrowed_place(g, parser, object_node, object)
-        if not borrowed {
+        local const calls bool = expression_calls(parser, value_node)
+        local var borrowed bool = not expression_calls(parser, object_node) and not calls and borrowed_place(g, parser, object_node, object)
+        if calls {
+            # What is held for the target is released after the value is stored.
+            g.expression_depth = g.expression_depth + 1
+            object = held_object(g, parser, object_node)
+        } else if not borrowed {
             object = emit_expression(g, parser, object_node, NO_NATIVE)
         }
         if NATIVE.is_object(object.value_type) {
@@ -399,6 +426,7 @@ func emit_member_assignment(g Generator, parser Parser, target int32, value_node
                 g.put("  call void @" + setter_symbol(owner, member) + "(ptr " + object.operand + ", " + NATIVE.llvm(value_type) + " " + value.operand + ")\n")
                 g.release_value(value)
                 g.release_value(object)
+                end_held_target(g, calls)
                 return
             }
             local const value Value = emit_expression(g, parser, value_node, value_type)
@@ -410,9 +438,11 @@ func emit_member_assignment(g Generator, parser Parser, target int32, value_node
             }
             g.store(value, address)
             g.release_value(object)
+            end_held_target(g, calls)
             return
         }
         g.release_value(object)
+        end_held_target(g, calls)
     }
     if parser.kinds[target] != NODE_INDEX {
         BACKEND.fail("internal compiler error: an unsupported assignment target reached LLVM code generation")

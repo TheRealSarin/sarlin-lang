@@ -1,0 +1,13 @@
+test: program_object_replaced_during_call_valid
+build: ok
+exit: 0
+stdout:
+|W1a1
+|D1x1
+|A1a1
+|N1a1
+|dx1
+|H1i1
+|W1nW1n12wm1
+|w
+|z1
