@@ -274,7 +274,9 @@ cold func sarlin_dictionary_grow(dictionary address) {
     local const keys address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_KEYS), capacity * 8)
     local const hashes address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_HASHES), capacity * 8)
     local const values address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_VALUES), capacity * load_uint64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE))
-    local const buckets address = sarlin_reallocate(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS), bucket_capacity * 8)
+    # The buckets are all filled again, so the old ones need not be copied.
+    free(load_address(dictionary, SARLIN_DICTIONARY_BUCKETS))
+    local const buckets address = sarlin_allocate(bucket_capacity * 8)
     store_uint64(dictionary, SARLIN_DICTIONARY_CAPACITY, capacity)
     store_uint64(dictionary, SARLIN_DICTIONARY_BUCKET_CAPACITY, bucket_capacity)
     store_address(dictionary, SARLIN_DICTIONARY_KEYS, keys)
