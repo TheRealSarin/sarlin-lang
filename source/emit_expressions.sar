@@ -598,7 +598,7 @@ func is_number_literal(parser Parser, expression int32) bool {
         return true
     }
     if kind == NODE_NEGATE {
-        return is_number_literal(parser, parser.children(expression)[0])
+        return is_number_literal(parser, parser.child_at(expression, 0))
     }
     if is_arithmetic_kind(kind) {
         local const parts int32[] = parser.children(expression)
@@ -693,7 +693,7 @@ func operand_numeric_type(g Generator, parser Parser, expression int32) int32 {
 func natural_numeric_type(g Generator, parser Parser, expression int32) int32 {
     local const kind uint8 = parser.kinds[expression]
     if kind == NODE_NEGATE {
-        return natural_numeric_type(g, parser, parser.children(expression)[0])
+        return natural_numeric_type(g, parser, parser.child_at(expression, 0))
     }
     if is_arithmetic_kind(kind) {
         local const parts int32[] = parser.children(expression)
@@ -896,9 +896,9 @@ func convert_to_string(g Generator, value Value) Value {
 func expression_is_string(g Generator, parser Parser, expression int32) bool {
     local const kind uint8 = parser.kinds[expression]
     if kind == NODE_CALL {
-        local const callee int32 = parser.children(expression)[0]
+        local const callee int32 = parser.child_at(expression, 0)
         if parser.kinds[callee] == NODE_MEMBER and parser.name_of(callee) == "parse" {
-            local const object int32 = parser.children(callee)[0]
+            local const object int32 = parser.child_at(callee, 0)
             if parser.kinds[object] == NODE_IDENTIFIER and parser.token_text(parser.first_tokens[object]) == "JSON" {
                 return true
             }
@@ -947,7 +947,7 @@ func known_type(g Generator, parser Parser, expression int32) int32 {
         return NO_NATIVE
     }
     if kind == NODE_CALL {
-        if parser.kinds[parser.children(expression)[0]] != NODE_MEMBER {
+        if parser.kinds[parser.child_at(expression, 0)] != NODE_MEMBER {
             return NO_NATIVE
         }
     } else if kind != NODE_MEMBER and kind != NODE_INDEX {
@@ -959,7 +959,7 @@ func known_type(g Generator, parser Parser, expression int32) int32 {
 func found_type(g Generator, parser Parser, expression int32) int32 {
     local const kind uint8 = parser.kinds[expression]
     if kind == NODE_NEGATE {
-        return known_type(g, parser, parser.children(expression)[0])
+        return known_type(g, parser, parser.child_at(expression, 0))
     }
     if kind == NODE_STRING {
         return NATIVE.from_name("string")
@@ -987,7 +987,7 @@ func found_type(g Generator, parser Parser, expression int32) int32 {
         return NO_NATIVE
     }
     if kind == NODE_MEMBER {
-        local const object int32 = parser.children(expression)[0]
+        local const object int32 = parser.child_at(expression, 0)
         local const member string = parser.name_of(expression)
         if member == "length" {
             local const owner int32 = known_type(g, parser, object)
@@ -1019,7 +1019,7 @@ func found_type(g Generator, parser Parser, expression int32) int32 {
         return known_call_type(g, parser, expression)
     }
     if kind == NODE_INDEX {
-        local const collection int32 = known_type(g, parser, parser.children(expression)[0])
+        local const collection int32 = known_type(g, parser, parser.child_at(expression, 0))
         if collection == NO_NATIVE {
             return NO_NATIVE
         }
@@ -1077,7 +1077,7 @@ func known_call_type(g Generator, parser Parser, call int32) int32 {
     if callee_kind != NODE_MEMBER {
         return NO_NATIVE
     }
-    local const object int32 = parser.children(callee)[0]
+    local const object int32 = parser.child_at(callee, 0)
     local const member string = parser.name_of(callee)
     local var namespace string = ""
     if parser.kinds[object] == NODE_IDENTIFIER {

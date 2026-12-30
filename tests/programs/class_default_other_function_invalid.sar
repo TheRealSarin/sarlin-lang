@@ -1,0 +1,18 @@
+#### The default values of a class cannot call the functions of the class before it.
+
+class A {
+    var n int64 = 1
+
+    func helper() int64 {
+        return n
+    }
+}
+
+class B {
+    var x int64 = helper()
+}
+
+func main() {
+    print(B.new().x)
+    print(A.new().helper())
+}

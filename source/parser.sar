@@ -71,6 +71,26 @@ class Parser {
         return found
     }
 
+    ## The child at a position, as children(node)[position], without gathering the others.
+    func child_at(node int32, position int64) int32 {
+        local const start int32 = node - sizes[node] + 1
+        local var count int64 = 0
+        local var child int32 = node - 1
+        while child >= start {
+            count = count + 1
+            child = child - sizes[child]
+        }
+        if position >= count {
+            return children(node)[position]
+        }
+        child = node - 1
+        while count > position + 1 {
+            child = child - sizes[child]
+            count = count - 1
+        }
+        return child
+    }
+
     ## The first child of a node that has this kind, or -1 when there is none.
     func child_of_kind(node int32, kind uint8) int32 {
         # Walks the children from the last, so the match kept is the first, without

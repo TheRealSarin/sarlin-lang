@@ -1264,7 +1264,7 @@ func definition_line_byte(parser Parser, node int32) int64 {
         return parser.start_byte(node)
     }
     if kind == NODE_CALLABLE {
-        return parser.start_byte(parser.children(node)[0])
+        return parser.start_byte(parser.child_at(node, 0))
     }
     return parser.start_byte(parser.child_of_kind(node, NODE_NAME))
 }
@@ -1275,7 +1275,7 @@ func definition_name(parser Parser, node int32) string {
         return parser.declared_name(node)
     }
     if kind == NODE_CALLABLE {
-        return parser.token_text(parser.first_tokens[parser.children(node)[0]])
+        return parser.token_text(parser.first_tokens[parser.child_at(node, 0)])
     }
     return parser.name_of(node)
 }

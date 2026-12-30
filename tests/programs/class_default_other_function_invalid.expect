@@ -1,0 +1,3 @@
+test: program_class_default_other_function_invalid
+build: fails
+error: 12:19: error: unknown function 'helper'

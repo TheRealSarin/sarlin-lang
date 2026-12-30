@@ -49,7 +49,7 @@ class ThreadCheck {
             classes[parser.name_of(class_node)] = true
         }
         for shortcut in types.callable_nodes {
-            callables[parser.token_text(parser.first_tokens[parser.children(shortcut)[0]])] = true
+            callables[parser.token_text(parser.first_tokens[parser.child_at(shortcut, 0)])] = true
         }
         check_job_placement(parser, types)
         check_thread_code(parser, types)
@@ -207,7 +207,7 @@ class ThreadCheck {
             }
         }
         for shortcut in types.callable_nodes {
-            all_taken.add(parser.token_text(parser.first_tokens[parser.children(shortcut)[1]]))
+            all_taken.add(parser.token_text(parser.first_tokens[parser.child_at(shortcut, 1)]))
         }
         all_taken = sorted_unique_texts(all_taken)
         local var reported_uses dictionary[string, bool] = []
@@ -351,7 +351,7 @@ class ThreadCheck {
                     routine_calls.add("c:" + parser.name_of(composition))
                     for configuration in parser.children(composition) {
                         if parser.kinds[configuration] == NODE_CONFIGURE {
-                            expression_facts(parser, types, parser.children(configuration)[1], "", no_locals)
+                            expression_facts(parser, types, parser.child_at(configuration, 1), "", no_locals)
                         }
                     }
                 }
@@ -458,11 +458,11 @@ class ThreadCheck {
         } else if kind == NODE_CALL {
             call_facts(parser, types, expression, owner, locals)
         } else if kind == NODE_RUN {
-            for argument in types.arguments_of(parser, parser.children(expression)[0]) {
+            for argument in types.arguments_of(parser, parser.child_at(expression, 0)) {
                 expression_facts(parser, types, argument, owner, locals)
             }
         } else if kind == NODE_MEMBER {
-            expression_facts(parser, types, parser.children(expression)[0], owner, locals)
+            expression_facts(parser, types, parser.child_at(expression, 0), owner, locals)
         } else if kind == NODE_DICTIONARY {
             for entry in parser.children(expression) {
                 for part in parser.children(entry) {
@@ -482,7 +482,7 @@ class ThreadCheck {
             expression_facts(parser, types, argument, owner, locals)
         }
         for argument in types.named_arguments_of(parser, call) {
-            expression_facts(parser, types, parser.children(argument)[1], owner, locals)
+            expression_facts(parser, types, parser.child_at(argument, 1), owner, locals)
         }
         local const callee int32 = parts[0]
         local const callee_kind uint8 = parser.kinds[callee]
@@ -643,7 +643,7 @@ func collect_expression_runs(parser Parser, expression int32, targets string[]) 
 }
 
 func add_run_target(parser Parser, call int32, targets string[]) {
-    local const callee int32 = parser.children(call)[0]
+    local const callee int32 = parser.child_at(call, 0)
     if parser.kinds[callee] == NODE_IDENTIFIER {
         add_sorted(targets, parser.token_text(parser.first_tokens[callee]))
     }

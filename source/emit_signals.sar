@@ -122,7 +122,7 @@ func walk_signal_expression(parser Parser, types TypeCheck, expression int32, lo
         walk_call_arguments(parser, types, expression, locals)
         for part in parts {
             if parser.kinds[part] == NODE_NAMED {
-                walk_signal_expression(parser, types, parser.children(part)[1], locals)
+                walk_signal_expression(parser, types, parser.child_at(part, 1), locals)
             }
         }
     } else if kind == NODE_RUN {
@@ -147,7 +147,7 @@ func visit_signal_call(parser Parser, types TypeCheck, parts int32[], locals dic
     if parser.kinds[callee] != NODE_MEMBER or parser.name_of(callee) != "connect" {
         return
     }
-    local const object int32 = parser.children(callee)[0]
+    local const object int32 = parser.child_at(callee, 0)
     if parser.kinds[object] != NODE_IDENTIFIER {
         return
     }

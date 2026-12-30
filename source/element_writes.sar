@@ -60,7 +60,7 @@ class ElementWrites {
                 }
                 for configuration in parser.children(composition) {
                     if parser.kinds[configuration] == NODE_CONFIGURE {
-                        initializers.add(parser.children(configuration)[1])
+                        initializers.add(parser.child_at(configuration, 1))
                     }
                 }
             }
@@ -129,7 +129,7 @@ class ElementWrites {
 
     func collect_callable_names(parser Parser, types TypeCheck, bodies int32[]) {
         for shortcut in types.callable_nodes {
-            callable_names[parser.token_text(parser.first_tokens[parser.children(shortcut)[0]])] = true
+            callable_names[parser.token_text(parser.first_tokens[parser.child_at(shortcut, 0)])] = true
         }
         for global in types.global_nodes {
             declaration_name(parser, global)
@@ -198,7 +198,7 @@ class ElementWrites {
             effects.assigned[parser.token_text(parser.first_tokens[parts[0]])] = true
             expression(parser, parts[1], effects)
         } else if kind == NODE_ASSIGN_MEMBER {
-            if parser.kinds[parts[0]] == NODE_INDEX and replaces_array_element(parser.children(parts[0])[0]) {
+            if parser.kinds[parts[0]] == NODE_INDEX and replaces_array_element(parser.child_at(parts[0], 0)) {
                 effects.writes = true
             }
             expression(parser, parts[0], effects)
@@ -246,7 +246,7 @@ class ElementWrites {
         } else if kind == NODE_RUN {
             effects.writes = true
         } else if kind == NODE_MEMBER {
-            expression(parser, parser.children(expression_node)[0], effects)
+            expression(parser, parser.child_at(expression_node, 0), effects)
         } else if kind == NODE_DICTIONARY {
             for entry in parser.children(expression_node) {
                 for part in parser.children(entry) {
@@ -314,7 +314,7 @@ class ElementWrites {
         local var index int64 = 1
         while index < parts.length {
             if parser.kinds[parts[index]] == NODE_NAMED {
-                expression(parser, parser.children(parts[index])[1], effects)
+                expression(parser, parser.child_at(parts[index], 1), effects)
             } else {
                 expression(parser, parts[index], effects)
             }

@@ -156,7 +156,7 @@ func print_integer(g Generator, value Value) {
 
 func emit_member_call(g Generator, parser Parser, call int32, parts int32[], arguments int32[], expected int32) Value {
     local const callee int32 = parts[0]
-    local const object int32 = parser.children(callee)[0]
+    local const object int32 = parser.child_at(callee, 0)
     local const member string = parser.name_of(callee)
     local var namespace string = ""
     if parser.kinds[object] == NODE_IDENTIFIER {
@@ -183,7 +183,7 @@ func emit_member_call(g Generator, parser Parser, call int32, parts int32[], arg
         local var capacity string = "0"
         local const named int32 = parser.child_of_kind(call, NODE_NAMED)
         if named >= 0 {
-            local const value Value = emit_expression(g, parser, parser.children(named)[1], NATIVE.from_name("int64"))
+            local const value Value = emit_expression(g, parser, parser.child_at(named, 1), NATIVE.from_name("int64"))
             capacity = integer_to_i64(g, value)
         }
         local const result string = g.temporary()
@@ -276,7 +276,7 @@ func constructor_offset(parser Parser, class_name string, path int32) int64 {
     local var node int32 = path
     while parser.kinds[node] == NODE_MEMBER {
         segments.insert(0, parser.name_of(node))
-        node = parser.children(node)[0]
+        node = parser.child_at(node, 0)
     }
     segments.insert(0, parser.token_text(parser.first_tokens[node]))
     local var owner string = class_name

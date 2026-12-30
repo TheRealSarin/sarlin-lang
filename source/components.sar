@@ -186,7 +186,7 @@ class ComponentCheck {
         for composition in compositions {
             for configuration in parser.children(composition) {
                 if parser.kinds[configuration] == NODE_CONFIGURE {
-                    check_expression(parser, parser.children(configuration)[1], no_locals, no_locals, no_methods)
+                    check_expression(parser, parser.child_at(configuration, 1), no_locals, no_locals, no_methods)
                 }
             }
         }
@@ -314,7 +314,7 @@ class ComponentCheck {
         } else if kind == NODE_TOGETHER {
             for run_line in parts {
                 check_call(parser, parser.child_of_kind(run_line, NODE_CALL), locals, outer, methods)
-                local const target int32 = parser.children(run_line)[0]
+                local const target int32 = parser.child_at(run_line, 0)
                 if parser.kinds[target] == NODE_NAME {
                     check_target(parser, target, locals, outer)
                 }
@@ -389,7 +389,7 @@ class ComponentCheck {
         } else if kind == NODE_RUN {
             check_call(parser, parser.child_of_kind(expression, NODE_CALL), locals, outer, methods)
         } else if kind == NODE_MEMBER {
-            check_expression(parser, parser.children(expression)[0], locals, outer, methods)
+            check_expression(parser, parser.child_at(expression, 0), locals, outer, methods)
         } else if kind == NODE_DICTIONARY {
             for entry in parser.children(expression) {
                 for part in parser.children(entry) {
@@ -414,7 +414,7 @@ class ComponentCheck {
                 check_expression(parser, parts[index], locals, outer, methods)
                 arguments = arguments + 1
             } else {
-                check_expression(parser, parser.children(parts[index])[1], locals, outer, methods)
+                check_expression(parser, parser.child_at(parts[index], 1), locals, outer, methods)
             }
             index = index + 1
         }

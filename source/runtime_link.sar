@@ -68,7 +68,18 @@ func need_runtime_names(text string, in_c bool) {
     local const size int64 = bytes.length
     local var index int64 = 0
     while index + 8 < size {
-        if bytes[index] == 115 and bytes[index + 6] == 95 and bytes[index + 1] == 97 and bytes[index + 2] == 114 and bytes[index + 3] == 108 and bytes[index + 4] == 105 and bytes[index + 5] == 110 and index > 0 {
+        # The name's last mark decides first: a byte that is not in "sarlin_" at all
+        # rules out the seven places it would be a part of.
+        local const last uint8 = bytes[index + 6]
+        if last != 95 {
+            if last == 115 or last == 97 or last == 114 or last == 108 or last == 105 or last == 110 {
+                index = index + 1
+            } else {
+                index = index + 7
+            }
+            continue
+        }
+        if bytes[index] == 115 and bytes[index + 1] == 97 and bytes[index + 2] == 114 and bytes[index + 3] == 108 and bytes[index + 4] == 105 and bytes[index + 5] == 110 and index > 0 {
             local const before int64 = bytes[index - 1]
             if (in_c and not is_identifier_continue(before)) or (not in_c and before == 64) {
                 local const name string = symbol_at(bytes, index)

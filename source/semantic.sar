@@ -321,7 +321,7 @@ class SemanticCheck {
         } else if kind == NODE_RUN {
             check_call(parser, parser.child_of_kind(expression, NODE_CALL), locals, visible, in_global_initializer)
         } else if kind == NODE_MEMBER {
-            check_expression(parser, parser.children(expression)[0], locals, visible, in_global_initializer)
+            check_expression(parser, parser.child_at(expression, 0), locals, visible, in_global_initializer)
         } else if kind == NODE_DICTIONARY {
             for entry in parser.children(expression) {
                 for part in parser.children(entry) {
@@ -358,7 +358,7 @@ class SemanticCheck {
                 check_expression(parser, parts[index], locals, visible, in_global_initializer)
                 arguments = arguments + 1
             } else {
-                check_expression(parser, parser.children(parts[index])[1], locals, visible, in_global_initializer)
+                check_expression(parser, parser.child_at(parts[index], 1), locals, visible, in_global_initializer)
             }
             index = index + 1
         }
@@ -453,7 +453,7 @@ func declared_kind(parser Parser, declaration int32) uint8 {
 ## it does not start from a variable.
 func indexed_root(parser Parser, expression int32) int32 {
     if parser.kinds[expression] == NODE_INDEX {
-        return indexed_root(parser, parser.children(expression)[0])
+        return indexed_root(parser, parser.child_at(expression, 0))
     }
     if parser.kinds[expression] == NODE_IDENTIFIER {
         return expression

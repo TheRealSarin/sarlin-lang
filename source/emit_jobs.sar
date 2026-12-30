@@ -82,7 +82,7 @@ func start_run(g Generator, prepared PreparedRun) string {
 }
 
 func run_value(g Generator, parser Parser, expression int32) Value {
-    local const prepared PreparedRun = prepare_run(g, parser, parser.children(expression)[0], true)
+    local const prepared PreparedRun = prepare_run(g, parser, parser.child_at(expression, 0), true)
     return Value.new(operand: start_run(g, prepared) value_type: NATIVE.job_type(prepared.return_type))
 }
 

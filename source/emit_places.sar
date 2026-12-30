@@ -15,7 +15,7 @@ func expression_calls(parser Parser, expression int32) bool {
         return false
     }
     if kind == NODE_MEMBER {
-        return expression_calls(parser, parser.children(expression)[0])
+        return expression_calls(parser, parser.child_at(expression, 0))
     }
     if kind == NODE_DICTIONARY {
         for entry in parser.children(expression) {
@@ -36,13 +36,13 @@ func expression_mentions(parser Parser, expression int32, name string) bool {
         return parser.token_text(parser.first_tokens[expression]) == name
     }
     if kind == NODE_MEMBER {
-        return expression_mentions(parser, parser.children(expression)[0], name)
+        return expression_mentions(parser, parser.child_at(expression, 0), name)
     }
     if kind == NODE_NAMED {
-        return expression_mentions(parser, parser.children(expression)[1], name)
+        return expression_mentions(parser, parser.child_at(expression, 1), name)
     }
     if kind == NODE_RUN {
-        local const parts int32[] = parser.children(parser.children(expression)[0])
+        local const parts int32[] = parser.children(parser.child_at(expression, 0))
         local var index int64 = 1
         while index < parts.length {
             if parser.kinds[parts[index]] != NODE_NAMED and expression_mentions(parser, parts[index], name) {
@@ -84,7 +84,7 @@ func loaded_value(g Generator, address string, value_type int32) Value {
 }
 
 func member_value(g Generator, parser Parser, expression int32) Value {
-    local const object_node int32 = parser.children(expression)[0]
+    local const object_node int32 = parser.child_at(expression, 0)
     local const member string = parser.name_of(expression)
     if parser.kinds[object_node] == NODE_IDENTIFIER {
         local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[object_node]))
@@ -237,7 +237,7 @@ func borrowed_place(g Generator, parser Parser, expression int32, found Value) b
         found.value_type = storage.value_type
     } else if kind == NODE_MEMBER {
         local var object Value = Value.new()
-        if not borrowed_place(g, parser, parser.children(expression)[0], object) {
+        if not borrowed_place(g, parser, parser.child_at(expression, 0), object) {
             return false
         }
         if not NATIVE.is_object(object.value_type) or g.is_component(object.value_type) {
@@ -320,7 +320,7 @@ func borrowed_array(g Generator, parser Parser, expression int32, found Value) b
         return true
     }
     if kind == NODE_MEMBER {
-        local const object_node int32 = parser.children(expression)[0]
+        local const object_node int32 = parser.child_at(expression, 0)
         if parser.kinds[object_node] != NODE_IDENTIFIER {
             return false
         }
@@ -378,7 +378,7 @@ func emit_member_assignment(g Generator, parser Parser, target int32, value_node
         return
     }
     if parser.kinds[target] == NODE_MEMBER {
-        local const object_node int32 = parser.children(target)[0]
+        local const object_node int32 = parser.child_at(target, 0)
         local const member string = parser.name_of(target)
         local var object Value = Value.new()
         local var borrowed bool = not expression_calls(parser, object_node) and not expression_calls(parser, value_node) and borrowed_place(g, parser, object_node, object)
@@ -481,7 +481,7 @@ func try_dictionary_add_assignment(g Generator, parser Parser, target int32, val
         if expression_calls(parser, call_parts[2]) or expression_calls(parser, right) {
             return false
         }
-        source_dictionary = parser.children(callee)[0]
+        source_dictionary = parser.child_at(callee, 0)
         source_key = call_parts[1]
         fallback = call_parts[2]
     } else {

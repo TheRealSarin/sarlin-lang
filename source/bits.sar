@@ -22,7 +22,7 @@ func is_plain_number(parser Parser, expression int32) bool {
         return true
     }
     if kind == NODE_NEGATE {
-        return is_plain_number(parser, parser.children(expression)[0])
+        return is_plain_number(parser, parser.child_at(expression, 0))
     }
     if kind != NODE_CALL {
         return false

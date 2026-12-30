@@ -102,7 +102,7 @@ class OwnershipCheck {
                 }
                 for configuration in parser.children(composition) {
                     if parser.kinds[configuration] == NODE_CONFIGURE {
-                        check_detached(parser, parser.children(configuration)[1])
+                        check_detached(parser, parser.child_at(configuration, 1))
                     }
                 }
             }
@@ -469,7 +469,7 @@ class OwnershipCheck {
     }
 
     func takes_of_run(parser Parser, call int32) bool[] {
-        local const callee int32 = parser.children(call)[0]
+        local const callee int32 = parser.child_at(call, 0)
         if parser.kinds[callee] == NODE_IDENTIFIER {
             local const name string = parser.token_text(parser.first_tokens[callee])
             if takes.contains(name) {
@@ -487,7 +487,7 @@ class OwnershipCheck {
             return "self"
         }
         if kind == NODE_MEMBER or kind == NODE_INDEX {
-            return thread_root(parser, parser.children(expression)[0])
+            return thread_root(parser, parser.child_at(expression, 0))
         }
         local const name string = lender(parser, expression)
         if name.length == 0 {
@@ -692,7 +692,7 @@ class OwnershipCheck {
                 if class_names.contains(owner_name) and local_of(owner_name) < 0 {
                     for part in parts {
                         if parser.kinds[part] == NODE_NAMED {
-                            visit(parser, parser.children(part)[1], true)
+                            visit(parser, parser.child_at(part, 1), true)
                         }
                     }
                     return
@@ -744,14 +744,14 @@ class OwnershipCheck {
     func lender(parser Parser, expression int32) string {
         local const kind uint8 = parser.kinds[expression]
         if kind == NODE_MEMBER or kind == NODE_INDEX {
-            return lender(parser, parser.children(expression)[0])
+            return lender(parser, parser.child_at(expression, 0))
         }
         if kind == NODE_CALL {
-            local const callee int32 = parser.children(expression)[0]
+            local const callee int32 = parser.child_at(expression, 0)
             if parser.kinds[callee] != NODE_MEMBER or not returns_borrowed(parser, callee) {
                 return ""
             }
-            return lender(parser, parser.children(callee)[0])
+            return lender(parser, parser.child_at(callee, 0))
         }
         return root_name(parser, expression)
     }
@@ -840,12 +840,12 @@ func root_name(parser Parser, expression int32) string {
         return parser.token_text(parser.first_tokens[expression])
     }
     if kind == NODE_MEMBER or kind == NODE_INDEX {
-        return root_name(parser, parser.children(expression)[0])
+        return root_name(parser, parser.child_at(expression, 0))
     }
     if kind == NODE_CALL {
-        local const callee int32 = parser.children(expression)[0]
+        local const callee int32 = parser.child_at(expression, 0)
         if parser.kinds[callee] == NODE_MEMBER {
-            return root_name(parser, parser.children(callee)[0])
+            return root_name(parser, parser.child_at(callee, 0))
         }
     }
     return ""

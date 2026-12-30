@@ -323,7 +323,7 @@ func emit_object_initialization(g Generator, parser Parser, types TypeCheck, obj
             return
         }
         local const value_type int32 = BACKEND.field_types[key]
-        local const value Value = emit_expression(g, parser, parser.children(configuration)[1], value_type)
+        local const value Value = emit_expression(g, parser, parser.child_at(configuration, 1), value_type)
         local const address string = g.object_payload_address(object, base + BACKEND.field_offsets[key])
         if NATIVE.is_managed(value_type) {
             local const previous string = g.temporary()

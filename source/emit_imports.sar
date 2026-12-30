@@ -238,7 +238,7 @@ func named_path(parser Parser, path int32) string {
     local var node int32 = path
     while parser.kinds[node] == NODE_MEMBER {
         segments.insert(0, parser.name_of(node))
-        node = parser.children(node)[0]
+        node = parser.child_at(node, 0)
     }
     segments.insert(0, parser.token_text(parser.first_tokens[node]))
     return joined(segments, ".")
@@ -279,7 +279,7 @@ func imported_item_assignment(g Generator, parser Parser, target int32, value_no
     if parser.kinds[root] != NODE_MEMBER {
         return false
     }
-    local const object_node int32 = parser.children(root)[0]
+    local const object_node int32 = parser.child_at(root, 0)
     local const object_type int32 = known_type(g, parser, object_node)
     if object_type == NO_NATIVE {
         return false
