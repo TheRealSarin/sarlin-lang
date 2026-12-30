@@ -65,7 +65,7 @@ func run_requirement_test(name string, fixture Fixture, results Results) {
         fixture.acras("0.3.0")
         succeeded(fixture.sarlin(["add", "acras"]), results)
         local const lock string = fixture.lock()
-        write_broken(fixture.folder("project/sarlin.lock"), lock + "caf~\n")
+        write_broken(fixture.folder("project/sarlin.lock"), "sarlin-lock 1\nacras 0.3.0\ncaf~\n")
         results.holds(failed(fixture.sarlin(["check", "."]), results), "sarlin.lock line 3: the text is not valid UTF-8; delete the file to create it again")
         write_file(fixture.folder("project/sarlin.lock"), lock)
         write_broken(fixture.folder("project/sarlin.project"), "# caf~\n" + demo_project())
