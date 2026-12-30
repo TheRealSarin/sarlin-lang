@@ -1,0 +1,10 @@
+test: program_native_together_same_numbers
+build: ok
+exit: 0
+stdout:
+|10
+|16
+|10
+|6
+|6
+|8

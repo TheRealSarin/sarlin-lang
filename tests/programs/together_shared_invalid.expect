@@ -1,0 +1,5 @@
+test: program_together_shared_invalid
+build: fails
+error: 24:26: error: 'box' is used by more than one 'run' in this 'together' block; give each thread its own data
+error: 28:20: error: 'name' is used by more than one 'run' in this 'together' block; give each thread its own data
+error: 31:9: error: 'number' cannot receive a result while a thread in this 'together' block uses it

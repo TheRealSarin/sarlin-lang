@@ -1,0 +1,40 @@
+#### Lines of one together can be given the same numbers and bools: each thread has a copy.
+
+class Box {
+    var size int64 = 3
+}
+
+func times(value int64, twice bool) int64 {
+    if twice {
+        return value * 2
+    }
+    return value
+}
+
+func main() {
+    local const size int64 = 5
+    local const twice bool = true
+    local const box Box = Box.new()
+    local const sizes int64[] = [7, 8]
+    local var first int64 = 0
+    local var second int64 = 0
+    local var third int64 = 0
+    together {
+        first = run times(size, twice)
+        second = run times(size + box.size, twice)
+        third = run times(box.size + sizes[0], false)
+        run times(size, twice)
+    }
+    print(first)
+    print(second)
+    print(third)
+    together {
+        first = run times(box.size, twice)
+        second = run times(box.size, twice)
+        third = run times(sizes[1], false)
+        run times(sizes[1], false)
+    }
+    print(first)
+    print(second)
+    print(third)
+}

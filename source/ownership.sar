@@ -228,6 +228,12 @@ class OwnershipCheck {
         return kind == TYPE_ARRAY or kind == TYPE_DICTIONARY or kind == TYPE_CLASS or kind == TYPE_JOB or found == TYPE_TIME or found == TYPE_CONNECTION or found == TYPE_SERVER or found == TYPE_TEXT_BUILDER
     }
 
+    ## Whether a thread is given a copy of its own of this value: a number or a bool.
+    func is_copied(expression int32) bool {
+        local const found int32 = expression_types[expression]
+        return found != NO_TYPE and (found == TYPE_BOOL or TYPES.is_numeric(found))
+    }
+
     func declare(name string, value int32) {
         if scope_starts.length > 0 {
             scope_names.add(name)
@@ -420,6 +426,8 @@ class OwnershipCheck {
 
     func check_together(parser Parser, run_lines int32[]) {
         local var claimed dictionary[string, int32] = []
+        # The names in claimed whose threads were only given numbers or bools of theirs.
+        local var only_copied dictionary[string, bool] = []
         local var target_names string[] = []
         local var target_nodes int32[] = []
         for run_line in run_lines {
@@ -440,7 +448,9 @@ class OwnershipCheck {
                 }
                 local const other int32 = claimed.get(root, -1)
                 claimed[root] = run_line
-                if other >= 0 and other != run_line {
+                local const copied bool = is_copied(argument) and only_copied.get(root, true)
+                only_copied[root] = copied
+                if other >= 0 and other != run_line and not copied {
                     error(parser, "'" + root + "' is used by more than one 'run' in this 'together' block; give each thread its own data", argument)
                 }
             }
