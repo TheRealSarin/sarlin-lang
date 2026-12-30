@@ -1,0 +1,8 @@
+test: program_native_text_append_calls
+build: ok
+exit: 0
+stdout:
+|a log that is long enough to be moved.[rewritten]
+|a log that is long enough to be moved.[rewritten][extended][rewritten]!
+|a report that is long enough to be moved[replaced][replaced]
+|local[rewritten][extended]

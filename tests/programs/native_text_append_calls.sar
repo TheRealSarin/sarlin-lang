@@ -1,0 +1,40 @@
+#### A function called while text is appended to a variable may change that variable.
+
+var log string = "a log that is long enough to be moved"
+
+func rewrite() string {
+    log = "rewritten: " + log + ", which takes more memory than there was"
+    return "[rewritten]"
+}
+
+func extend() string {
+    log = log + " and more, which takes more memory than there was"
+    return "[extended]"
+}
+
+class Report {
+    var text string = "a report that is long enough to be moved"
+
+    func replace_text() string {
+        text = "replaced by something else that takes more memory than there was"
+        return "[replaced]"
+    }
+
+    func finish() {
+        text = text + replace_text() + replace_text()
+    }
+}
+
+func main() {
+    log = log + "."
+    log = log + rewrite()
+    print(log)
+    log = log + extend() + rewrite() + "!"
+    print(log)
+    local var report Report = Report.new()
+    report.finish()
+    print(report.text)
+    local var plain string = "local"
+    plain = plain + rewrite() + extend()
+    print(plain)
+}

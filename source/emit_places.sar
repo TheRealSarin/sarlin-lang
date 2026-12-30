@@ -567,6 +567,10 @@ func try_string_append_assignment(g Generator, parser Parser, target string, exp
     local var current string = g.temporary()
     g.put("  " + current + " = load ptr, ptr " + storage.address + "\n")
     local const string_type int32 = NATIVE.from_name("string")
+    if not g.local_addresses.contains(target) and any_expression_calls(parser, suffixes) {
+        append_after_calls(g, parser, suffixes, storage, current)
+        return true
+    }
     local var index int64 = suffixes.length - 1
     while index >= 0 {
         local const suffix int32 = suffixes[index]
@@ -590,4 +594,36 @@ func try_string_append_assignment(g Generator, parser Parser, target string, exp
     }
     g.put("  store ptr " + current + ", ptr " + storage.address + "\n")
     return true
+}
+
+func any_expression_calls(parser Parser, expressions int32[]) bool {
+    for expression in expressions {
+        if expression_calls(parser, expression) {
+            return true
+        }
+    }
+    return false
+}
+
+## Appends to a global or a field, whose text the functions called on the way may change.
+## The text as it was is held until they are done; then what the variable holds is
+## released, so the text held is the only one and can still be appended to in place.
+func append_after_calls(g Generator, parser Parser, suffixes int32[], storage Storage, held string) {
+    local const string_type int32 = NATIVE.from_name("string")
+    g.retain_operand(held, string_type)
+    local var values Value[] = []
+    local var index int64 = suffixes.length - 1
+    while index >= 0 {
+        values.add(emit_expression(g, parser, suffixes[index], string_type))
+        index = index - 1
+    }
+    g.release_storage(storage.address, string_type)
+    local var current string = held
+    for value in values {
+        local const appended string = g.temporary()
+        g.put("  " + appended + " = call ptr @sarlin_string_append_owned(ptr " + current + ", ptr " + value.operand + ")\n")
+        g.release_value(value)
+        current = appended
+    }
+    g.put("  store ptr " + current + ", ptr " + storage.address + "\n")
 }
