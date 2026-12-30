@@ -1,0 +1,9 @@
+func main() {
+    local const small uint8 = 5
+    local const text string = "a"
+    local const flag bool = true
+    print(300 > small)
+    print(3 < text)
+    print(3 < flag)
+    print(3 == flag)
+}

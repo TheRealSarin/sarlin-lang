@@ -16,7 +16,6 @@ error: 38:34: error: function 'nothing' does not return a value
 error: 39:14: error: function 'nothing' does not return a value
 error: 40:11: error: function 'nothing' does not return a value
 error: 40:24: error: integer literal '1' requires a numeric type context
-error: 41:11: error: float literal '1.5' requires a float32 or float64 type context
 error: 42:12: error: function 'nothing' does not return a value
 error: 43:20: error: absolute requires a number, found 'string'
 error: 44:19: error: maximum requires a number, found 'bool'

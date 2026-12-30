@@ -1,0 +1,19 @@
+test: program_native_literal_first
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|true
+|false
+|false
+|true
+|false
+|true
+|true
+|false
+|true
+|true
+|true
+|true
+|both

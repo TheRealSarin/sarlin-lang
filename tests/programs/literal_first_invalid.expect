@@ -1,0 +1,7 @@
+test: program_literal_first_invalid
+build: fails
+error: 5:11: error: integer literal '300' does not fit in 'uint8'. uint8 Range is 0 -> 255
+error: 6:11: error: comparison operators require numeric operands, found 'string'
+error: 7:11: error: expected 'bool', found integer literal
+error: 7:11: error: comparison operators require numeric operands, found 'bool'
+error: 8:11: error: expected 'bool', found integer literal

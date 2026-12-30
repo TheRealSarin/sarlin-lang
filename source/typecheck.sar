@@ -2236,6 +2236,13 @@ class TypeCheck {
             return expect_type(parser, TYPE_BOOL, expected, binary)
         }
         if kind >= NODE_GREATER {
+            if is_numeric_literal(parser, parts[0]) and not is_numeric_literal(parser, parts[1]) {
+                local const other int32 = check_literal_first(parser, parts, locals, visible)
+                if other != NO_TYPE and not TYPES.is_numeric(other) {
+                    error(parser, "comparison operators require numeric operands, found '" + TYPES.name(other) + "'", binary)
+                }
+                return expect_type(parser, TYPE_BOOL, expected, binary)
+            }
             local const left int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
             local const right int32 = check_compared(parser, parts[1], left, locals, visible)
             local var operand int32 = left
@@ -2254,6 +2261,10 @@ class TypeCheck {
                     check_expression(parser, parts[0], right, locals, visible)
                 }
             }
+            return expect_type(parser, TYPE_BOOL, expected, binary)
+        }
+        if is_numeric_literal(parser, parts[0]) and not is_numeric_literal(parser, parts[1]) {
+            check_literal_first(parser, parts, locals, visible)
             return expect_type(parser, TYPE_BOOL, expected, binary)
         }
         local const left int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
@@ -2365,6 +2376,16 @@ class TypeCheck {
             return expect_type(parser, found, left, right)
         }
         return found
+    }
+
+    ## Checks a comparison that starts with a number written in the source, which takes its
+    ## type from the other side, and returns that type.
+    func check_literal_first(parser Parser, parts int32[], locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
+        local const right int32 = check_value(parser, parts[1], NO_TYPE, locals, visible)
+        if right != NO_TYPE {
+            check_expression(parser, parts[0], right, locals, visible)
+        }
+        return right
     }
 
     ## Whether an expression is known to be text without checking it.

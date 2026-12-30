@@ -1,0 +1,35 @@
+#### A number written on the left of a comparison takes the type of the right side.
+
+class Box {
+    var size uint8 = 5
+}
+
+func half(value float64) float64 {
+    return value / 2
+}
+
+func main() {
+    local const x int64 = 5000000000
+    local const y float64 = 2.5
+    local const small int8 = -3
+    local const large uint64 = 18446744073709551615
+    local const box Box = Box.new()
+    local const numbers int32[] = [1, 2, 3]
+    print(3 < x)
+    print(4999999999 < x)
+    print(5000000000 == x)
+    print(5000000000 != x)
+    print(3 > x)
+    print(-3 >= small)
+    print(-2 <= small)
+    print(2.5 == y)
+    print(2 <= y)
+    print(1.25 < half(y))
+    print(18446744073709551615 <= large)
+    print(5 == box.size)
+    print(3 == numbers.length)
+    print(2 * 3 > numbers[1] + 3)
+    if 0 < x and 3 > numbers[0] {
+        print("both")
+    }
+}
