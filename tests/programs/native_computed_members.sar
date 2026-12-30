@@ -1,0 +1,57 @@
+#### Members, elements and functions of values that are computed in place, used where their
+#### type decides how the rest of the expression is evaluated.
+
+class Shelf {
+    var names string[] = ["ink", "paper"]
+    var counts dictionary[string, int32] = ["ink": 3 "paper": 40]
+    var labels dictionary[string, string] = ["ink": "Ink" "paper": "Paper"]
+    var rows int32[][] = [[1, 2], [3]]
+
+    func all() string[] {
+        return names.duplicate()
+    }
+
+    func copy() Shelf {
+        return self.duplicate()
+    }
+}
+
+func main() {
+    local const shelf Shelf = Shelf.new()
+    local const name string = "ink"
+    local const small int32 = 2
+    local const wide int64 = 5000000000
+
+    # Joined text.
+    print((name + "-" + small).length + small)
+    print((name + small).to_upper() + small)
+    print((name + " " + name).split(" ")[1] + wide)
+    print("" + (small + (name + 1).length) * 2)
+    print((name + 12).ends_with("12"))
+
+    # Collections made in place.
+    print(shelf.all().length + small)
+    print(shelf.all()[1] + small)
+    print(shelf.names.duplicate()[0] + shelf.names.duplicate().length)
+    print(shelf.copy().names[1] + shelf.copy().counts["paper"])
+    print(shelf.copy().counts["paper"] * wide)
+    print(shelf.rows.duplicate()[0][1] + small)
+
+    # Dictionaries.
+    print(shelf.labels.get("ink", "none") + small)
+    print(shelf.labels.get("glue", "none") + name)
+    print(shelf.counts.get("paper", 0) + wide)
+    print(shelf.counts.get("paper", 0) / small)
+    print(shelf.counts.keys()[1] + small)
+    print(shelf.counts.values()[1] + wide)
+    print(shelf.labels.values()[0] + name)
+    print(shelf.counts.keys().length + small)
+    print(shelf.labels.duplicate()["ink"].to_upper() + small)
+
+    # A result stays as wide as its place asks for.
+    local const large int32 = 2000000000
+    local const sum int64 = large + large
+    local const kept int64 = wrapping(large + large)
+    print(sum)
+    print(kept)
+}

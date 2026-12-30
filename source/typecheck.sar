@@ -27,6 +27,9 @@ class TypeCheck {
     var current_owner int32 = NO_TYPE
     ## The type of each expression node, or NO_TYPE.
     var expression_types int32[] = []
+    ## The type each expression has by itself, before it is converted to the one its place
+    ## asks for.
+    var own_types int32[] = []
 
     ## Top-level items by kind, in source order.
     var class_nodes int32[] = []
@@ -59,6 +62,7 @@ class TypeCheck {
         local var node int32 = 0
         while node < parser.node_count {
             expression_types.add(NO_TYPE)
+            own_types.add(NO_TYPE)
             node = node + 1
         }
         for item in parser.children(parser.root) {
@@ -1898,6 +1902,9 @@ class TypeCheck {
     ## Whether found can go where expected is wanted: numbers and booleans turn into
     ## text, numbers into other numbers, and a function into a matching callable.
     func expect_type(parser Parser, found int32, expected int32, node int32) int32 {
+        if own_types[node] == NO_TYPE {
+            own_types[node] = found
+        }
         if expected == NO_TYPE {
             return found
         }

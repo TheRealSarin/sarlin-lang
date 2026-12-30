@@ -126,6 +126,31 @@ class NativeTable {
         return native(bit_count, is_signed, is_boolean, is_floating, is_string, 0, NO_NATIVE, NO_NATIVE, -1, "", "", false, NO_NATIVE)
     }
 
+    ## The native type of a type from the type check, or NO_NATIVE when it is made of
+    ## callables, signals or jobs.
+    func from_checked(type_id int32) int32 {
+        local const kind uint8 = TYPES.kinds[type_id]
+        if kind == TYPE_ARRAY {
+            local const element int32 = from_checked(TYPES.firsts[type_id])
+            if element == NO_NATIVE {
+                return NO_NATIVE
+            }
+            return with_depth(element, array_depths[element] + 1)
+        }
+        if kind == TYPE_DICTIONARY {
+            local const key int32 = from_checked(TYPES.firsts[type_id])
+            local const value int32 = from_checked(TYPES.seconds[type_id])
+            if key == NO_NATIVE or value == NO_NATIVE {
+                return NO_NATIVE
+            }
+            return native(64, false, false, false, false, 0, key, value, TYPES.lengths[type_id], "", "", false, NO_NATIVE)
+        }
+        if kind < TYPE_ARRAY or kind == TYPE_CLASS {
+            return from_name(TYPES.name(type_id))
+        }
+        return NO_NATIVE
+    }
+
     ## The native type a written TYPE node names.
     func from_reference(parser Parser, reference int32) int32 {
         local const name string = parser.token_text(parser.first_tokens[reference])

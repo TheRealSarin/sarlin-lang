@@ -12,6 +12,8 @@ class Backend {
     ## By span: the start byte times 2^32, plus the end byte.
     var moves dictionary[int64, int32] = []
     var borrows dictionary[int64, int32] = []
+    ## The type each expression has by itself, from the type check, by node.
+    var own_types int32[] = []
     ## Each string literal's id, by its value, shared by every function.
     var literals dictionary[string, string] = []
 
@@ -85,6 +87,7 @@ func generate_llvm(parser Parser, types TypeCheck, ownership OwnershipCheck) str
     VARIADIC = VariadicCalls.new()
     BACKEND.moves = ownership.moves.duplicate()
     BACKEND.borrows = ownership.borrows.duplicate()
+    BACKEND.own_types = types.own_types.duplicate()
     for shape in types.shape_nodes {
         NATIVE.shape_names[parser.name_of(shape)] = true
     }

@@ -921,8 +921,36 @@ func member_type_of(owner string, member string) int32 {
     return NO_NATIVE
 }
 
-## An expression's type when it can be known without evaluating it, or NO_NATIVE.
+## An expression's type when it can be known without evaluating it, or NO_NATIVE. Numbers
+## from operators and from functions like wrapping are left out: they depend on the type
+## the place of the expression asks for.
 func known_type(g Generator, parser Parser, expression int32) int32 {
+    local const found int32 = found_type(g, parser, expression)
+    if found != NO_NATIVE {
+        return found
+    }
+    local const kind uint8 = parser.kinds[expression]
+    local const own int32 = BACKEND.own_types[expression]
+    if own == NO_TYPE {
+        return NO_NATIVE
+    }
+    if kind == NODE_ADD {
+        if own == TYPE_STRING {
+            return NATIVE.from_name("string")
+        }
+        return NO_NATIVE
+    }
+    if kind == NODE_CALL {
+        if parser.kinds[parser.children(expression)[0]] != NODE_MEMBER {
+            return NO_NATIVE
+        }
+    } else if kind != NODE_MEMBER and kind != NODE_INDEX {
+        return NO_NATIVE
+    }
+    return NATIVE.from_checked(own)
+}
+
+func found_type(g Generator, parser Parser, expression int32) int32 {
     local const kind uint8 = parser.kinds[expression]
     if kind == NODE_NEGATE {
         return known_type(g, parser, parser.children(expression)[0])

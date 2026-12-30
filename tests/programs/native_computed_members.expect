@@ -1,0 +1,26 @@
+test: program_native_computed_members
+build: ok
+exit: 0
+stdout:
+|7
+|INK22
+|ink5000000000
+|12
+|true
+|4
+|paper2
+|ink2
+|paper40
+|200000000000
+|4
+|Ink2
+|noneink
+|5000000040
+|20
+|paper2
+|5000000040
+|Inkink
+|4
+|INK2
+|4000000000
+|4000000000
