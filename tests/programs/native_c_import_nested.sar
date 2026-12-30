@@ -1,0 +1,28 @@
+#### Structs and unions without names inside each other, in arrays and behind pointers.
+
+external C "c_headers/nested.h"
+
+func main() {
+    local var d Deep = Deep.new(a: 1)
+    d.x = 5
+    d.y = 6
+    d.named.inner.p = 100
+    print(sum(d))
+    print(d.both)
+    local var t Tag = make(9)
+    print(t.m)
+    print(t.k)
+    print(t.n)
+    local var three Rows = Rows.new()
+    three.a[0].b.z = 3
+    three.a[1].b.z = 4
+    print(zs(three))
+
+    local var p Holder = shared()
+    print(p.p.z)
+    p.p.z = 100
+    p.p.deep[1].q = 20
+    print(p.grid[1][2].w)
+    p.grid[1][2].w = 3
+    print(read_it(p))
+}

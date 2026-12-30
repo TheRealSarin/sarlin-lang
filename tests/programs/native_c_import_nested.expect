@@ -1,0 +1,13 @@
+test: program_native_c_import_nested
+build: ok
+exit: 0
+stdout:
+|112
+|25769803781
+|9
+|4
+|9
+|34
+|7
+|50
+|123

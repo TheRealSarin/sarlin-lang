@@ -231,8 +231,15 @@ class CTypeParser {
                 }
                 if prefix > 0 {
                     local const start int64 = offset + 1
+                    # The path of the header in it may have parentheses too.
                     local var close int64 = start + prefix
-                    while close < bytes.length and bytes[close] != 41 {
+                    local var inner int64 = 0
+                    while close < bytes.length and (bytes[close] != 41 or inner > 0) {
+                        if bytes[close] == 40 {
+                            inner = inner + 1
+                        } else if bytes[close] == 41 {
+                            inner = inner - 1
+                        }
                         close = close + 1
                     }
                     if close >= bytes.length {
@@ -258,7 +265,8 @@ class CTypeParser {
                 add_token(CTOKEN_COMMA, "", 0)
                 offset = offset + 1
             } else if byte == 58 and offset + 1 < bytes.length and bytes[offset + 1] == 58 {
-                if not kinds.is_empty() and kinds[kinds.length - 1] == CTOKEN_WORD {
+                # What comes before is the record this one is in, which may have no name.
+                if not kinds.is_empty() and (kinds[kinds.length - 1] == CTOKEN_WORD or kinds[kinds.length - 1] == CTOKEN_UNNAMED) {
                     kinds.remove_at(kinds.length - 1)
                     words.remove_at(words.length - 1)
                     numbers.remove_at(numbers.length - 1)

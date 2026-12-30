@@ -323,7 +323,15 @@ func collect_record(tree Json, node int32, name string, spelling string, declara
                 local var anonymous_spelling string = ""
                 if named {
                     anonymous_name = name + "_" + field_name
-                    anonymous_spelling = "__typeof__(((" + spelling + " *)0)->" + field_name + ")"
+                    # The type of the record itself, also when the field is an array of it
+                    # or points to it.
+                    local var place string = "((" + spelling + " *)0)->" + field_name
+                    local var layer int32 = field_type
+                    while CTYPES.kinds[layer] == CTYPE_ARRAY or CTYPES.kinds[layer] == CTYPE_POINTER {
+                        place = place + "[0]"
+                        layer = CTYPES.targets[layer]
+                    }
+                    anonymous_spelling = "__typeof__(" + place + ")"
                 }
                 collect_record(tree, anonymous, anonymous_name, anonymous_spelling, declarations)
                 if declarations.failure.length > 0 {

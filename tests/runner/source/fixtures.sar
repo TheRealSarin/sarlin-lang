@@ -268,6 +268,17 @@ func write_headers(folder string) {
         "    return box.label;",
         "}"
     ])
+    write_lines(join_path(folder, "c_headers/nested.h"), [
+        "typedef struct { int a; union { struct { int x; int y; }; long long both; }; struct { union { int p; float q; } inner; } named; } Deep;",
+        "struct Tag { union { struct { int m; short k; }; int n; }; };",
+        "typedef struct { struct { struct { int z; } b; } a[2]; } Rows;",
+        "static inline int sum(Deep d) { return d.a + d.x + d.y + d.named.inner.p; }",
+        "static inline struct Tag make(int m) { struct Tag t; t.m = m; t.k = 4; return t; }",
+        "static inline int zs(Rows *d) { return d->a[0].b.z * 10 + d->a[1].b.z; }",
+        "typedef struct { struct { int z; struct { short q; } deep[2]; } *p; struct { int w; } grid[2][3]; } Holder;",
+        "static inline Holder *shared(void) { static __typeof__(*((Holder *)0)->p) inner = { 7, { { 1 }, { 2 } } }; static Holder p; p.p = &inner; p.grid[1][2].w = 50; return &p; }",
+        "static inline int read_it(Holder *p) { return p->p->z + p->p->deep[1].q + p->grid[1][2].w; }"
+    ])
     write_lines(join_path(folder, "c_headers/unions.h"), [
         "#include <stdint.h>",
         "",
