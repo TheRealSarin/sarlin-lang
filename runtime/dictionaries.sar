@@ -56,13 +56,24 @@ inline func sarlin_hash_scalar(key uint64, width uint64) uint64 {
     return hash
 }
 
+## The hash is kept in the text. Threads that hold the same text may all store it, and
+## then they store the same one.
 inline func sarlin_hash_text(text address) uint64 {
-    local const known uint64 = load_uint64(text, SARLIN_STRING_HASH)
+    local var known uint64 = 0
+    if sarlin_threads_started != 0 {
+        known = atomic_load_uint64(text, SARLIN_STRING_HASH)
+    } else {
+        known = load_uint64(text, SARLIN_STRING_HASH)
+    }
     if known != 0 {
         return known
     }
     local const hash uint64 = sarlin_hash_bytes(load_address(text, SARLIN_STRING_DATA), load_int64(text, SARLIN_STRING_LENGTH))
-    store_uint64(text, SARLIN_STRING_HASH, hash)
+    if sarlin_threads_started != 0 {
+        atomic_store_uint64(text, SARLIN_STRING_HASH, hash)
+    } else {
+        store_uint64(text, SARLIN_STRING_HASH, hash)
+    }
     return hash
 }
 

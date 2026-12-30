@@ -1,0 +1,49 @@
+#### Threads can hold the same text: it is counted, hashed and appended to without one
+#### thread disturbing another.
+
+class Box {
+    var size int64 = 3
+    var name string = "box"
+}
+
+func count(name string, rounds int64) int64 {
+    local var seen dictionary[string, int64] = []
+    local var held string[] = []
+    local var index int64 = 0
+    while index < rounds {
+        seen[name] = seen.get(name, 0) + 1
+        held.add(name)
+        local var longer string = name
+        longer = longer + "!"
+        if longer.length != name.length + 1 {
+            return -1
+        }
+        index = index + 1
+    }
+    return seen[name] + held.length
+}
+
+func main() {
+    local const box Box = Box.new()
+    for round in 1 to 10 {
+        local const name string = "a shared name, number " + round
+        local var first int64 = 0
+        local var second int64 = 0
+        local var third int64 = 0
+        together {
+            first = run count(name, 200)
+            second = run count(name, 200)
+            third = run count(box.name, box.size)
+            run count(box.name, box.size)
+        }
+        local var job job[int64] = run count(name, 100)
+        local const own int64 = count(name, 100)
+        if first != 400 or second != 400 or third != 6 or own != 200 or job.wait() != 200 {
+            print("wrong count")
+        }
+        if name != "a shared name, number " + round {
+            print("changed: " + name)
+        }
+    }
+    print("done")
+}

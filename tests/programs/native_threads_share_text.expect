@@ -1,0 +1,5 @@
+test: program_native_threads_share_text
+build: ok
+exit: 0
+stdout:
+|done

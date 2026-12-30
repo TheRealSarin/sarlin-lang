@@ -4,6 +4,14 @@
 external symbol func flockfile(stream address)
 external symbol func funlockfile(stream address)
 
+## How many hold a string. Once there are threads, others may be changing it.
+inline func sarlin_string_references(value address) uint64 {
+    if sarlin_threads_started != 0 {
+        return atomic_load_uint64(value, SARLIN_STRING_REFERENCES)
+    }
+    return load_uint64(value, SARLIN_STRING_REFERENCES)
+}
+
 inline func sarlin_string_allocate(length uint64) address {
     if length == SARLIN_IMMORTAL {
         sarlin_abort()
@@ -96,7 +104,7 @@ cold func sarlin_string_append_slow(left address, right address) address {
             capacity = grown
         }
     }
-    local const shared bool = load_uint64(left, SARLIN_STRING_REFERENCES) != 1
+    local const shared bool = sarlin_string_references(left) != 1
     # When a string is appended to itself, the block right is in may move.
     local const itself bool = left == right
     local var result address = null
@@ -130,7 +138,7 @@ inline func sarlin_string_append_owned(left address, right address) address {
     local const left_length uint64 = load_uint64(left, SARLIN_STRING_LENGTH)
     local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
     local const length uint64 = left_length + right_length
-    if load_uint64(left, SARLIN_STRING_REFERENCES) != 1 or length > load_uint64(left, SARLIN_STRING_CAPACITY) or length < left_length {
+    if sarlin_string_references(left) != 1 or length > load_uint64(left, SARLIN_STRING_CAPACITY) or length < left_length {
         return sarlin_string_append_slow(left, right)
     }
     local const data address = load_address(left, SARLIN_STRING_DATA)
@@ -142,7 +150,7 @@ inline func sarlin_string_append_owned(left address, right address) address {
 }
 
 func sarlin_string_retain(value address) {
-    local const references uint64 = load_uint64(value, SARLIN_STRING_REFERENCES)
+    local const references uint64 = sarlin_string_references(value)
     if references == SARLIN_IMMORTAL {
         return
     }
@@ -157,7 +165,7 @@ func sarlin_string_release(value address) {
     if value == null {
         return
     }
-    local var references uint64 = load_uint64(value, SARLIN_STRING_REFERENCES)
+    local var references uint64 = sarlin_string_references(value)
     if references == SARLIN_IMMORTAL {
         return
     }

@@ -10,13 +10,13 @@ func same(value int64) int64 {
     return value
 }
 
-func length(text string) int64 {
-    return text.length
+func length(texts string[]) int64 {
+    return texts.length
 }
 
 func main() {
     local const box Box = Box.new()
-    local const name string = "name"
+    local const names string[] = ["name"]
     local var number int64 = 1
     local var other int64 = 0
     together {
@@ -24,8 +24,8 @@ func main() {
         other = run same(box.size)
     }
     together {
-        run length(name)
-        run length(name)
+        run length(names)
+        run length(names)
     }
     together {
         number = run same(number)

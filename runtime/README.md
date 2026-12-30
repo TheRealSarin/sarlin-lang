@@ -33,6 +33,8 @@ uses into the same LLVM module as the program, so they can be inlined into it.
 - `function_address(name) address`; `call_address(f, a)` calls a `void (ptr)`.
 - `stack_bytes(constant) address`: zero-filled stack memory, 16-byte aligned, valid until the function returns.
 - `atomic_add_uint64(a, offset, value) uint64` returns the old value.
+- `atomic_load_uint64(a, offset) uint64` and `atomic_store_uint64(a, offset, value)`: for memory
+  that several threads read and write.
 - `trap()`
 
 ## Declarations

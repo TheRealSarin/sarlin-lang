@@ -54,7 +54,7 @@ cold func sarlin_text_builder_make_room(builder address, extra uint64, exact boo
     if buffer != null {
         length = load_uint64(buffer, SARLIN_STRING_LENGTH)
         capacity = load_uint64(buffer, SARLIN_STRING_CAPACITY)
-        owned = load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1
+        owned = sarlin_string_references(buffer) == 1
     }
     if extra > SARLIN_TEXT_LIMIT - length {
         sarlin_out_of_memory(extra)
@@ -94,7 +94,7 @@ cold func sarlin_text_builder_make_room(builder address, extra uint64, exact boo
 ## The builder's buffer when it is its own and has room for count more bytes, or a new one.
 inline func sarlin_text_builder_room(builder address, count uint64) address {
     local const buffer address = load_address(builder, SARLIN_BUILDER_BUFFER)
-    if buffer != null and load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1 and load_uint64(buffer, SARLIN_STRING_CAPACITY) - load_uint64(buffer, SARLIN_STRING_LENGTH) >= count {
+    if buffer != null and sarlin_string_references(buffer) == 1 and load_uint64(buffer, SARLIN_STRING_CAPACITY) - load_uint64(buffer, SARLIN_STRING_LENGTH) >= count {
         return buffer
     }
     return sarlin_text_builder_make_room(builder, count, false)
@@ -134,7 +134,7 @@ func sarlin_text_builder_build(builder address) address {
         return sarlin_text_allocate(0)
     }
     store_uint8(buffer, SARLIN_STRING_SIZE + load_int64(buffer, SARLIN_STRING_LENGTH), 0)
-    if load_uint64(buffer, SARLIN_STRING_REFERENCES) == 1 {
+    if sarlin_string_references(buffer) == 1 {
         store_address(builder, SARLIN_BUILDER_BUFFER, null)
         return buffer
     }

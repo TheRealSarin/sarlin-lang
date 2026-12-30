@@ -1401,6 +1401,17 @@ class SystemCompiler {
             local const counter_place string = offset_address(added[0], added[1])
             return simple(RAW_UINT64, "atomicrmw add ptr " + counter_place + ", i64 " + added[2].text + " acq_rel")
         }
+        if name == "atomic_load_uint64" {
+            local const read RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64])
+            local const read_place string = offset_address(read[0], read[1])
+            return simple(RAW_UINT64, "load atomic i64, ptr " + read_place + " acquire, align 8")
+        }
+        if name == "atomic_store_uint64" {
+            local const written RawValue[] = operands(name, [RAW_ADDRESS, RAW_INT64, RAW_UINT64])
+            local const written_place string = offset_address(written[0], written[1])
+            put("  store atomic i64 " + written[2].text + ", ptr " + written_place + " release, align 8\n")
+            return RawValue.new()
+        }
         if name == "trap" {
             operands(name, [])
             need_symbol("@llvm.trap", "declare void @llvm.trap() cold noreturn nounwind\n")
