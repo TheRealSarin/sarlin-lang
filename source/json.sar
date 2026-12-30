@@ -3,7 +3,9 @@
 ## Values are nodes in parallel arrays, numbered in the order they start, with the root
 ## as node 0. The entries of an object and the values of an array are its children,
 ## linked from first to last. Keys and texts are kept as byte ranges of the input and
-## decoded only when asked for, so reading a large description stays cheap.
+## decoded only when asked for, so reading a large description stays cheap. The places in
+## the source clang gives with "loc" and "range" are most of it. Nothing asks for them,
+## and no nodes are made of them.
 
 const JSON_NULL uint8 = 0
 const JSON_FALSE uint8 = 1
@@ -54,13 +56,15 @@ class Json {
     }
 
     func skip_whitespace() {
-        while offset < bytes.length {
-            local const byte uint8 = bytes[offset]
+        local var position int64 = offset
+        while position < bytes.length {
+            local const byte uint8 = bytes[position]
             if byte != 32 and byte != 10 and byte != 13 and byte != 9 {
-                return
+                break
             }
-            offset = offset + 1
+            position = position + 1
         }
+        offset = position
     }
 
     ## Adds a node under a parent (-1 for none) and gives its number.
@@ -170,7 +174,11 @@ class Json {
                 return
             }
             skip_whitespace()
-            value(depth + 1, node, key_start)
+            if is_place(key_start, LAST_KEY_END) {
+                skip_object()
+            } else {
+                value(depth + 1, node, key_start)
+            }
             if failure.length > 0 {
                 return
             }
@@ -185,6 +193,47 @@ class Json {
                 return
             }
         }
+    }
+
+    ## Whether an entry is a "loc" or "range" with an object as its value.
+    func is_place(start int64, end int64) bool {
+        if offset >= bytes.length or bytes[offset] != 123 {
+            return false
+        }
+        if end - start == 3 {
+            return bytes[start] == 108 and bytes[start + 1] == 111 and bytes[start + 2] == 99
+        }
+        return end - start == 5 and bytes[start] == 114 and bytes[start + 1] == 97 and bytes[start + 2] == 110 and bytes[start + 3] == 103 and bytes[start + 4] == 101
+    }
+
+    ## Steps past an object: to the brace that closes it, outside of texts.
+    func skip_object() {
+        local var open int64 = 0
+        local var position int64 = offset
+        while position < bytes.length {
+            local const byte uint8 = bytes[position]
+            position = position + 1
+            if byte > 34 and byte < 123 {
+                continue
+            }
+            if byte == 34 {
+                offset = position
+                skip_string()
+                if failure.length > 0 {
+                    return
+                }
+                position = offset
+            } else if byte == 123 {
+                open = open + 1
+            } else if byte == 125 {
+                open = open - 1
+                if open == 0 {
+                    offset = position
+                    return
+                }
+            }
+        }
+        fail("unterminated JSON object")
     }
 
     func array(depth int64, node int32) {

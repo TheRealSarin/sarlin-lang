@@ -76,10 +76,13 @@ func run_clang_with(arguments string, source string, include_directories string[
     return clang_run
 }
 
+## How clang reads C to answer a question about it. -fno-spell-checking: otherwise clang
+## reads an unknown name such as calls as the calloc it suggests, and the probe takes a
+## program's own name for C's.
+const CLANG_READING string = "-x c -fsyntax-only -ferror-limit=0 -fno-spell-checking"
+
 func run_clang_json(source string, include_directories string[]) ClangRun {
-    # -fno-spell-checking: otherwise clang reads an unknown name such as calls as the
-    # calloc it suggests, and the probe takes a program's own name for C's.
-    return run_clang_with("-x c -fsyntax-only -ferror-limit=0 -fno-spell-checking -Xclang -ast-dump=json", source, include_directories)
+    return run_clang_with(CLANG_READING + " -Xclang -ast-dump=json", source, include_directories)
 }
 
 ## Why reading clang's output failed, or "".
@@ -92,6 +95,41 @@ func parse_clang_output(output uint8[]) Json {
         CLANG_OUTPUT_FAILURE = "could not read clang output: " + tree.failure
     }
     return tree
+}
+
+## The function sarlin_probe of a source as clang describes it: its node, or -1.
+class Probe {
+    var tree Json = Json.new()
+    var node int32 = -1
+}
+
+## Reads the function sarlin_probe of a source. The headers before it can take a hundred
+## megabytes to describe, so clang is asked for the function alone. If the answer is not
+## what it should be, everything is read. CLANG_OUTPUT_FAILURE says when that fails.
+func read_probe(source string, include_directories string[]) Probe {
+    local var probe Probe = Probe.new()
+    local const alone ClangRun = run_clang_with(CLANG_READING + " -Xclang -ast-dump=json -Xclang -ast-dump-filter=sarlin_probe", source, include_directories)
+    probe.tree = parse_clang_output(alone.output)
+    if CLANG_OUTPUT_FAILURE.length == 0 and is_probe(probe.tree, 0) {
+        probe.node = 0
+        return probe
+    }
+    local const whole ClangRun = run_clang_json(source, include_directories)
+    probe.tree = parse_clang_output(whole.output)
+    if CLANG_OUTPUT_FAILURE.length > 0 {
+        return probe
+    }
+    for node in probe.tree.items(0, "inner") {
+        if is_probe(probe.tree, node) {
+            probe.node = node
+            break
+        }
+    }
+    return probe
+}
+
+func is_probe(tree Json, node int32) bool {
+    return json_kind_is(tree, node, "FunctionDecl") and tree.text_is(node, "name", "sarlin_probe")
 }
 
 ## The header named in clang's "file not found" error, or "".
@@ -495,17 +533,13 @@ func probe_values(headers string[], include_directories string[], names string[]
         source.add("    __auto_type sarlin_probe_" + name + " = (" + name + ");\n")
     }
     source.add("}\n")
-    local var clang_run ClangRun = run_clang_json(source.build(), include_directories)
-    local var tree Json = parse_clang_output(clang_run.output)
+    local const probe Probe = read_probe(source.build(), include_directories)
     if CLANG_OUTPUT_FAILURE.length > 0 {
         PROBE_FAILURE = CLANG_OUTPUT_FAILURE
         return found
     }
-    for node in tree.items(0, "inner") {
-        if json_kind_is(tree, node, "FunctionDecl") and tree.text_is(node, "name", "sarlin_probe") {
-            collect_probes(tree, node, found)
-            break
-        }
+    if probe.node >= 0 {
+        collect_probes(probe.tree, probe.node, found)
     }
     return found
 }

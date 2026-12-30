@@ -1341,21 +1341,17 @@ func probe_macro_result(name string, arguments string[]) string {
     }
     local const prefix_text string = prefix.build()
     local const call string = name + "(" + joined(list, ", ") + ")"
-    local var valued ClangRun = run_clang_json(prefix_text + "    __auto_type sarlin_probe_result = " + call + ";\n}\n", IMPORTS.include_directories)
-    local var tree Json = parse_clang_output(valued.output)
+    local const probe Probe = read_probe(prefix_text + "    __auto_type sarlin_probe_result = " + call + ";\n}\n", IMPORTS.include_directories)
     if CLANG_OUTPUT_FAILURE.length > 0 {
         MACRO_FAILURE = CLANG_OUTPUT_FAILURE
         return ""
     }
     local var found dictionary[string, int32] = []
-    for node in tree.items(0, "inner") {
-        if json_kind_is(tree, node, "FunctionDecl") and tree.text_is(node, "name", "sarlin_probe") {
-            collect_probes(tree, node, found)
-            break
-        }
+    if probe.node >= 0 {
+        collect_probes(probe.tree, probe.node, found)
     }
     if found.contains("result") {
-        local var value int32 = desugared_result(tree, 0)
+        local var value int32 = desugared_result(probe.tree, probe.node)
         if value < 0 {
             value = found["result"]
         }
@@ -1365,7 +1361,7 @@ func probe_macro_result(name string, arguments string[]) string {
         }
         return sarlin
     }
-    local var empty ClangRun = run_clang_json(prefix_text + "    (void)(" + call + ");\n}\n", IMPORTS.include_directories)
+    local const empty ClangRun = run_clang_with(CLANG_READING, prefix_text + "    (void)(" + call + ");\n}\n", IMPORTS.include_directories)
     if empty.status == 0 {
         return ""
     }
