@@ -1,0 +1,40 @@
+#### Texts joined with '+' in one expression: the order they are evaluated in, numbers among
+#### them, and every length up to 40.
+
+var word string = "first"
+
+func change() string {
+    word = word + ", then another"
+    return " | "
+}
+
+class Label {
+    var name string = "label"
+    var size int32 = 3
+
+    func text() string {
+        return "<" + name + ":" + size + ":" + (size * 2 > 5) + ">"
+    }
+}
+
+func main() {
+    print(word + change() + word + change() + word)
+    local const label Label = Label.new()
+    print(label.text() + label.name + label.text())
+    print("" + 1 + 2 + " is " + (3 + 4))
+    print("a" + ("b" + "c" + 1) + ("d" + "e"))
+    print("" + "" + "")
+    local const letters string = "abcdefghijklmnopqrstuvwxyz0123456789ABCDEF"
+    local var part string = ""
+    local var expected int64 = 0
+    for byte in letters.to_bytes() {
+        local const one uint8[] = [byte]
+        part = part + one.to_text()
+        local const joined string = part + part + "-" + part
+        expected = part.length * 3 + 1
+        if joined.length != expected or joined != (part + part) + ("-" + part) or not letters.starts_with(part) or not joined.ends_with("-" + part) {
+            print("wrong: " + joined)
+        }
+    }
+    print(part)
+}

@@ -61,7 +61,7 @@ inline func sarlin_string_from_digits(value uint64, negative bool) address {
     }
     local const length uint64 = 0 - start
     local const result address = sarlin_string_allocate(length)
-    memory_copy(address_add(result, SARLIN_STRING_SIZE), address_add(end, start), length)
+    sarlin_copy_bytes(address_add(result, SARLIN_STRING_SIZE), address_add(end, start), length)
     return result
 }
 

@@ -1,0 +1,10 @@
+test: program_native_text_join
+build: ok
+exit: 0
+stdout:
+|first | first, then another | first, then another, then another
+|<label:3:true>label<label:3:true>
+|12 is 7
+|abc1de
+|
+|abcdefghijklmnopqrstuvwxyz0123456789ABCDEF

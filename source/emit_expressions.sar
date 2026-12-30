@@ -292,14 +292,7 @@ func binary_parts(g Generator, parser Parser, operator uint8, left_node int32, r
         return short_circuit(g, parser, operator, left_node, right_node)
     }
     if operator == NODE_ADD and (expression_is_string(g, parser, left_node) or expression_is_string(g, parser, right_node)) {
-        local const string_type int32 = NATIVE.from_name("string")
-        local const left Value = emit_expression(g, parser, left_node, string_type)
-        local const right Value = emit_expression(g, parser, right_node, string_type)
-        local const result string = g.temporary()
-        g.put("  " + result + " = call ptr @sarlin_string_concat(ptr " + left.operand + ", ptr " + right.operand + ")\n")
-        g.release_value(left)
-        g.release_value(right)
-        return Value.new(operand: result value_type: string_type)
+        return joined_text(g, parser, left_node, right_node)
     }
     if (operator == NODE_EQUAL or operator == NODE_NOT_EQUAL) and parser.kinds[left_node] == NODE_NULL {
         if parser.kinds[right_node] == NODE_NULL {
@@ -415,6 +408,48 @@ func binary_parts(g Generator, parser Parser, operator uint8, left_node int32, r
         return Value.new(operand: result value_type: boolean)
     }
     return Value.new(operand: result value_type: left_type)
+}
+
+## Text joined with '+'. In a + b + c the parts are evaluated from left to right and then
+## joined at once, without a string for a + b.
+func joined_text(g Generator, parser Parser, left_node int32, right_node int32) Value {
+    local const string_type int32 = NATIVE.from_name("string")
+    local var last_first int32[] = [right_node]
+    local var root int32 = left_node
+    while parser.kinds[root] == NODE_ADD {
+        local const pair int32[] = parser.children(root)
+        if not expression_is_string(g, parser, pair[0]) and not expression_is_string(g, parser, pair[1]) {
+            break
+        }
+        last_first.add(pair[1])
+        root = pair[0]
+    }
+    last_first.add(root)
+    local const count int64 = last_first.length
+    local var values Value[] = []
+    local var index int64 = count - 1
+    while index >= 0 {
+        values.add(emit_expression(g, parser, last_first[index], string_type))
+        index = index - 1
+    }
+    local const result string = g.temporary()
+    if count == 2 {
+        g.put("  " + result + " = call ptr @sarlin_string_concat(ptr " + values[0].operand + ", ptr " + values[1].operand + ")\n")
+    } else {
+        # The runtime reads pointers from slots of 8 bytes on every target.
+        local const slots string = g.temporary()
+        g.allocate("  " + slots + " = alloca [" + count + " x i64]\n")
+        for value, position in values {
+            local const slot string = g.temporary()
+            g.put("  " + slot + " = getelementptr inbounds i8, ptr " + slots + ", i64 " + position * 8 + "\n")
+            g.store(value, slot)
+        }
+        g.put("  " + result + " = call ptr @sarlin_string_join(ptr " + slots + ", i64 " + count + ")\n")
+    }
+    for value in values {
+        g.release_value(value)
+    }
+    return Value.new(operand: result value_type: string_type)
 }
 
 func pick(condition bool, when_true string, when_false string) string {

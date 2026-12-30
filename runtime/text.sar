@@ -19,10 +19,28 @@ inline func sarlin_string_allocate(length uint64) address {
     return value
 }
 
+## Copies bytes between places that do not overlap. Up to 16 are moved in place, which is
+## faster than a call: as two moves of one size that meet or overlap in the middle.
+inline func sarlin_copy_bytes(target address, source address, length uint64) {
+    if length > 16 {
+        memory_copy(target, source, length)
+    } else if length >= 8 {
+        memory_copy(target, source, 8)
+        memory_copy(address_add(target, length - 8), address_add(source, length - 8), 8)
+    } else if length >= 4 {
+        memory_copy(target, source, 4)
+        memory_copy(address_add(target, length - 4), address_add(source, length - 4), 4)
+    } else if length != 0 {
+        store_uint8(target, 0, load_uint8(source, 0))
+        store_uint8(target, length / 2, load_uint8(source, length / 2))
+        store_uint8(target, length - 1, load_uint8(source, length - 1))
+    }
+}
+
 ## A string of length bytes copied from memory.
 func sarlin_string_from_memory(bytes address, length uint64) address {
     local const result address = sarlin_string_allocate(length)
-    memory_copy(address_add(result, SARLIN_STRING_SIZE), bytes, length)
+    sarlin_copy_bytes(address_add(result, SARLIN_STRING_SIZE), bytes, length)
     return result
 }
 
@@ -31,22 +49,30 @@ func sarlin_string_concat(left address, right address) address {
     local const right_length uint64 = load_uint64(right, SARLIN_STRING_LENGTH)
     local const result address = sarlin_string_allocate(left_length + right_length)
     local const data address = address_add(result, SARLIN_STRING_SIZE)
-    memory_copy(data, load_address(left, SARLIN_STRING_DATA), left_length)
-    memory_copy(address_add(data, left_length), load_address(right, SARLIN_STRING_DATA), right_length)
+    sarlin_copy_bytes(data, load_address(left, SARLIN_STRING_DATA), left_length)
+    sarlin_copy_bytes(address_add(data, left_length), load_address(right, SARLIN_STRING_DATA), right_length)
     return result
 }
 
-## Copies a byte at a time when there are few, which is faster than a call.
-inline func sarlin_copy_bytes(target address, source address, length uint64) {
-    if length <= 8 {
-        local var index uint64 = 0
-        while index < length {
-            store_uint8(target, index, load_uint8(source, index))
-            index = index + 1
-        }
-    } else {
-        memory_copy(target, source, length)
+## The texts in count slots, one after another as a new string.
+func sarlin_string_join(parts address, count int64) address {
+    local var length uint64 = 0
+    local var index int64 = 0
+    while index < count {
+        length = length + load_uint64(load_address(parts, index * 8), SARLIN_STRING_LENGTH)
+        index = index + 1
     }
+    local const result address = sarlin_string_allocate(length)
+    local var target address = address_add(result, SARLIN_STRING_SIZE)
+    index = 0
+    while index < count {
+        local const part address = load_address(parts, index * 8)
+        local const part_length uint64 = load_uint64(part, SARLIN_STRING_LENGTH)
+        sarlin_copy_bytes(target, load_address(part, SARLIN_STRING_DATA), part_length)
+        target = address_add(target, part_length)
+        index = index + 1
+    }
+    return result
 }
 
 ## The part of an append that needs a new block: left is shared, or has no room.

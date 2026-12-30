@@ -12,6 +12,7 @@ var MODULE_HEADER string[] = [
 var MODULE_DECLARATIONS string[] = [
     "\ndeclare i32 @printf(ptr, ...)\n",
     "declare ptr @sarlin_string_concat(ptr, ptr)\n",
+    "declare ptr @sarlin_string_join(ptr, i64)\n",
     "declare ptr @sarlin_string_append_owned(ptr, ptr)\n",
     "declare void @sarlin_string_retain(ptr)\n",
     "declare void @sarlin_string_release(ptr)\n",
