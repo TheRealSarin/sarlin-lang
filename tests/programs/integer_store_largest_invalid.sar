@@ -1,0 +1,17 @@
+#### The largest uint64 values do not fit a narrower signed type, though their last bits are
+#### those of a small negative number.
+
+func main() {
+    local var value uint64 = 127
+    local var small int8 = value
+    print(small)
+    value = 32767
+    local var short int16 = value
+    print(short)
+    value = 2147483647
+    local var middle int32 = value
+    print(middle)
+    value = 18446744073709551615
+    middle = value
+    print(middle)
+}

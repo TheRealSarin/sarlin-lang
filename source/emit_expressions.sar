@@ -739,7 +739,13 @@ func check_integer_fits(g Generator, value Value, destination int32) {
     local const source_llvm string = NATIVE.llvm(source)
     local const destination_llvm string = NATIVE.llvm(destination)
     local var fits string = ""
-    if NATIVE.bits[destination] < NATIVE.bits[source] {
+    if NATIVE.bits[destination] < NATIVE.bits[source] and NATIVE.signed[destination] and not NATIVE.signed[source] {
+        # Cut and extended again, the largest numbers would come back as they were.
+        local const one int64 = 1
+        local const largest int64 = shift_left(one, NATIVE.bits[destination] - 1) - 1
+        fits = g.temporary()
+        g.put("  " + fits + " = icmp ule " + source_llvm + " " + value.operand + ", " + largest + "\n")
+    } else if NATIVE.bits[destination] < NATIVE.bits[source] {
         local const cut string = g.temporary()
         local const back string = g.temporary()
         local const same string = g.temporary()

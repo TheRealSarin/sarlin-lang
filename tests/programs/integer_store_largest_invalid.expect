@@ -1,0 +1,8 @@
+test: unsigned_values_that_do_not_fit_a_narrower_signed_type_stop_the_program
+build: ok
+exit: 1
+error: runtime error: 18446744073709551615 does not fit in int32, which holds -2147483648 to 2147483647
+stdout:
+|127
+|32767
+|2147483647
