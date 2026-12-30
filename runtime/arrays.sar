@@ -82,8 +82,11 @@ inline func sarlin_array_first_capacity(length uint64) uint64 {
     return length
 }
 
-inline func sarlin_array_describe(data address, length uint64, element_size uint64, element_kind uint8) address {
-    local const array address = sarlin_pool_allocate(SARLIN_ARRAY_SIZE)
+## Fills in the header of an array with its own data. Arrays the runtime makes have headers
+## from the pool. Those of arrays written in the program come from malloc, which lets the
+## optimizer see that nothing else refers to them and keep their length and data at hand
+## in loops.
+inline func sarlin_array_describe(array address, pooled uint8, data address, length uint64, element_size uint64, element_kind uint8) address {
     store_uint64(array, SARLIN_ARRAY_REFERENCES, 1)
     store_uint64(array, SARLIN_ARRAY_LENGTH, length)
     store_address(array, SARLIN_ARRAY_DATA, data)
@@ -91,6 +94,7 @@ inline func sarlin_array_describe(data address, length uint64, element_size uint
     store_uint64(array, SARLIN_ARRAY_ITERATIONS, 0)
     store_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE, element_size)
     store_uint8(array, SARLIN_ARRAY_ELEMENT_KIND, element_kind)
+    store_uint8(array, SARLIN_ARRAY_POOLED, pooled)
     return array
 }
 
@@ -100,14 +104,19 @@ func sarlin_array_allocate(length uint64, element_size uint64, element_kind uint
     if multiply_overflows(capacity, element_size) {
         sarlin_out_of_memory(SARLIN_IMMORTAL)
     }
-    return sarlin_array_describe(sarlin_allocate(capacity * element_size), length, element_size, element_kind)
+    local const array address = sarlin_pool_allocate(SARLIN_ARRAY_SIZE)
+    return sarlin_array_describe(array, 1, sarlin_allocate(capacity * element_size), length, element_size, element_kind)
 }
 
 func sarlin_array_new(length uint64, element_size uint64, element_kind uint8) address {
+    local const array address = sarlin_allocate(SARLIN_ARRAY_SIZE)
+    local var data address = null
     if length == 0 {
-        return sarlin_array_allocate(0, element_size, element_kind)
+        data = sarlin_allocate(SARLIN_ARRAY_FIRST_CAPACITY * element_size)
+    } else {
+        data = sarlin_allocate_zeroed(length, element_size)
     }
-    return sarlin_array_describe(sarlin_allocate_zeroed(length, element_size), length, element_size, element_kind)
+    return sarlin_array_describe(array, 0, data, length, element_size, element_kind)
 }
 
 func sarlin_array_length(array address) uint64 {
@@ -162,7 +171,11 @@ func sarlin_array_release_elements(array address) {
 func sarlin_array_destroy(array address) {
     sarlin_array_release_elements(array)
     free(load_address(array, SARLIN_ARRAY_DATA))
-    sarlin_pool_free(array, SARLIN_ARRAY_SIZE)
+    if load_uint8(array, SARLIN_ARRAY_POOLED) == 0 {
+        free(array)
+    } else {
+        sarlin_pool_free(array, SARLIN_ARRAY_SIZE)
+    }
 }
 
 func sarlin_array_release(array address) {
@@ -576,7 +589,7 @@ func sarlin_string_split(value address, separator address) address {
     local const length int64 = load_int64(value, SARLIN_STRING_LENGTH)
     local const separator_length int64 = load_int64(separator, SARLIN_STRING_LENGTH)
     if separator_length == 0 {
-        local const whole address = sarlin_array_new(1, 8, SARLIN_KIND_STRING)
+        local const whole address = sarlin_array_allocate(1, 8, SARLIN_KIND_STRING)
         store_address(load_address(whole, SARLIN_ARRAY_DATA), 0, sarlin_string_range(value, 0, length))
         return whole
     }

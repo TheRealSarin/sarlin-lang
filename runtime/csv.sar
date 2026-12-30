@@ -90,12 +90,12 @@ func sarlin_csv_field(data address, length uint64, start uint64, after address) 
 func sarlin_csv_parse(text address) address {
     local const data address = load_address(text, SARLIN_STRING_DATA)
     local const length uint64 = load_uint64(text, SARLIN_STRING_LENGTH)
-    local const rows address = sarlin_array_new(0, 8, SARLIN_KIND_ARRAY)
+    local const rows address = sarlin_array_allocate(0, 8, SARLIN_KIND_ARRAY)
     local const after address = stack_bytes(16)
     local const slot address = stack_bytes(16)
     local var position uint64 = 0
     while position < length {
-        local const row address = sarlin_array_new(0, 8, SARLIN_KIND_STRING)
+        local const row address = sarlin_array_allocate(0, 8, SARLIN_KIND_STRING)
         local var more bool = true
         while more {
             store_address(slot, 0, sarlin_csv_field(data, length, position, after))

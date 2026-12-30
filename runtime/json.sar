@@ -723,7 +723,7 @@ func sarlin_json_parse_array(parser address, type_descriptor address, destinatio
         sarlin_json_fail(parser, text_address("array has no element type"))
     }
     sarlin_json_expect(parser, 91)
-    local const array address = sarlin_array_new(0, load_uint64(element_type, SARLIN_TYPE_SIZE), load_uint8(element_type, SARLIN_TYPE_KIND))
+    local const array address = sarlin_array_allocate(0, load_uint64(element_type, SARLIN_TYPE_SIZE), load_uint8(element_type, SARLIN_TYPE_KIND))
     store_address(destination, 0, array)
     sarlin_json_skip_space(parser)
     if sarlin_json_peek(parser) == 93 {

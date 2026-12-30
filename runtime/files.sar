@@ -620,7 +620,7 @@ func sarlin_text_sort(data address, count int64) {
 }
 
 func sarlin_directory_list(path address) address {
-    local const result address = sarlin_array_new(0, 8, SARLIN_KIND_STRING)
+    local const result address = sarlin_array_allocate(0, 8, SARLIN_KIND_STRING)
     if target_is("windows") {
         sarlin_directory_read_windows(path, result)
     } else if target_is("macos") {

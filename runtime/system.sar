@@ -33,7 +33,7 @@ func sarlin_texts_add(result address, data address, length int64) {
 
 ## The arguments the program was started with, without the program's own name.
 func sarlin_system_arguments() address {
-    local const result address = sarlin_array_new(0, 8, SARLIN_KIND_STRING)
+    local const result address = sarlin_array_allocate(0, 8, SARLIN_KIND_STRING)
     if target_is("windows") {
         sarlin_arguments_split(result, GetCommandLineW())
     } else if target_is("macos") {

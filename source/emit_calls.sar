@@ -100,7 +100,7 @@ func emit_call(g Generator, parser Parser, call int32, expected int32) Value {
                 argument = g.temporary()
                 g.put("  " + argument + " = fpext float " + value.operand + " to double\n")
             }
-            g.put("  call void @sarlin_print_f64(double " + argument + ")\n")
+            g.put("  call void @sarlin_print_f64(double " + argument + ") noinline\n")
         } else if NATIVE.string[value_type] {
             g.put("  call void @sarlin_string_print(ptr " + value.operand + ")\n")
             g.release_value(value)
@@ -148,10 +148,12 @@ func emit_direct_call(g Generator, parser Parser, target string, first string, a
     return result
 }
 
+## Prints a number. The call is kept out of line: the loop that writes the digits would
+## otherwise slow the loops of the function around it.
 func print_integer(g Generator, value Value) {
     local const signed_value bool = NATIVE.signed[value.value_type]
     local const wide Value = reinterpret_numeric(g, value, NATIVE.from_name(pick(signed_value, "int64", "uint64")))
-    g.put("  call void @" + pick(signed_value, "sarlin_print_i64", "sarlin_print_u64") + "(i64 " + wide.operand + ")\n")
+    g.put("  call void @" + pick(signed_value, "sarlin_print_i64", "sarlin_print_u64") + "(i64 " + wide.operand + ") noinline\n")
 }
 
 func emit_member_call(g Generator, parser Parser, call int32, parts int32[], arguments int32[], expected int32) Value {
