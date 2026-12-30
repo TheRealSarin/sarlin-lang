@@ -217,8 +217,6 @@ func sarlin_write_string(value address) {
     }
 }
 
-## The number 1 in each of eight bytes.
-const SARLIN_EVERY_BYTE uint64 = 72340172838076673
 ## How many bytes sarlin_string_find looks through before it tries memchr again.
 const SARLIN_FIND_STRETCH uint64 = 512
 
@@ -255,14 +253,12 @@ func sarlin_string_find(value address, search address, start uint64) int64 {
             stop = end
         }
         while position + 8 <= stop {
-            local const firsts uint64 = bit_xor(load_unaligned_uint64(data, position), first * SARLIN_EVERY_BYTE)
-            local const lasts uint64 = bit_xor(load_unaligned_uint64(data, position + wanted - 1), last * SARLIN_EVERY_BYTE)
-            local const wrong uint64 = bit_or(firsts, lasts)
-            # The highest bit of each byte that is zero in wrong. A byte after a zero one
-            # may be marked too, which the comparison settles.
-            local var places uint64 = bit_and(bit_and(wrong - SARLIN_EVERY_BYTE, bit_not(wrong)), 9259542123273814144)
+            local const firsts uint64 = bit_xor(load_unaligned_uint64(data, position), sarlin_eight_times(first))
+            local const lasts uint64 = bit_xor(load_unaligned_uint64(data, position + wanted - 1), sarlin_eight_times(last))
+            # Bytes after the first one marked may be marked wrongly. The comparison tells.
+            local var places uint64 = sarlin_first_zero(bit_or(firsts, lasts))
             while places != 0 {
-                local const place uint64 = position + shift_right(count_trailing_zeros(places), 3)
+                local const place uint64 = position + sarlin_marked_byte(places)
                 if memcmp(address_add(data, place), pattern, wanted) == 0 {
                     return place
                 }
