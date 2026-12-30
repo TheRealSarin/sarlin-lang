@@ -1,0 +1,79 @@
+#### Loops through a range that index arrays with their variable read and write the same
+#### elements whether or not the range is known to be inside before it starts.
+
+class Image {
+    var pixels float32[] = [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]
+    var total float64 = 0.0
+}
+
+func scale(values float32[], by float32) {
+    for i in 0 to values.length - 1 {
+        values[i] = values[i] * by + 1.0
+    }
+}
+
+func smooth(values int64[], result int64[], first int64, last int64) {
+    for i in first to last {
+        result[i] = values[i - 1] + values[i] + values[i + 1]
+    }
+}
+
+func multiply(a int64[][], b int64[][], result int64[][]) {
+    for i in 0 to a.length - 1 {
+        for k in 0 to b.length - 1 {
+            for j in 0 to b.length - 1 {
+                result[i][j] = result[i][j] + a[i][k] * b[k][j]
+            }
+        }
+    }
+}
+
+func first_above(values int64[], limit int64, last int64) int64 {
+    for i in 0 to last {
+        if values[i] > limit {
+            return i
+        }
+    }
+    return -1
+}
+
+func brighten(image Image, last int64) {
+    for i in 0 to last {
+        image.pixels[i] = image.pixels[i] + 1.0
+        image.total = image.total + image.pixels[i]
+    }
+}
+
+func main() {
+    local var values float32[] = [1.0, 2.0, 3.0]
+    scale(values, 2.0)
+    print(values)
+    local const numbers int64[] = [1, 2, 3, 4, 5, 6]
+    local var sums int64[] = [0, 0, 0, 0, 0, 0]
+    smooth(numbers, sums, 1, 4)
+    print(sums)
+    # Down, and from the last element: position -1 is the last one.
+    smooth(numbers, sums, 4, 2)
+    smooth(numbers, sums, 0, 1)
+    print(sums)
+    local var product int64[][] = [[0, 0], [0, 0]]
+    multiply([[1, 2], [3, 4]], [[5, 6], [7, 8]], product)
+    print(product)
+    print(first_above(numbers, 3, 5))
+    # The loop ends before the position that is outside.
+    print(first_above(numbers, 3, 100))
+    local const image Image = Image.new()
+    brighten(image, 5)
+    print(image.pixels)
+    print(image.total)
+    local var grown int64[] = [1]
+    for i in 0 to 4 {
+        grown.add(grown[i] * 2)
+    }
+    print(grown)
+    for i in 0 to 2 {
+        grown[i] = grown[i] + grown[-1]
+    }
+    print(grown)
+    brighten(image, 6)
+}

@@ -201,7 +201,7 @@ func index_value(g Generator, parser Parser, expression int32) Value {
             local const element_type int32 = NATIVE.element(borrowed.value_type)
             local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
             local const index string = integer_to_i64(g, position)
-            local const address string = g.element_address(borrowed.operand, index, element_type, true)
+            local const address string = g.element_address(borrowed.operand, index, element_type, not g.known_indexes.contains(expression))
             local const result Value = loaded_value(g, address, element_type)
             g.retain_operand(result.operand, element_type)
             return result
@@ -224,7 +224,7 @@ func index_value(g Generator, parser Parser, expression int32) Value {
     local const element_type int32 = NATIVE.element(array.value_type)
     local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
     local const index string = integer_to_i64(g, position)
-    local const address string = g.element_address(array.operand, index, element_type, true)
+    local const address string = g.element_address(array.operand, index, element_type, not g.known_indexes.contains(expression))
     local const result Value = loaded_value(g, address, element_type)
     g.retain_operand(result.operand, element_type)
     g.release_value(array)
@@ -292,7 +292,7 @@ func borrowed_place(g Generator, parser Parser, expression int32, found Value) b
         }
         local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
         local const index string = integer_to_i64(g, position)
-        local const address string = g.element_address(array.operand, index, element_type, true)
+        local const address string = g.element_address(array.operand, index, element_type, not g.known_indexes.contains(expression))
         local const result string = g.temporary()
         g.put("  " + result + " = load ptr, ptr " + address + "\n")
         found.operand = result
@@ -376,7 +376,7 @@ func borrowed_array(g Generator, parser Parser, expression int32, found Value) b
         }
         local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
         local const index string = integer_to_i64(g, position)
-        local const address string = g.element_address(array.operand, index, element_type, true)
+        local const address string = g.element_address(array.operand, index, element_type, not g.known_indexes.contains(expression))
         local const result string = g.temporary()
         g.put("  " + result + " = load ptr, ptr " + address + "\n")
         found.operand = result
@@ -475,7 +475,7 @@ func emit_member_assignment(g Generator, parser Parser, target int32, value_node
     local const position Value = emit_expression(g, parser, parts[1], NO_NATIVE)
     local const index string = integer_to_i64(g, position)
     local const value Value = emit_expression(g, parser, value_node, element_type)
-    local const address string = g.element_address(array.operand, index, element_type, true)
+    local const address string = g.element_address(array.operand, index, element_type, not g.known_indexes.contains(target))
     if NATIVE.is_managed(element_type) {
         local const old string = g.temporary()
         g.put("  " + old + " = load ptr, ptr " + address + "\n")

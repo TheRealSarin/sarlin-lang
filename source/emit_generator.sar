@@ -58,6 +58,8 @@ class Generator {
     ## Whether functions of the program run while the component being reached is in use.
     ## They could replace the object it is a part of.
     var holds_owners bool = false
+    ## The INDEX nodes whose position was compared with the length before their loop.
+    var known_indexes dictionary[int32, bool] = []
     ## Whether a '+' joins text, and the natural type of an operation, by their node. Each
     ## operation of a long expression asks for those of all the operations inside it.
     var text_joins dictionary[int32, bool] = []

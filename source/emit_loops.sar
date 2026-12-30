@@ -185,13 +185,35 @@ func emit_range_for(g Generator, parser Parser, value_name int32, start_node int
     local const value_address string = g.temporary()
     g.allocate("  " + value_address + " = alloca " + width + "\n")
     g.put("  store " + width + " " + start.operand + ", ptr " + value_address + "\n")
+    local const name string = parser.token_text(parser.first_tokens[value_name])
+    local const end_label string = g.label("range.end")
+    local const found RangeIndexes = range_indexes(g, parser, name, body)
+    if not found.nodes.is_empty() {
+        # The loop is emitted twice: once for when every index is known to be inside.
+        local const other_label string = g.label("range.checked")
+        go_on_if(g, ascending, other_label)
+        local const proven int32[] = prove_range_indexes(g, parser, found, integer_to_i64(g, start), integer_to_i64(g, end), other_label)
+        for node in proven {
+            g.known_indexes[node] = true
+        }
+        emit_range_loop(g, parser, name, value_address, end, "1", end_label, body)
+        g.known_indexes = []
+        g.put(other_label + ":\n")
+    }
+    emit_range_loop(g, parser, name, value_address, end, ascending, end_label, body)
+    g.put(end_label + ":\n")
+}
+
+## The loop itself. The step is "1", or the condition that tells whether it goes up.
+func emit_range_loop(g Generator, parser Parser, name string, value_address string, end Value, step string, end_label string, body int32) {
+    local const value_type int32 = end.value_type
+    local const width string = NATIVE.llvm(value_type)
     local const body_label string = g.label("range.body")
     local const increment_label string = g.label("range.increment")
     local const step_label string = g.label("range.step")
-    local const end_label string = g.label("range.end")
     g.put("  br label %" + body_label + "\n" + body_label + ":\n")
     local const outer OuterScope = enter_scope(g)
-    g.set_local(parser.token_text(parser.first_tokens[value_name]), value_address, value_type)
+    g.set_local(name, value_address, value_type)
     push_loop(g, increment_label, end_label, outer.managed_count, "", false)
     g.terminated = false
     emit_statements(g, parser, body)
@@ -203,9 +225,14 @@ func emit_range_for(g Generator, parser Parser, value_name int32, start_node int
     local const current string = g.temporary()
     local const finished string = g.temporary()
     g.put(increment_label + ":\n  " + current + " = load " + width + ", ptr " + value_address + "\n  " + finished + " = icmp eq " + width + " " + current + ", " + end.operand + "\n  br i1 " + finished + ", label %" + end_label + ", label %" + step_label + "\n" + step_label + ":\n")
-    local const delta string = g.temporary()
     local const following string = g.temporary()
-    g.put("  " + delta + " = select i1 " + ascending + ", " + width + " 1, " + width + " -1\n  " + following + " = add " + width + " " + current + ", " + delta + "\n  store " + width + " " + following + ", ptr " + value_address + "\n  br label %" + body_label + "\n" + end_label + ":\n")
+    if step == "1" {
+        g.put("  " + following + " = add " + pick(NATIVE.signed[value_type], "nsw ", "nuw ") + width + " " + current + ", 1\n")
+    } else {
+        local const delta string = g.temporary()
+        g.put("  " + delta + " = select i1 " + step + ", " + width + " 1, " + width + " -1\n  " + following + " = add " + width + " " + current + ", " + delta + "\n")
+    }
+    g.put("  store " + width + " " + following + ", ptr " + value_address + "\n  br label %" + body_label + "\n")
     leave_scope(g, outer)
 }
 

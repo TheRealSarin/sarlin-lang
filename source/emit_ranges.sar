@@ -1,0 +1,265 @@
+## Loops through ranges that index arrays with their variable. When nothing in the body
+## can change the length of an array, one comparison before the loop tells whether every
+## element it asks for is there, and then the loop runs without asking again.
+
+## The most syntax tree nodes the body of a loop that is emitted twice may have.
+const LARGEST_COPIED_BODY int32 = 240
+const LARGEST_INDEX_OFFSET int64 = 1000
+
+## The places in a loop's body where an array is indexed with the loop's variable, plus
+## or minus a constant.
+class RangeIndexes {
+    var name string = ""
+    ## The variables the body assigns or declares.
+    var changed dictionary[string, bool] = []
+    var nodes int32[] = []
+    ## The smallest and the largest constant added to the variable, for each node.
+    var lowest int64[] = []
+    var highest int64[] = []
+}
+
+## Finds what a loop's body indexes with the variable, or nothing when the body may
+## change an array, call a function or loop itself.
+func range_indexes(g Generator, parser Parser, name string, body int32) RangeIndexes {
+    local const found RangeIndexes = RangeIndexes.new(name: name)
+    local const size int32 = parser.sizes[body]
+    if size > LARGEST_COPIED_BODY {
+        return found
+    }
+    local const first int32 = body - size + 1
+    local var candidates int32[] = []
+    for offset in 0 to size - 1 {
+        local const node int32 = first + offset
+        local const kind uint8 = parser.kinds[node]
+        if kind == NODE_INDEX {
+            candidates.add(node)
+        } else if kind == NODE_VAR or kind == NODE_CONST {
+            if NATIVE.is_managed(NATIVE.from_reference(parser, parser.child_of_kind(node, NODE_TYPE))) {
+                return found
+            }
+            found.changed[parser.declared_name(node)] = true
+        } else if kind == NODE_ASSIGN {
+            local const target string = parser.token_text(parser.first_tokens[parser.child_at(node, 0)])
+            if g.names_a_value(target) and not found.changed.contains(target) and NATIVE.is_managed(g.find_storage(target).value_type) {
+                return found
+            }
+            found.changed[target] = true
+        } else if kind == NODE_ASSIGN_MEMBER {
+            if not writes_plain_place(parser, parser.child_at(node, 0)) {
+                return found
+            }
+        } else if kind == NODE_CALL {
+            if not computes_a_number(parser, node) {
+                return found
+            }
+        } else if not (kind <= NODE_BLOCK and kind >= NODE_TYPE) and kind != NODE_NAME and kind != NODE_IF and kind != NODE_BREAK and kind != NODE_CONTINUE and not is_binary_kind(kind) and not (kind >= NODE_TRUE and kind <= NODE_MEMBER) and kind != NODE_NOT and kind != NODE_NEGATE {
+            return found
+        }
+    }
+    if found.changed.contains(name) {
+        return found
+    }
+    for node in candidates {
+        add_range_index(parser, found, node)
+    }
+    return found
+}
+
+## Whether assigning to a field or an element replaces a number, a bool or another value
+## that is not counted, in an object or a collection of the program itself.
+func writes_plain_place(parser Parser, target int32) bool {
+    local const container int32 = BACKEND.own_types[parser.child_at(target, 0)]
+    if container == NO_TYPE {
+        return false
+    }
+    local const owner int32 = NATIVE.from_checked(container)
+    if owner == NO_NATIVE {
+        return false
+    }
+    if parser.kinds[target] == NODE_MEMBER {
+        if not NATIVE.is_object(owner) {
+            return false
+        }
+        local const key string = NATIVE.objects[owner] + "." + parser.name_of(target)
+        return not is_imported_class(NATIVE.objects[owner]) and BACKEND.field_types.contains(key) and not NATIVE.is_managed(BACKEND.field_types[key])
+    }
+    return NATIVE.is_array(owner) and not NATIVE.is_managed(NATIVE.element(owner))
+}
+
+## Whether a call only computes a number from others, like square_root.
+func computes_a_number(parser Parser, call int32) bool {
+    local const callee int32 = parser.child_at(call, 0)
+    if parser.kinds[callee] != NODE_IDENTIFIER {
+        return false
+    }
+    local const name string = parser.token_text(parser.first_tokens[callee])
+    return FIXED_BUILT_INS.contains(name)
+}
+
+func add_range_index(parser Parser, found RangeIndexes, node int32) {
+    local const index int32 = parser.child_at(node, 1)
+    local const kind uint8 = parser.kinds[index]
+    local var offset int64 = 0
+    local var variable int32 = index
+    if kind == NODE_ADD or kind == NODE_SUBTRACT {
+        variable = parser.child_at(index, 0)
+        local const constant int32 = parser.child_at(index, 1)
+        if parser.kinds[constant] != NODE_INTEGER {
+            return
+        }
+        local const digits string = parser.token_text(parser.first_tokens[constant])
+        if parser.first_tokens[constant] != parser.last_tokens[constant] or digits.length > 3 or digits.length == 0 {
+            return
+        }
+        for digit in digits.to_bytes() {
+            if digit < 48 or digit > 57 {
+                return
+            }
+            offset = offset * 10 + digit - 48
+        }
+        if kind == NODE_SUBTRACT {
+            offset = 0 - offset
+        }
+    }
+    if parser.kinds[variable] != NODE_IDENTIFIER or parser.token_text(parser.first_tokens[variable]) != found.name {
+        return
+    }
+    local const array int32 = parser.child_at(node, 0)
+    if not is_steady_array(parser, found, array) {
+        return
+    }
+    found.nodes.add(node)
+    found.lowest.add(offset)
+    found.highest.add(offset)
+}
+
+## Whether an expression names the same array all through the loop: a variable, a field
+## of an object in a variable, or a row of such an array at a position that stays.
+func is_steady_array(parser Parser, found RangeIndexes, array int32) bool {
+    local const kind uint8 = parser.kinds[array]
+    if kind == NODE_IDENTIFIER {
+        return not found.changed.contains(parser.token_text(parser.first_tokens[array]))
+    }
+    if kind == NODE_MEMBER {
+        local const object int32 = parser.child_at(array, 0)
+        return parser.kinds[object] == NODE_IDENTIFIER and not found.changed.contains(parser.token_text(parser.first_tokens[object]))
+    }
+    if kind == NODE_INDEX {
+        local const position int32 = parser.child_at(array, 1)
+        if parser.kinds[position] != NODE_IDENTIFIER {
+            return false
+        }
+        local const name string = parser.token_text(parser.first_tokens[position])
+        return name != found.name and not found.changed.contains(name) and is_steady_array(parser, found, parser.child_at(array, 0))
+    }
+    return false
+}
+
+## Loads an array the loop indexes, going to the label when it cannot be reached. The
+## operand is "" when this is not a place that can be loaded so.
+func probe_array(g Generator, parser Parser, array int32, otherwise string, rows int32[]) Value {
+    local const result Value = Value.new()
+    local const kind uint8 = parser.kinds[array]
+    if kind == NODE_IDENTIFIER {
+        local const storage Storage = g.find_storage(parser.token_text(parser.first_tokens[array]))
+        if storage.address.length == 0 or not (NATIVE.is_array(storage.value_type) or NATIVE.is_object(storage.value_type)) or g.is_component(storage.value_type) {
+            return result
+        }
+        result.operand = g.temporary()
+        result.value_type = storage.value_type
+        g.put("  " + result.operand + " = load ptr, ptr " + storage.address + "\n")
+        return result
+    }
+    if kind == NODE_MEMBER {
+        local const object Value = probe_array(g, parser, parser.child_at(array, 0), otherwise, rows)
+        if object.operand.length == 0 or not NATIVE.is_object(object.value_type) {
+            return result
+        }
+        local const owner string = NATIVE.objects[object.value_type]
+        local const key string = owner + "." + parser.name_of(array)
+        if is_imported_class(owner) or not BACKEND.field_offsets.contains(key) or not NATIVE.is_array(BACKEND.field_types[key]) {
+            return result
+        }
+        local const present string = g.temporary()
+        g.put("  " + present + " = icmp ne ptr " + object.operand + ", null\n")
+        go_on_if(g, present, otherwise)
+        local const address string = g.object_payload_address(object.operand, BACKEND.field_offsets[key])
+        result.operand = g.temporary()
+        result.value_type = BACKEND.field_types[key]
+        g.put("  " + result.operand + " = load ptr, ptr " + address + "\n")
+        return result
+    }
+    local const table Value = probe_array(g, parser, parser.child_at(array, 0), otherwise, rows)
+    if table.operand.length == 0 or not NATIVE.is_array(table.value_type) or not NATIVE.is_array(NATIVE.element(table.value_type)) {
+        return result
+    }
+    local const position Value = emit_expression(g, parser, parser.child_at(array, 1), NO_NATIVE)
+    local const index string = integer_to_i64(g, position)
+    local const inside string = g.temporary()
+    g.put("  " + inside + " = icmp ult i64 " + index + ", " + array_length(g, table.operand) + "\n")
+    go_on_if(g, inside, otherwise)
+    local const element_type int32 = NATIVE.element(table.value_type)
+    local const address string = g.element_address(table.operand, index, element_type, false)
+    result.operand = g.temporary()
+    result.value_type = element_type
+    g.put("  " + result.operand + " = load ptr, ptr " + address + "\n")
+    rows.add(array)
+    return result
+}
+
+func array_length(g Generator, array string) string {
+    local const address string = g.temporary()
+    local const length string = g.temporary()
+    g.put("  " + address + " = getelementptr inbounds i8, ptr " + array + ", i64 " + ARRAY_LENGTH_OFFSET + "\n  " + length + " = load i64, ptr " + address + ", !tbaa !" + ARRAY_LENGTH_ACCESS + "\n")
+    return length
+}
+
+func go_on_if(g Generator, condition string, otherwise string) {
+    local const next string = g.label("range.known")
+    g.put("  br i1 " + condition + ", label %" + next + ", label %" + otherwise + "\n" + next + ":\n")
+}
+
+## Emits the comparisons that show which indexes are always inside, going to the label
+## when one may not be, and gives the nodes that need no check after them.
+func prove_range_indexes(g Generator, parser Parser, found RangeIndexes, start string, end string, otherwise string) int32[] {
+    local var proven int32[] = []
+    local var lengths dictionary[string, string] = []
+    local var rows int32[] = []
+    for node, position in found.nodes {
+        local const array int32 = parser.child_at(node, 0)
+        local const text string = parser.token_text(parser.first_tokens[array]) + words_after(parser, parser.first_tokens[array], parser.last_tokens[array])
+        if not lengths.contains(text) {
+            local const value Value = probe_array(g, parser, array, otherwise, rows)
+            if value.operand.length == 0 or not NATIVE.is_array(value.value_type) {
+                lengths[text] = ""
+            } else {
+                lengths[text] = array_length(g, value.operand)
+            }
+        }
+        local const length string = lengths[text]
+        if length.length == 0 {
+            continue
+        }
+        local const above string = g.temporary()
+        local const limit string = g.temporary()
+        local const below string = g.temporary()
+        local const both string = g.temporary()
+        g.put("  " + above + " = icmp sge i64 " + start + ", " + (0 - found.lowest[position]) + "\n  " + limit + " = sub nsw i64 " + length + ", " + found.highest[position] + "\n  " + below + " = icmp slt i64 " + end + ", " + limit + "\n  " + both + " = and i1 " + above + ", " + below + "\n")
+        go_on_if(g, both, otherwise)
+        proven.add(node)
+    }
+    for row in rows {
+        proven.add(row)
+    }
+    return proven
+}
+
+func words_after(parser Parser, first int32, last int32) string {
+    local var text TextBuilder = TextBuilder.new()
+    local var token int32 = first + 1
+    while token <= last {
+        text.add(" " + parser.token_text(token))
+        token = token + 1
+    }
+    return text.build()
+}
