@@ -424,6 +424,13 @@ class MacroShape {
 func function_macros(headers string[], include_directories string[]) dictionary[string, MacroShape] {
     local var macros dictionary[string, MacroShape] = []
     local var clang_run ClangRun = run_clang_with("-x c -E -dM", header_includes(headers), include_directories)
+    # Old headers have bytes in their texts that are not UTF-8. No macro read here has
+    # others than ASCII in its name.
+    for byte, index in clang_run.output {
+        if byte > 127 {
+            clang_run.output[index] = 63
+        }
+    }
     local const text string = clang_run.output.to_text()
     for line in text_lines(text) {
         if not line.starts_with("#define ") {

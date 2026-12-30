@@ -2,7 +2,7 @@
 #### the scenarios around C code that need more than one build.
 
 func cli_tests() string[] {
-    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "invalid_utf8_bytes_are_reported_in_sources_and_project_files", "c_headers_come_from_the_folder_of_the_program", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
+    return ["help_and_version_are_available", "checks_builds_and_runs_a_source_file", "creates_a_project_that_can_be_checked", "builds_and_runs_in_folders_named_outside_ascii", "emit_llvm_writes_ir_that_clang_accepts", "invalid_utf8_bytes_do_not_become_text", "invalid_utf8_bytes_are_reported_in_sources_and_project_files", "c_headers_come_from_the_folder_of_the_program", "c_headers_may_have_bytes_that_are_not_utf8", "projects_include_header_folders_and_link_native_files", "packages_build_native_sources_once_and_rebuild_when_headers_change"]
 }
 
 func run_cli_test(setting Setting, name string, results Results) {
@@ -24,6 +24,8 @@ func run_cli_test(setting Setting, name string, results Results) {
         invalid_utf8_sources(setting, workspace, results)
     } else if name == "c_headers_come_from_the_folder_of_the_program" {
         header_folders(setting, workspace, results)
+    } else if name == "c_headers_may_have_bytes_that_are_not_utf8" {
+        old_header(setting, workspace, results)
     } else if name == "projects_include_header_folders_and_link_native_files" {
         linked_project(setting, workspace, results)
     } else if name == "packages_build_native_sources_once_and_rebuild_when_headers_change" {
@@ -182,6 +184,14 @@ func header_folders(setting Setting, workspace Workspace, results Results) {
     local const ran Output = compile(setting, workspace, ["run", "own/main.sar"])
     results.expect(ran.code == 0, ran.err)
     results.expect(ran.out.ends_with("4\n1\n"), ran.out)
+}
+
+func old_header(setting Setting, workspace Workspace, results Results) {
+    write_broken(workspace.folder("old.h"), "/* Caf~ */\n#define PLACE \"caf~\"\n#define DOUBLE(x) ((x) * 2)\n")
+    write_file(workspace.folder("old.sar"), "external C \"old.h\"\n\nfunc main() {\n    print(DOUBLE(4))\n}\n")
+    local const ran Output = compile(setting, workspace, ["run", "old.sar"])
+    results.expect(ran.code == 0, ran.err)
+    results.expect(ran.out.ends_with("8\n"), ran.out)
 }
 
 func write_broken(path string, text string) {
