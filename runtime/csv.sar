@@ -30,22 +30,36 @@ inline func sarlin_csv_plain_end(data address, start uint64, length uint64) uint
     return position
 }
 
+## The first position from start on that holds a quote, or length.
+inline func sarlin_csv_quote(data address, start uint64, length uint64) uint64 {
+    local var position uint64 = start
+    while position + 8 <= length {
+        local const marks uint64 = sarlin_first_equal(load_unaligned_uint64(data, position), 34)
+        if marks != 0 {
+            return position + sarlin_marked_byte(marks)
+        }
+        position = position + 8
+    }
+    while position < length and load_uint8(data, position) != 34 {
+        position = position + 1
+    }
+    return position
+}
+
 ## A quoted field whose opening quote is at start. The position after it goes to after.
 func sarlin_csv_quoted_field(data address, length uint64, start uint64, after address) address {
     local var position uint64 = start + 1
     local var doubled uint64 = 0
     while true {
+        position = sarlin_csv_quote(data, position, length)
         if position >= length {
             sarlin_csv_fail(position, text_address("unterminated quoted field"))
         }
-        if load_uint8(data, position) != 34 {
-            position = position + 1
-        } else if position + 1 < length and load_uint8(data, position + 1) == 34 {
-            doubled = doubled + 1
-            position = position + 2
-        } else {
+        if position + 1 >= length or load_uint8(data, position + 1) != 34 {
             break
         }
+        doubled = doubled + 1
+        position = position + 2
     }
     store_uint64(after, 0, position + 1)
     if position + 1 < length {
@@ -62,14 +76,16 @@ func sarlin_csv_quoted_field(data address, length uint64, start uint64, after ad
     local const text address = load_address(field, SARLIN_STRING_DATA)
     local var source uint64 = start + 1
     local var written uint64 = 0
+    # Each run up to a doubled quote is copied with one of its quotes.
     while source < position {
-        local const byte uint8 = load_uint8(data, source)
-        store_uint8(text, written, byte)
-        written = written + 1
-        source = source + 1
-        if byte == 34 {
-            source = source + 1
+        local const quote uint64 = sarlin_csv_quote(data, source, position)
+        local var run uint64 = quote - source
+        if quote < position {
+            run = run + 1
         }
+        sarlin_copy_bytes(address_add(text, written), address_add(data, source), run)
+        written = written + run
+        source = quote + 2
     }
     return field
 }
@@ -94,8 +110,11 @@ func sarlin_csv_parse(text address) address {
     local const after address = stack_bytes(16)
     local const slot address = stack_bytes(16)
     local var position uint64 = 0
+    local var fields uint64 = 0
     while position < length {
-        local const row address = sarlin_array_allocate(0, 8, SARLIN_KIND_STRING)
+        # Room for as many fields as the row before had.
+        local const row address = sarlin_array_allocate(fields, 8, SARLIN_KIND_STRING)
+        store_uint64(row, SARLIN_ARRAY_LENGTH, 0)
         local var more bool = true
         while more {
             store_address(slot, 0, sarlin_csv_field(data, length, position, after))
@@ -113,6 +132,7 @@ func sarlin_csv_parse(text address) address {
                 }
             }
         }
+        fields = load_uint64(row, SARLIN_ARRAY_LENGTH)
         store_address(slot, 0, row)
         sarlin_array_add(rows, slot)
     }
