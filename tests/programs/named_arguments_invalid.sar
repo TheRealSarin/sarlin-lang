@@ -1,0 +1,15 @@
+#### The values of named arguments may only use names that exist, and in a global only the
+#### globals before it.
+
+class Label {
+    var text string = ""
+}
+
+var early Label = Label.new(text: later)
+var later string = "x"
+
+func main() {
+    local var label Label = Label.new(text: missing_here)
+    label = Label.new(text: later)
+    print(label.text)
+}

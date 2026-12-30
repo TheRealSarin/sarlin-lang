@@ -587,17 +587,26 @@ class TypeCheck {
             seed_owner(parser, owner, locals)
             current_methods = owner_methods(parser, owner)
         }
+        # The types of other functions were checked with their signatures.
+        local const owned bool = owner != NO_TYPE
         local var expected_return int32 = NO_TYPE
         local var body int32 = -1
         for part in parser.children(function) {
             local const kind uint8 = parser.kinds[part]
             if kind == NODE_PARAMETER or kind == NODE_TAKE_PARAMETER {
-                local const found int32 = resolve_type(parser, parser.child_of_kind(part, NODE_TYPE), false)
+                local const reference int32 = parser.child_of_kind(part, NODE_TYPE)
+                local const found int32 = resolve_type(parser, reference, owned)
                 if found != NO_TYPE {
                     locals[parser.declared_name(part)] = found
+                    if owned {
+                        validate_dictionary_key_types(parser, found, reference)
+                    }
                 }
             } else if kind == NODE_TYPE {
-                expected_return = resolve_type(parser, part, false)
+                expected_return = resolve_type(parser, part, owned)
+                if owned and expected_return != NO_TYPE {
+                    validate_dictionary_key_types(parser, expected_return, part)
+                }
             } else if kind == NODE_BLOCK {
                 body = part
             }
@@ -758,7 +767,10 @@ class TypeCheck {
                 if kind == NODE_RUN {
                     error(parser, "keep the job from 'run' in a variable, or start it inside 'together'", statement)
                 }
-                check_expression(parser, statement, NO_TYPE, locals, visible)
+                local const found int32 = check_expression(parser, statement, NO_TYPE, locals, visible)
+                if found != NO_TYPE and TYPES.kinds[found] == TYPE_NAMESPACE {
+                    error(parser, "a namespace is not a value; call one of its functions", statement)
+                }
             }
         }
         return definitely_returns
@@ -930,7 +942,7 @@ class TypeCheck {
             target_member = name
             return member_type
         }
-        local const collection int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        local const collection int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
         if collection == NO_TYPE {
             return NO_TYPE
         }
@@ -1396,6 +1408,9 @@ class TypeCheck {
         }
         local const owner_at int32 = owner_node(parser, owner)
         if owner_at < 0 {
+            if kind == TYPE_CALLABLE or kind == TYPE_SHAPE {
+                return no_member(parser, "a callable has no member named '" + name + "'", node)
+            }
             return MEMBER_NONE
         }
         local const field int32 = field_named(parser, owner_at, name)
@@ -1492,7 +1507,7 @@ class TypeCheck {
             if TYPES.is_numeric(expected) {
                 numeric_expected = expected
             }
-            local const operand int32 = check_expression(parser, parser.children(expression)[0], numeric_expected, locals, visible)
+            local const operand int32 = check_value(parser, parser.children(expression)[0], numeric_expected, locals, visible)
             if operand == NO_TYPE {
                 return NO_TYPE
             }
@@ -1617,7 +1632,7 @@ class TypeCheck {
             for argument in arguments {
                 check_printed(parser, argument, locals, visible)
             }
-            return NO_TYPE
+            return call_result(parser, "print", NO_TYPE, expected, call)
         }
         if name == "write" and callable_signature(name, locals, visible) == NO_TYPE and not current_methods.contains("write") {
             if arguments.length != 1 {
@@ -1680,6 +1695,13 @@ class TypeCheck {
         }
         if TYPES.kinds[found] == TYPE_CALLABLE or TYPES.kinds[found] == TYPE_SHAPE {
             error(parser, "a callable cannot be printed directly; call it with '(...)'", argument)
+        }
+        local const kind uint8 = TYPES.kinds[found]
+        if kind == TYPE_CLASS or kind == TYPE_DEFINE {
+            error(parser, "'" + TYPES.name(found) + "' cannot be printed directly; print its fields", argument)
+        }
+        if kind == TYPE_NAMESPACE or kind == TYPE_SIGNAL {
+            error(parser, "a " + pick(kind == TYPE_SIGNAL, "signal", "namespace") + " cannot be printed", argument)
         }
         if TYPES.contains_job(found) {
             error(parser, "a job cannot be printed directly; print the result of '.wait()'", argument)
@@ -1806,10 +1828,14 @@ class TypeCheck {
             } else if parser.kinds[first] == NODE_FLOAT {
                 value_type = TYPE_FLOAT32
             } else {
-                value_type = check_expression(parser, first, NO_TYPE, locals, visible)
+                value_type = check_value(parser, first, NO_TYPE, locals, visible)
             }
         }
         if value_type == NO_TYPE {
+            return NO_TYPE
+        }
+        if not TYPES.is_numeric(value_type) {
+            error(parser, name + " requires a number, found '" + TYPES.describe(value_type) + "'", arguments[0])
             return NO_TYPE
         }
         if float_only and not TYPES.is_float(value_type) {
@@ -2028,6 +2054,11 @@ class TypeCheck {
             }
         }
         if found == NO_TYPE {
+            if functions.contains(name) {
+                error(parser, "'" + name + "' is a function, not a value; call it with '(...)'", identifier)
+            } else if class_named(name) >= 0 or define_named(name) >= 0 or shape_named(name) >= 0 {
+                error(parser, "'" + name + "' is a type, not a value", identifier)
+            }
             return NO_TYPE
         }
         return expect_type(parser, found, expected, identifier)
@@ -2067,7 +2098,7 @@ class TypeCheck {
 
     func check_index(parser Parser, index int32, expected int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
         local const parts int32[] = parser.children(index)
-        local const collection int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        local const collection int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
         if collection == NO_TYPE {
             return NO_TYPE
         }
@@ -2195,7 +2226,7 @@ class TypeCheck {
             return expect_type(parser, TYPE_BOOL, expected, binary)
         }
         if kind >= NODE_GREATER {
-            local const left int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+            local const left int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
             local const right int32 = check_compared(parser, parts[1], left, locals, visible)
             local var operand int32 = left
             if operand == NO_TYPE {
@@ -2208,14 +2239,14 @@ class TypeCheck {
         }
         if parser.kinds[parts[0]] == NODE_NULL {
             if parser.kinds[parts[1]] != NODE_NULL {
-                local const right int32 = check_expression(parser, parts[1], NO_TYPE, locals, visible)
+                local const right int32 = check_value(parser, parts[1], NO_TYPE, locals, visible)
                 if right != NO_TYPE {
                     check_expression(parser, parts[0], right, locals, visible)
                 }
             }
             return expect_type(parser, TYPE_BOOL, expected, binary)
         }
-        local const left int32 = check_expression(parser, parts[0], NO_TYPE, locals, visible)
+        local const left int32 = check_value(parser, parts[0], NO_TYPE, locals, visible)
         local const right int32 = check_compared(parser, parts[1], left, locals, visible)
         local var either int32 = left
         if either == NO_TYPE {
@@ -2309,14 +2340,14 @@ class TypeCheck {
                 return found
             }
         }
-        return check_expression(parser, operand, NO_TYPE, locals, visible)
+        return check_value(parser, operand, NO_TYPE, locals, visible)
     }
 
     func check_compared(parser Parser, right int32, left int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
         if not TYPES.is_numeric(left) or is_numeric_literal(parser, right) {
             return check_expression(parser, right, left, locals, visible)
         }
-        local const found int32 = check_expression(parser, right, NO_TYPE, locals, visible)
+        local const found int32 = check_value(parser, right, NO_TYPE, locals, visible)
         if found == NO_TYPE {
             return NO_TYPE
         }

@@ -1,0 +1,48 @@
+#### Signals and local callables work the same inside class functions as in others, and a
+#### local callable can be called as well as connected.
+
+signal told(text string)
+callable Make(value int32) string
+
+func hear(text string) {
+    print("heard " + text)
+}
+
+func dash(value int32) string {
+    return "-" + value
+}
+
+func double(value int64) int64 {
+    return value * 2
+}
+
+class Speaker {
+    var name string = "speaker"
+
+    func listen() {
+        told.connect(hear)
+        emit told(name)
+        told.disconnect(hear)
+        emit told("nobody")
+    }
+
+    func use() {
+        local callable listener = hear
+        listener("direct")
+        told.connect(listener)
+        emit told("through a callable")
+        told.disconnect(listener)
+        local callable text = dash
+        local const make Make = dash
+        print(text(1) + make(2) + text(3))
+    }
+}
+
+func main() {
+    local var speaker Speaker = Speaker.new()
+    speaker.listen()
+    speaker.use()
+    local callable other = double
+    print(other(3) + other(4))
+    print("" + other(5) + other(6))
+}

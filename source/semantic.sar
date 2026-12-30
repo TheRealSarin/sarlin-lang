@@ -347,7 +347,7 @@ class SemanticCheck {
         }
     }
 
-    ## A call's positional arguments, then its callee: built-in and declared functions
+    ## A call's arguments, then its callee: built-in and declared functions
     ## must be given as many arguments as they take.
     func check_call(parser Parser, call int32, locals dictionary[string, uint8], visible dictionary[string, uint8], in_global_initializer bool) {
         local const parts int32[] = parser.children(call)
@@ -357,6 +357,8 @@ class SemanticCheck {
             if parser.kinds[parts[index]] != NODE_NAMED {
                 check_expression(parser, parts[index], locals, visible, in_global_initializer)
                 arguments = arguments + 1
+            } else {
+                check_expression(parser, parser.children(parts[index])[1], locals, visible, in_global_initializer)
             }
             index = index + 1
         }
@@ -364,17 +366,10 @@ class SemanticCheck {
         local const callee_kind uint8 = parser.kinds[callee]
         if callee_kind == NODE_IDENTIFIER {
             local const name string = parser.token_text(parser.first_tokens[callee])
-            if name == "print" or (name == "write" and not locals.contains("write") and not functions.contains("write")) or name == "random_seed" {
-                if arguments != 1 {
-                    wrong_count(parser, name, "1", arguments, call)
-                }
-            } else if is_random_function(name) {
-                if arguments != 0 and arguments != 2 {
-                    wrong_count(parser, name, "0 or 2", arguments, call)
-                }
-            } else if FIXED_BUILT_INS.contains(name) {
-                if arguments != FIXED_BUILT_INS[name] {
-                    wrong_count(parser, name, "" + FIXED_BUILT_INS[name], arguments, call)
+            if is_counted_built_in(name) and not (name == "write" and (locals.contains("write") or functions.contains("write"))) {
+                local const wanted string = wrong_built_in_count(name, arguments)
+                if wanted.length > 0 {
+                    wrong_count(parser, name, wanted, arguments, call)
                 }
             } else if locals.contains(name) {
                 return
@@ -409,6 +404,30 @@ class SemanticCheck {
     func wrong_count(parser Parser, name string, expected string, arguments int64, call int32) {
         error(parser, "function '" + name + "' expects " + expected + " argument(s), but " + arguments + " were provided", call)
     }
+}
+
+## Whether a name is a built-in function whose arguments are counted.
+func is_counted_built_in(name string) bool {
+    return name == "print" or name == "write" or name == "random_seed" or is_random_function(name) or FIXED_BUILT_INS.contains(name)
+}
+
+## How many arguments a built-in function takes when it is given another number of them,
+## and otherwise "".
+func wrong_built_in_count(name string, arguments int64) string {
+    if not is_counted_built_in(name) {
+        return ""
+    }
+    if is_random_function(name) {
+        if arguments != 0 and arguments != 2 {
+            return "0 or 2"
+        }
+        return ""
+    }
+    local const wanted int64 = FIXED_BUILT_INS.get(name, 1)
+    if arguments == wanted {
+        return ""
+    }
+    return "" + wanted
 }
 
 ## How many parameters a function or external function takes.

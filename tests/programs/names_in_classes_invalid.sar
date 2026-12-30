@@ -1,0 +1,58 @@
+#### Inside a class or define, names, constants and argument counts follow the same rules as
+#### in other functions.
+
+const LIMIT int64 = 5
+const NAMES string[] = ["a"]
+
+define Part {
+    var size int64 = missing_size
+
+    func grow() {
+        size = missing_value
+        missing_target = 5
+        print()
+    }
+}
+
+class Owner [
+    Part {
+        size = missing_setting
+    }
+] {
+    const own string[] = ["b"]
+    var value int64 = missing_default
+
+    func change(by int64) {
+        LIMIT = by
+        NAMES.add("z")
+        NAMES[0] = "q"
+        own.add("c")
+        own[0] = "d"
+        helper = 5
+        Owner = 5
+        value = random_int64(1)
+        local const kept int64[] = [1]
+        kept.add(2)
+    }
+}
+
+func helper(value int64) {
+    print(value)
+}
+
+func main() {
+    local var owner Owner = Owner.new()
+    owner.change(5)
+}
+
+class Label {
+    var text string = ""
+}
+
+class Holder {
+    var label Label = Label.new(text: missing_name)
+
+    func make() Label {
+        return Label.new(text: missing_text)
+    }
+}

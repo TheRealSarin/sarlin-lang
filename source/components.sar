@@ -17,6 +17,15 @@ class ComponentCheck {
     ## Every name declared at program level: globals, functions, external functions,
     ## callables, classes and defines.
     var program_names dictionary[string, bool] = []
+    ## Every global, callable and signal: what an assignment may name.
+    var assignable_names dictionary[string, bool] = []
+    ## The globals that cannot be assigned to.
+    var global_constants dictionary[string, bool] = []
+    ## The constants that hold an array or dictionary: globals, the fields of the owner
+    ## being checked and the locals of the function being checked.
+    var global_collections dictionary[string, bool] = []
+    var field_collections dictionary[string, bool] = []
+    var local_collections dictionary[string, bool] = []
     ## The first define of each name, which compositions refer to.
     var define_nodes dictionary[string, int32] = []
 
@@ -50,9 +59,19 @@ class ComponentCheck {
             } else if kind == NODE_VAR or kind == NODE_CONST {
                 global_names[parser.declared_name(item)] = true
                 program_names[parser.declared_name(item)] = true
+                assignable_names[parser.declared_name(item)] = true
                 origins.packages[parser.declared_name(item)] = package_of(parser, item)
-            } else if kind == NODE_FUNCTION or kind == NODE_EXTERNAL or kind == NODE_CALLABLE {
+                if kind == NODE_CONST {
+                    global_constants[parser.declared_name(item)] = true
+                    if declares_collection(parser, item) {
+                        global_collections[parser.declared_name(item)] = true
+                    }
+                }
+            } else if kind == NODE_FUNCTION or kind == NODE_EXTERNAL or kind == NODE_CALLABLE or kind == NODE_SIGNAL {
                 program_names[parser.name_of(item)] = true
+                if kind == NODE_CALLABLE or kind == NODE_SIGNAL {
+                    assignable_names[parser.name_of(item)] = true
+                }
             }
         }
     }
@@ -157,6 +176,20 @@ class ComponentCheck {
             }
         }
 
+        # A value given here can use the names of the program, but not the other fields.
+        local const no_locals dictionary[string, bool] = []
+        local const no_methods dictionary[string, int64] = []
+        for field in fields {
+            local const parts int32[] = parser.children(field)
+            check_expression(parser, parts[parts.length - 1], no_locals, no_locals, no_methods)
+        }
+        for composition in compositions {
+            for configuration in parser.children(composition) {
+                if parser.kinds[configuration] == NODE_CONFIGURE {
+                    check_expression(parser, parser.children(configuration)[1], no_locals, no_locals, no_methods)
+                }
+            }
+        }
         check_member_functions(parser, fields, functions, compositions)
     }
 
@@ -176,8 +209,12 @@ class ComponentCheck {
     func check_member_functions(parser Parser, fields int32[], functions int32[], compositions int32[]) {
         # Each field or namespace, and whether it can be assigned to.
         local var outer dictionary[string, bool] = []
+        field_collections = []
         for field in fields {
             outer[parser.declared_name(field)] = parser.kinds[field] == NODE_VAR
+            if parser.kinds[field] == NODE_CONST and declares_collection(parser, field) {
+                field_collections[parser.declared_name(field)] = true
+            }
         }
         for composition in compositions {
             outer[component_namespace(parser, composition)] = false
@@ -196,6 +233,7 @@ class ComponentCheck {
 
         for function in functions {
             local var locals dictionary[string, bool] = []
+            local_collections = []
             local var body int32 = -1
             for part in parser.children(function) {
                 local const kind uint8 = parser.kinds[part]
@@ -235,23 +273,16 @@ class ComponentCheck {
                 error(parser, "name '" + name + "' is already declared in an outer scope", statement)
             }
             locals[name] = kind == NODE_VAR
+            if kind == NODE_CONST and declares_collection(parser, statement) {
+                local_collections[name] = true
+            }
         } else if kind == NODE_ASSIGN {
             check_expression(parser, parts[1], locals, outer, methods)
-            local const target string = parser.token_text(parser.first_tokens[parts[0]])
-            local var constant bool = false
-            if locals.contains(target) {
-                constant = not locals[target]
-            } else if outer.contains(target) {
-                constant = not outer[target]
-            } else if origins.hides(target) {
-                error(parser, "name '" + target + "' is not defined in this scope", parts[0])
-            }
-            if constant {
-                error(parser, "cannot assign to constant '" + target + "'", parts[0])
-            }
+            check_target(parser, parts[0], locals, outer)
         } else if kind == NODE_ASSIGN_MEMBER {
             check_expression(parser, parts[0], locals, outer, methods)
             check_expression(parser, parts[1], locals, outer, methods)
+            check_collection_change(parser, indexed_root(parser, parts[0]), locals, outer)
         } else if kind == NODE_IF {
             check_if(parser, statement, locals, outer, methods)
         } else if kind == NODE_WHILE {
@@ -283,9 +314,53 @@ class ComponentCheck {
         } else if kind == NODE_TOGETHER {
             for run_line in parts {
                 check_call(parser, parser.child_of_kind(run_line, NODE_CALL), locals, outer, methods)
+                local const target int32 = parser.children(run_line)[0]
+                if parser.kinds[target] == NODE_NAME {
+                    check_target(parser, target, locals, outer)
+                }
             }
-        } else if kind != NODE_BREAK and kind != NODE_CONTINUE and kind != NODE_CALLABLE {
+        } else if kind == NODE_CALLABLE {
+            locals[parser.token_text(parser.first_tokens[parts[0]])] = true
+        } else if kind != NODE_BREAK and kind != NODE_CONTINUE {
             check_expression(parser, statement, locals, outer, methods)
+        }
+    }
+
+    ## A name that is given a value must be a variable.
+    func check_target(parser Parser, node int32, locals dictionary[string, bool], outer dictionary[string, bool]) {
+        local const target string = parser.token_text(parser.first_tokens[node])
+        local var constant bool = false
+        if locals.contains(target) {
+            constant = not locals[target]
+        } else if outer.contains(target) {
+            constant = not outer[target]
+        } else if origins.hides(target) or not assignable_names.contains(target) {
+            error(parser, "name '" + target + "' is not defined in this scope", node)
+        } else {
+            constant = global_constants.contains(target)
+        }
+        if constant {
+            error(parser, "cannot assign to constant '" + target + "'", node)
+        }
+    }
+
+    ## Reports a change to the array or dictionary of a constant. The root is the
+    ## identifier the changed place starts from, or -1.
+    func check_collection_change(parser Parser, root int32, locals dictionary[string, bool], outer dictionary[string, bool]) {
+        if root < 0 {
+            return
+        }
+        local const name string = parser.token_text(parser.first_tokens[root])
+        local var constant bool = false
+        if locals.contains(name) {
+            constant = not locals[name] and local_collections.contains(name)
+        } else if outer.contains(name) {
+            constant = field_collections.contains(name)
+        } else {
+            constant = global_collections.contains(name)
+        }
+        if constant {
+            error(parser, "cannot change read-only collection '" + name + "'", root)
         }
     }
 
@@ -328,7 +403,7 @@ class ComponentCheck {
         }
     }
 
-    ## A call's positional arguments, then its callee: a member function must be given
+    ## A call's arguments, then its callee: a member function must be given
     ## as many arguments as it takes.
     func check_call(parser Parser, call int32, locals dictionary[string, bool], outer dictionary[string, bool], methods dictionary[string, int64]) {
         local const parts int32[] = parser.children(call)
@@ -338,17 +413,31 @@ class ComponentCheck {
             if parser.kinds[parts[index]] != NODE_NAMED {
                 check_expression(parser, parts[index], locals, outer, methods)
                 arguments = arguments + 1
+            } else {
+                check_expression(parser, parser.children(parts[index])[1], locals, outer, methods)
             }
             index = index + 1
         }
         local const callee int32 = parts[0]
         if parser.kinds[callee] == NODE_IDENTIFIER {
             local const name string = parser.token_text(parser.first_tokens[callee])
-            if methods.contains(name) and methods[name] != arguments {
-                error(parser, "function '" + name + "' expects " + methods[name] + " argument(s), but " + arguments + " were provided", call)
+            local var wanted string = ""
+            if methods.contains(name) {
+                if methods[name] != arguments {
+                    wanted = "" + methods[name]
+                }
+            } else if not (name == "write" and program_names.contains("write")) {
+                wanted = wrong_built_in_count(name, arguments)
+            }
+            if wanted.length > 0 {
+                error(parser, "function '" + name + "' expects " + wanted + " argument(s), but " + arguments + " were provided", call)
             }
         } else if parser.kinds[callee] == NODE_MEMBER {
-            check_expression(parser, parser.children(callee)[0], locals, outer, methods)
+            local const member_parts int32[] = parser.children(callee)
+            check_expression(parser, member_parts[0], locals, outer, methods)
+            if SIZE_CHANGES.contains(parser.token_text(parser.first_tokens[member_parts[1]])) {
+                check_collection_change(parser, indexed_root(parser, member_parts[0]), locals, outer)
+            }
         }
     }
 
@@ -387,6 +476,12 @@ class ComponentCheck {
         chain.remove_at(chain.length - 1)
         visiting.remove(name)
     }
+}
+
+## Whether a declaration's type is written as an array or a dictionary.
+func declares_collection(parser Parser, declaration int32) bool {
+    local const reference int32 = parser.child_of_kind(declaration, NODE_TYPE)
+    return reference >= 0 and (parser.child_of_kind(reference, NODE_DYNAMIC) >= 0 or parser.child_of_kind(reference, NODE_LENGTH) >= 0 or parser.child_of_kind(reference, NODE_DICTIONARY_TYPE) >= 0)
 }
 
 ## A name in snake_case: HealthComponent becomes

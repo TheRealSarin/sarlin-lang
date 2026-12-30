@@ -1068,8 +1068,9 @@ func known_call_type(g Generator, parser Parser, call int32) int32 {
         if g.owner.length > 0 and BACKEND.has_method(g.owner + "." + name) {
             return BACKEND.method_returns[g.owner + "." + name]
         }
-        if BACKEND.has_signature(name) {
-            return BACKEND.signature_returns[name]
+        local const function_name string = g.callable_aliases.get(name, name)
+        if BACKEND.has_signature(function_name) {
+            return BACKEND.signature_returns[function_name]
         }
         return NO_NATIVE
     }

@@ -1,0 +1,24 @@
+test: program_values_invalid
+build: fails
+error: 8:29: error: unknown type 'Unknown'
+error: 8:38: error: unknown type 'Missing'
+error: 9:9: error: function without a return type cannot return a value
+error: 19:12: error: 'Item' is a type, not a value
+error: 20:30: error: 'helper' is a function, not a value; call it with '(...)'
+error: 21:11: error: 'helper' is a function, not a value; call it with '(...)'
+error: 22:11: error: 'Item' is a type, not a value
+error: 23:11: error: 'Item' cannot be printed directly; print its fields
+error: 24:11: error: a namespace cannot be printed
+error: 25:11: error: a signal cannot be printed
+error: 36:12: error: a callable has no member named 'connect'
+error: 37:12: error: a callable has no member named 'name'
+error: 38:34: error: function 'nothing' does not return a value
+error: 39:14: error: function 'nothing' does not return a value
+error: 40:11: error: function 'nothing' does not return a value
+error: 40:24: error: integer literal '1' requires a numeric type context
+error: 41:11: error: float literal '1.5' requires a float32 or float64 type context
+error: 42:12: error: function 'nothing' does not return a value
+error: 43:20: error: absolute requires a number, found 'string'
+error: 44:19: error: maximum requires a number, found 'bool'
+error: 46:14: error: function 'print' does not return a value
+error: 50:5: error: a namespace is not a value; call one of its functions

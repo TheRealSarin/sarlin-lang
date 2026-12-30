@@ -30,11 +30,9 @@ func emit_call(g Generator, parser Parser, call int32, expected int32) Value {
         return g.void_value()
     }
     local const name string = parser.token_text(parser.first_tokens[callee])
-    local var callee_name string = name
-    if g.callable_aliases.contains(name) {
-        callee_name = g.callable_aliases[name]
-    }
-    callee_name = function_symbol(callee_name)
+    # A local callable stands for the function it was declared with.
+    local const function_name string = g.callable_aliases.get(name, name)
+    local const callee_name string = function_symbol(function_name)
     if is_random_function(name) {
         return random_call(g, parser, slice_bytes(name.to_bytes(), 7, name.length).to_text(), arguments)
     }
@@ -109,14 +107,14 @@ func emit_call(g Generator, parser Parser, call int32, expected int32) Value {
         }
         return g.void_value()
     }
-    if not BACKEND.has_signature(name) {
+    if not BACKEND.has_signature(function_name) {
         BACKEND.fail("native function '" + name + "' was not found")
         return g.void_value()
     }
-    if is_variadic_import(name) {
-        return emit_variadic_call(g, parser, name, arguments)
+    if is_variadic_import(function_name) {
+        return emit_variadic_call(g, parser, function_name, arguments)
     }
-    return emit_direct_call(g, parser, "@" + callee_name, "", arguments, BACKEND.signature_parameters[name].duplicate(), BACKEND.signature_returns[name])
+    return emit_direct_call(g, parser, "@" + callee_name, "", arguments, BACKEND.signature_parameters[function_name].duplicate(), BACKEND.signature_returns[function_name])
 }
 
 ## Calls a function with the arguments given, each evaluated for its parameter's type,

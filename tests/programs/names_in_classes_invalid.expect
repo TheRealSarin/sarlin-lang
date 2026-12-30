@@ -1,0 +1,19 @@
+test: program_names_in_classes_invalid
+build: fails
+error: 8:22: error: name 'missing_size' is not defined in this scope
+error: 11:16: error: name 'missing_value' is not defined in this scope
+error: 12:9: error: name 'missing_target' is not defined in this scope
+error: 13:9: error: function 'print' expects 1 argument(s), but 0 were provided
+error: 23:23: error: name 'missing_default' is not defined in this scope
+error: 19:16: error: name 'missing_setting' is not defined in this scope
+error: 26:9: error: cannot assign to constant 'LIMIT'
+error: 27:9: error: cannot change read-only collection 'NAMES'
+error: 28:9: error: cannot change read-only collection 'NAMES'
+error: 29:9: error: cannot change read-only collection 'own'
+error: 30:9: error: cannot change read-only collection 'own'
+error: 31:9: error: name 'helper' is not defined in this scope
+error: 32:9: error: name 'Owner' is not defined in this scope
+error: 33:17: error: function 'random_int64' expects 0 or 2 argument(s), but 1 were provided
+error: 35:9: error: cannot change read-only collection 'kept'
+error: 53:39: error: name 'missing_name' is not defined in this scope
+error: 56:32: error: name 'missing_text' is not defined in this scope

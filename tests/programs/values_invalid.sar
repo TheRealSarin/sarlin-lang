@@ -1,0 +1,51 @@
+#### Names of functions and types are not values, types must exist, and only values print.
+
+signal told(text string)
+
+class Item {
+    var name string = "item"
+
+    func take_unknown(value Unknown) Missing {
+        return value
+    }
+}
+
+func helper(value int64) int64 {
+    return value
+}
+
+func main() {
+    local var item Item = Item.new()
+    item = Item
+    local var number int64 = helper
+    print(helper)
+    print(Item)
+    print(item)
+    print(file)
+    print(told)
+    number = helper(1)
+}
+
+callable Change(value int64) int64
+
+func nothing() {
+}
+
+func more() {
+    local var change Change = helper
+    change.connect(helper)
+    change.name = 5
+    local var number int64 = 1 + nothing()
+    number = nothing() + 1
+    print(nothing() == 1)
+    print(1.5 > nothing())
+    print(-nothing())
+    print(absolute("text"))
+    print(maximum(true, false))
+    ["key"] = 5
+    number = print(1)
+}
+
+func last() {
+    file
+}

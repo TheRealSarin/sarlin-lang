@@ -1,0 +1,10 @@
+test: program_native_callables_in_classes
+build: ok
+exit: 0
+stdout:
+|heard speaker
+|heard direct
+|heard through a callable
+|-1-2-3
+|14
+|1012

@@ -9,6 +9,7 @@ error 13:60:559-13:81:580 name 'value' is already declared in an outer scope
 error 14:83:665-14:90:672 name 'missing' is not defined in this scope
 error 16:9:732-16:13:736 cannot assign to constant 'step'
 error 17:9:749-17:16:756 cannot assign to constant 'minimum'
+error 19:9:787-19:16:794 name 'unknown' is not defined in this scope
 error 20:15:813-20:34:832 name 'ratio' is already declared in an outer scope
 error 22:15:926-22:29:940 name 'undefined_name' is not defined in this scope
 error 22:39:950-22:45:956 name 'values' is not defined in this scope
@@ -19,8 +20,10 @@ error 23:45:1031-23:50:1036 name 'first' is not defined in this scope
 error 23:52:1038-23:58:1044 name 'second' is not defined in this scope
 error 24:22:1068-24:36:1082 name 'first_argument' is not defined in this scope
 error 25:16:1099-25:22:1105 name 'result' is not defined in this scope
+error 29:13:1167-29:18:1172 name 'first' is not defined in this scope
 error 30:17:1202-30:26:1211 function 'add' expects 1 argument(s), but 2 were provided
 error 32:35:1256-32:47:1268 function 'increment' expects 0 argument(s), but 1 were provided
 error 39:42:1401-39:46:1405 cannot assign to constant 'till'
 error 39:51:1410-39:55:1414 name 'Till' is not defined in this scope
+error 39:79:1438-39:92:1451 name 'unknown_named' is not defined in this scope
 error 39:66:1425-39:71:1430 name 'Point' is not defined in this scope

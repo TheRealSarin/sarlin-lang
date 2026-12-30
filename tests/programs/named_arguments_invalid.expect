@@ -1,0 +1,4 @@
+test: program_named_arguments_invalid
+build: fails
+error: 8:35: error: global 'later' cannot be used before it is initialized
+error: 12:45: error: name 'missing_here' is not defined in this scope
