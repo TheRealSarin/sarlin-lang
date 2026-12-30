@@ -1,0 +1,7 @@
+test: program_native_range_largest_end
+build: ok
+exit: nonzero
+error: runtime error: array index 3 is outside the valid range for an array containing 3 values
+stdout:
+|[2, 4, 6]
+|[3, 5, 7]

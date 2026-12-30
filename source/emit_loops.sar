@@ -230,6 +230,12 @@ func emit_range_for(g Generator, parser Parser, value_name int32, start_node int
         # The loop is emitted twice: once for when every index is known to be inside.
         local const other_label string = g.label("range.checked")
         go_on_if(g, ascending, other_label)
+        if NATIVE.bits[value_type] == 64 and not NATIVE.signed[value_type] {
+            # The comparisons are signed, and a larger end would look negative to them.
+            local const small string = g.temporary()
+            g.put("  " + small + " = icmp sge i64 " + end.operand + ", 0\n")
+            go_on_if(g, small, other_label)
+        }
         local const proven int32[] = prove_range_indexes(g, parser, found, integer_to_i64(g, start), integer_to_i64(g, end), other_label)
         for node in proven {
             g.known_indexes[node] = true

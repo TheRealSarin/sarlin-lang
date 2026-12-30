@@ -1,0 +1,26 @@
+#### Ranges of uint64 that end above the largest int64 still check every index.
+
+func main() {
+    local var numbers int64[] = [1, 2, 3]
+    local const first uint64 = 0
+    local const last uint64 = 9223372036854775813
+    for i in first to last {
+        numbers[i] = numbers[i] * 2
+        if i == 2 {
+            break
+        }
+    }
+    print(numbers)
+    local const near uint64 = 2
+    for i in first to near {
+        numbers[i] = numbers[i] + 1
+    }
+    print(numbers)
+    for i in first to last {
+        numbers[i] = 7
+        if i == 9 {
+            break
+        }
+    }
+    print("not reached")
+}
