@@ -64,6 +64,18 @@ func emit_function(g Generator, parser Parser, function int32, output TextBuilde
     output.add("}\n")
 }
 
+## The program's entry, for a program that uses main as an ordinary function too.
+func emit_entry(g Generator, parser Parser, output TextBuilder) {
+    initialize_globals(g, parser)
+    g.put("  call void @" + program_symbol("main") + "()\n")
+    release_globals(g, parser)
+    output.add(g.literal_definitions.build())
+    output.add("define i32 @main() {\nentry:\n")
+    output.add(g.allocations.build())
+    output.add(g.instructions.build())
+    output.add("  ret i32 0\n}\n\n")
+}
+
 func initialize_globals(g Generator, parser Parser) {
     for name in BACKEND.signal_names {
         local const signal_value string = g.temporary()

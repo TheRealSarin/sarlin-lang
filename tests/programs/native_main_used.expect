@@ -1,0 +1,8 @@
+test: program_native_main_used
+build: ok
+exit: 0
+stdout:
+|free
+|after
+|["start", "run 1", "run 2", "run 3", "run 4", "run 5"]
+|2

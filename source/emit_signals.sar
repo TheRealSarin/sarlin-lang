@@ -11,7 +11,7 @@ func collect_signal_targets(parser Parser, types TypeCheck) {
     local var entry int32 = -1
     for function in types.function_nodes {
         bodies.add(parser.child_of_kind(function, NODE_BLOCK))
-        if parser.name_of(function) == "main" and is_named_once(parser, "main") {
+        if parser.name_of(function) == "main" and not BACKEND.main_is_used {
             entry = parser.child_of_kind(function, NODE_BLOCK)
         }
     }
@@ -290,7 +290,8 @@ func emit_signal(g Generator, parser Parser, parts int32[]) {
         known = BACKEND.signal_targets[signal_name].duplicate()
     }
     local const after string = g.label("signal.called")
-    for target in known {
+    for name in known {
+        local const target string = function_symbol(name)
         local const matches string = g.temporary()
         local const direct string = g.label("signal.direct")
         local const other string = g.label("signal.other")

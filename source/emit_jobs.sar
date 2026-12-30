@@ -52,9 +52,9 @@ func prepare_run(g Generator, parser Parser, call int32, release_arguments bool)
     }
     if return_type != NO_NATIVE {
         local const llvm string = NATIVE.llvm(return_type)
-        body.add("  %result = call " + llvm + " @" + name + "(" + joined(passed, ", ") + ")\n  store " + llvm + " %result, ptr %frame\n")
+        body.add("  %result = call " + llvm + " @" + function_symbol(name) + "(" + joined(passed, ", ") + ")\n  store " + llvm + " %result, ptr %frame\n")
     } else {
-        body.add("  call void @" + name + "(" + joined(passed, ", ") + ")\n")
+        body.add("  call void @" + function_symbol(name) + "(" + joined(passed, ", ") + ")\n")
     }
     if release_arguments {
         position = 0

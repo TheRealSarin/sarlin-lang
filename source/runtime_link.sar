@@ -36,6 +36,9 @@ func module_linkage() string {
 
 ## The symbol of a program's own function or variable, kept apart from the runtime's.
 func program_symbol(name string) string {
+    if name == "main" and BACKEND.main_is_used {
+        return "main.program"
+    }
     if RUNTIME.library_names.contains(name) or RUNTIME.functions.contains(name) or RUNTIME.variables.contains(name) {
         return name + ".program"
     }

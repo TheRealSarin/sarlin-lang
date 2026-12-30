@@ -47,6 +47,9 @@ class Backend {
     ## to something else, whose listeners are only called through their pointers.
     var signal_targets dictionary[string, string[]] = []
     var unknown_signal_targets dictionary[string, bool] = []
+    ## Whether the program calls main or hands it on. Then the program's entry is a function
+    ## of its own, which prepares the globals once and calls main.
+    var main_is_used bool = false
     ## The signals something may be disconnected from while they are emitted, and whether
     ## the body being walked runs only once, before and after everything it emits.
     var changing_signals dictionary[string, bool] = []
@@ -104,6 +107,7 @@ func generate_llvm(parser Parser, types TypeCheck, ownership OwnershipCheck) str
         BACKEND.fail("the native entry point must be declared as 'func main()'")
         return ""
     }
+    BACKEND.main_is_used = not is_named_once(parser, "main")
     local var output TextBuilder = TextBuilder.new()
     output.add(module_header())
     collect_signal_targets(parser, types)
@@ -128,9 +132,13 @@ func generate_llvm(parser Parser, types TypeCheck, ownership OwnershipCheck) str
         }
     }
     for function in types.function_nodes {
-        local var generator Generator = Generator.new(is_main: parser.name_of(function) == "main")
+        local const is_main bool = parser.name_of(function) == "main"
+        local var generator Generator = Generator.new(is_main: is_main and not BACKEND.main_is_used)
         emit_function(generator, parser, function, output)
         output.add("\n")
+        if is_main and BACKEND.main_is_used {
+            emit_entry(Generator.new(is_main: true function_prefix: "main"), parser, output)
+        }
     }
     for definition in types.define_nodes {
         for member in parser.children(definition) {

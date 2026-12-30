@@ -1,0 +1,45 @@
+#### main can be called, handed on and connected like another function. The globals are
+#### prepared once and released once. Functions named like those of C libraries can be
+#### listeners and run on threads.
+
+signal started()
+callable Step()
+callable again = main
+
+var runs int32 = 0
+var log string[] = ["start"]
+
+func take_step(step Step) {
+    step()
+}
+
+func after() {
+    print("after")
+}
+
+func free() {
+    print("free")
+}
+
+func malloc(value int64) int64 {
+    return value + 1
+}
+
+func main() {
+    runs = runs + 1
+    log.add("run " + runs)
+    if runs == 1 {
+        started.connect(main)
+        started.connect(free)
+        started.connect(after)
+        emit started()
+        take_step(main)
+        again()
+        main()
+        print(log)
+        local var job job[int64] = run malloc(1)
+        print(job.wait())
+        return
+    }
+    started.disconnect(main)
+}
