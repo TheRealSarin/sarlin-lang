@@ -696,11 +696,16 @@ func natural_numeric_type(g Generator, parser Parser, expression int32) int32 {
         return natural_numeric_type(g, parser, parser.child_at(expression, 0))
     }
     if is_arithmetic_kind(kind) {
-        local const parts int32[] = parser.children(expression)
-        if expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1]) {
-            return NO_NATIVE
+        if g.natural_types.contains(expression) {
+            return g.natural_types[expression]
         }
-        return operation_type_of(g, parser, NO_NATIVE, parts[0], parts[1])
+        local const parts int32[] = parser.children(expression)
+        local var natural int32 = NO_NATIVE
+        if not expression_is_string(g, parser, parts[0]) and not expression_is_string(g, parser, parts[1]) {
+            natural = operation_type_of(g, parser, NO_NATIVE, parts[0], parts[1])
+        }
+        g.natural_types[expression] = natural
+        return natural
     }
     if kind == NODE_CALL {
         local const parts int32[] = parser.children(expression)
@@ -909,8 +914,13 @@ func expression_is_string(g Generator, parser Parser, expression int32) bool {
         return true
     }
     if kind == NODE_ADD {
+        if g.text_joins.contains(expression) {
+            return g.text_joins[expression]
+        }
         local const parts int32[] = parser.children(expression)
-        return expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1])
+        local const joins bool = expression_is_string(g, parser, parts[0]) or expression_is_string(g, parser, parts[1])
+        g.text_joins[expression] = joins
+        return joins
     }
     return false
 }

@@ -55,6 +55,10 @@ class Generator {
     var wrapping_depth int64 = 0
     var callable_aliases dictionary[string, string] = []
     var expression_depth int64 = 0
+    ## Whether a '+' joins text, and the natural type of an operation, by their node. Each
+    ## operation of a long expression asks for those of all the operations inside it.
+    var text_joins dictionary[int32, bool] = []
+    var natural_types dictionary[int32, int32] = []
     var borrowed_operands dictionary[string, bool] = []
     ## The addresses into objects and arrays, all temporaries, by their number.
     var data_addresses bool[] = []
