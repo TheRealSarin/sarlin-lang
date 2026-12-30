@@ -165,10 +165,10 @@ func member_value(g Generator, parser Parser, expression int32) Value {
     }
     local const result string = g.temporary()
     local var function string = ""
-    if NATIVE.string[value_type] {
-        function = "sarlin_string_length"
-    } else if NATIVE.is_array(value_type) {
+    if NATIVE.is_array(value_type) {
         function = "sarlin_array_length"
+    } else if NATIVE.string[value_type] {
+        function = "sarlin_string_length"
     } else if NATIVE.is_dictionary(value_type) {
         function = "sarlin_dictionary_length"
     } else {
