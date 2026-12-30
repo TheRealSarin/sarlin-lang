@@ -1,0 +1,71 @@
+#### Objects that hold each other in a long chain are released without a call for each,
+#### whether a field, an array or a dictionary holds the next one.
+
+class Link {
+    var name string = ""
+    var next Link = null
+}
+
+class Tree {
+    var name string = ""
+    var children Tree[] = []
+    var named dictionary[string, Tree] = []
+}
+
+class Mixed {
+    var link Link = null
+    var rows Mixed[][] = []
+    var other Mixed = null
+}
+
+func links(count int64) Link {
+    local var first Link = null
+    for i in 1 to count {
+        first = Link.new(name: "link " + i next: first)
+    }
+    return first
+}
+
+func trees(count int64) Tree {
+    local var top Tree = Tree.new(name: "leaf")
+    for i in 1 to count {
+        local var parent Tree = Tree.new(name: "tree " + i)
+        if i % 2 == 0 {
+            parent.children.add(top)
+            parent.children.add(Tree.new(name: "side"))
+        } else {
+            parent.named["only"] = top
+        }
+        top = parent
+    }
+    return top
+}
+
+func mixed(count int64) Mixed {
+    local var top Mixed = Mixed.new(link: links(3))
+    for i in 1 to count {
+        local var parent Mixed = Mixed.new(link: links(2))
+        if i % 3 == 0 {
+            parent.other = top
+        } else {
+            parent.rows = [[top], [Mixed.new(), Mixed.new(link: links(1))]]
+        }
+        top = parent
+    }
+    return top
+}
+
+func main() {
+    local var chain Link = links(300000)
+    print(chain.name)
+    chain = links(2)
+    print(chain.name)
+    local var tree Tree = trees(200000)
+    print(tree.name)
+    tree = trees(3)
+    print(tree.named["only"].children[1].name)
+    local var both Mixed = mixed(200000)
+    print(both.link.name)
+    both = mixed(1)
+    print(both.rows[1][1].link.name)
+}

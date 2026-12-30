@@ -1,0 +1,10 @@
+test: program_object_long_chains_valid
+build: ok
+exit: 0
+stdout:
+|link 300000
+|link 2
+|tree 200000
+|side
+|link 2
+|link 1
