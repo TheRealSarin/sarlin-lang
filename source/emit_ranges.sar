@@ -16,6 +16,8 @@ class RangeIndexes {
     ## The smallest and the largest constant added to the variable, for each node.
     var lowest int64[] = []
     var highest int64[] = []
+    ## The places where an array is indexed with a position that stays.
+    var steady_nodes int32[] = []
 }
 
 ## Finds what a loop's body indexes with the variable, or nothing when the body may
@@ -98,6 +100,12 @@ func computes_a_number(parser Parser, call int32) bool {
 
 func add_range_index(g Generator, parser Parser, found RangeIndexes, node int32) {
     local const index int32 = parser.child_at(node, 1)
+    if is_steady_position(g, parser, found, index) {
+        if is_steady_array(g, parser, found, parser.child_at(node, 0)) {
+            found.steady_nodes.add(node)
+        }
+        return
+    }
     local const kind uint8 = parser.kinds[index]
     local var offset int64 = 0
     local var variable int32 = index
@@ -134,8 +142,7 @@ func add_range_index(g Generator, parser Parser, found RangeIndexes, node int32)
 }
 
 ## Whether an expression names the same array all through the loop: a variable, a field
-## of an object in a variable, or a row of such an array at a position that stays. The
-## position is a local variable: a field could change through another name of its object.
+## of an object in a variable, or a row of such an array at a position that stays.
 func is_steady_array(g Generator, parser Parser, found RangeIndexes, array int32) bool {
     local const kind uint8 = parser.kinds[array]
     if kind == NODE_IDENTIFIER {
@@ -146,14 +153,23 @@ func is_steady_array(g Generator, parser Parser, found RangeIndexes, array int32
         return parser.kinds[object] == NODE_IDENTIFIER and not found.changed.contains(parser.token_text(parser.first_tokens[object]))
     }
     if kind == NODE_INDEX {
-        local const position int32 = parser.child_at(array, 1)
-        if parser.kinds[position] != NODE_IDENTIFIER {
-            return false
-        }
-        local const name string = parser.token_text(parser.first_tokens[position])
-        return name != found.name and g.local_addresses.contains(name) and not found.changed.contains(name) and is_steady_array(g, parser, found, parser.child_at(array, 0))
+        return is_steady_position(g, parser, found, parser.child_at(array, 1)) and is_steady_array(g, parser, found, parser.child_at(array, 0))
     }
     return false
+}
+
+## Whether an index is the same all through the loop and may be inside: a number that is
+## not negative, or a local variable. A field could change through another name of its object.
+func is_steady_position(g Generator, parser Parser, found RangeIndexes, index int32) bool {
+    if parser.kinds[index] == NODE_INTEGER {
+        # A number with a minus before it covers two tokens.
+        return parser.first_tokens[index] == parser.last_tokens[index]
+    }
+    if parser.kinds[index] != NODE_IDENTIFIER {
+        return false
+    }
+    local const name string = parser.token_text(parser.first_tokens[index])
+    return name != found.name and g.local_addresses.contains(name) and not found.changed.contains(name)
 }
 
 ## Loads an array the loop indexes, going to the label when it cannot be reached. The
@@ -194,11 +210,7 @@ func probe_array(g Generator, parser Parser, array int32, otherwise string, rows
     if table.operand.length == 0 or not NATIVE.is_array(table.value_type) or not NATIVE.is_array(NATIVE.element(table.value_type)) {
         return result
     }
-    local const position Value = emit_expression(g, parser, parser.child_at(array, 1), NO_NATIVE)
-    local const index string = integer_to_i64(g, position)
-    local const inside string = g.temporary()
-    g.put("  " + inside + " = icmp ult i64 " + index + ", " + array_length(g, table.operand) + "\n")
-    go_on_if(g, inside, otherwise)
+    local const index string = prove_steady_index(g, parser, parser.child_at(array, 1), table.operand, otherwise)
     local const element_type int32 = NATIVE.element(table.value_type)
     local const address string = g.element_address(table.operand, index, element_type, false)
     result.operand = g.temporary()
@@ -206,6 +218,15 @@ func probe_array(g Generator, parser Parser, array int32, otherwise string, rows
     g.put("  " + result.operand + " = load ptr, ptr " + address + "\n")
     rows.add(array)
     return result
+}
+
+## Emits the comparison that shows a position that stays is inside, and gives it.
+func prove_steady_index(g Generator, parser Parser, position int32, array string, otherwise string) string {
+    local const index string = integer_to_i64(g, emit_expression(g, parser, position, NO_NATIVE))
+    local const inside string = g.temporary()
+    g.put("  " + inside + " = icmp ult i64 " + index + ", " + array_length(g, array) + "\n")
+    go_on_if(g, inside, otherwise)
+    return index
 }
 
 func array_length(g Generator, array string) string {
@@ -248,6 +269,16 @@ func prove_range_indexes(g Generator, parser Parser, found RangeIndexes, start s
         g.put("  " + above + " = icmp sge i64 " + start + ", " + (0 - found.lowest[position]) + "\n  " + limit + " = sub nsw i64 " + length + ", " + found.highest[position] + "\n  " + below + " = icmp slt i64 " + end + ", " + limit + "\n  " + both + " = and i1 " + above + ", " + below + "\n")
         go_on_if(g, both, otherwise)
         proven.add(node)
+    }
+    for node in found.steady_nodes {
+        if rows.contains(node) {
+            continue
+        }
+        local const array Value = probe_array(g, parser, parser.child_at(node, 0), otherwise, rows)
+        if array.operand.length > 0 and NATIVE.is_array(array.value_type) {
+            prove_steady_index(g, parser, parser.child_at(node, 1), array.operand, otherwise)
+            proven.add(node)
+        }
     }
     for row in rows {
         proven.add(row)

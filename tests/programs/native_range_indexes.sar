@@ -58,6 +58,12 @@ func copy_names(names string[], lengths int64[]) {
     }
 }
 
+func add_row(table int64[][], row int64, onto int64[]) {
+    for i in 0 to onto.length - 1 {
+        onto[i] = onto[i] + table[row][i] * table[0][row] + onto[-1]
+    }
+}
+
 func main() {
     local var values float32[] = [1.0, 2.0, 3.0]
     scale(values, 2.0)
@@ -94,5 +100,11 @@ func main() {
     copy_names(["one", "three", "five"], sums)
     print(sums)
     copy_names([], sums)
+    local var added int64[] = [0, 1]
+    add_row(product, 1, added)
+    print(added)
+    # Position -1 is the last row.
+    add_row(product, -1, added)
+    print(added)
     brighten(image, 6)
 }
