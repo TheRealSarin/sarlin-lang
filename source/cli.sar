@@ -5,7 +5,7 @@
 ## How long a program's LLVM IR is, in bytes, when optimizing it twice is no longer worth it.
 const LARGE_PROGRAM int64 = 4000000
 
-const SARLIN_VERSION string = "0.1.9"
+const SARLIN_VERSION string = "0.1.10"
 const LANGUAGE_VERSION int64 = 1
 const MINIMUM_CLANG_MAJOR int64 = 15
 
