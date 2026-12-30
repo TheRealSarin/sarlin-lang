@@ -163,6 +163,10 @@ func open_project(path string, project PackageProject) bool {
         return package_fail("could not read '" + manifest_path + "': No such file or directory (os error 2)")
     }
     local const text string = file.read(manifest_path)
+    local const broken int64 = broken_line(text)
+    if broken > 0 {
+        return package_fail("sarlin.project line " + broken + ": the text is not valid UTF-8; save the file as UTF-8")
+    }
     local const manifest ProjectManifest = parse_project_manifest(text)
     if manifest.failure.length > 0 {
         return package_fail(manifest.failure)

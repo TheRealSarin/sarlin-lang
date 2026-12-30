@@ -234,6 +234,25 @@ func text_lines(text string) string[] {
     return lines
 }
 
+## The number of the first line with a byte that is not UTF-8, or 0. Such text can be read
+## and split into lines, but its parts cannot be made into texts.
+func broken_line(text string) int64 {
+    local const bytes uint8[] = text.to_bytes()
+    local const broken int64 = broken_byte(bytes)
+    if broken < 0 {
+        return 0
+    }
+    local var number int64 = 1
+    local var index int64 = 0
+    while index < broken {
+        if bytes[index] == 10 {
+            number = number + 1
+        }
+        index = index + 1
+    }
+    return number
+}
+
 ## A pinned package in sarlin.lock or the Nook index.
 class LockEntry {
     var name string = ""
@@ -244,6 +263,10 @@ class LockEntry {
 
 ## The entries of a lock file, or false with PACKAGE_FAILURE set.
 func parse_lock(text string, entries LockEntry[]) bool {
+    local const broken int64 = broken_line(text)
+    if broken > 0 {
+        return package_fail(LOCK_FILE + " line " + broken + ": the text is not valid UTF-8; delete the file to create it again")
+    }
     local const lines string[] = text_lines(text)
     if lines.is_empty() or lines[0].trim() != LOCK_HEADER {
         return package_fail(LOCK_FILE + ": the first line must be '" + LOCK_HEADER + "'; delete the file to create it again")
@@ -396,6 +419,10 @@ class NookIndex {
 }
 
 func parse_index(text string, index NookIndex) bool {
+    local const broken int64 = broken_line(text)
+    if broken > 0 {
+        return package_fail("the Nook index line " + broken + " is not valid UTF-8")
+    }
     local const lines string[] = text_lines(text)
     if lines.is_empty() or lines[0].trim() != INDEX_HEADER {
         return package_fail("the Nook index is not in a supported format; expected '" + INDEX_HEADER + "' on the first line")
@@ -495,8 +522,11 @@ func clean_text(text string) string {
 }
 
 ## Reads the catalogue of package licenses and descriptions into the index. A catalogue in
-## another format is left out.
+## another format is left out, and so is one that is not UTF-8.
 func parse_catalogue(text string, index NookIndex) {
+    if broken_line(text) > 0 {
+        return
+    }
     local const lines string[] = text_lines(text)
     if lines.is_empty() or lines[0].trim() != CATALOGUE_HEADER {
         return
@@ -625,6 +655,10 @@ func list_tags(url string, tags Tags) bool {
     local var peeled_tags string[] = []
     local var peeled_commits string[] = []
     for line in text_lines(listing.output) {
+        if broken_byte(line.to_bytes()) >= 0 {
+            # A tag may have any bytes in its name. One of a version has none like this.
+            continue
+        }
         local const parts string[] = split_whitespace(line)
         if parts.length < 2 or not parts[1].starts_with("refs/tags/") or not valid_commit(parts[0]) {
             continue
