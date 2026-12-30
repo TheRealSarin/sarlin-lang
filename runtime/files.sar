@@ -201,7 +201,7 @@ func sarlin_file_read_bytes(path address) address {
         sarlin_string_release(text)
         return bytes
     }
-    local const result address = sarlin_array_new(length, 1, 5)
+    local const result address = sarlin_array_allocate(length, 1, 5)
     local const count int64 = sarlin_file_read_into(stream, load_address(result, SARLIN_ARRAY_DATA), length, path)
     store_int64(result, SARLIN_ARRAY_LENGTH, count)
     return result

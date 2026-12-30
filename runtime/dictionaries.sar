@@ -514,7 +514,7 @@ func sarlin_dictionary_items(dictionary address, values uint8) address {
         width = load_int64(dictionary, SARLIN_DICTIONARY_VALUE_SIZE)
         kind = load_uint8(dictionary, SARLIN_DICTIONARY_VALUE_KIND)
     }
-    local const array address = sarlin_array_new(length, width, kind)
+    local const array address = sarlin_array_allocate(length, width, kind)
     local const data address = load_address(array, SARLIN_ARRAY_DATA)
     if values != 0 {
         memory_copy(data, load_address(dictionary, SARLIN_DICTIONARY_VALUES), length * width)

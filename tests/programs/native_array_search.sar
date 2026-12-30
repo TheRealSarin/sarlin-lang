@@ -1,0 +1,65 @@
+#### contains and == on arrays of every kind of element, at every place and length.
+
+func search(count int32) bool {
+    local var bytes uint8[] = []
+    local var shorts int16[] = []
+    local var words int32[] = []
+    local var longs int64[] = []
+    local var floats float64[] = []
+    local var texts string[] = []
+    for number in 1 to count {
+        local const narrow uint8 = number % 200
+        local const short int16 = number - 100
+        bytes.add(narrow)
+        shorts.add(short)
+        words.add(number * 100000)
+        longs.add(number * 10000000000)
+        floats.add(number / 2.0)
+        texts.add("text " + number)
+    }
+    for number in 1 to count {
+        local const narrow uint8 = number % 200
+        local const short int16 = number - 100
+        if not bytes.contains(narrow) or not shorts.contains(short) or not words.contains(number * 100000) or not longs.contains(number * 10000000000) or not floats.contains(number / 2.0) or not texts.contains("text " + number) {
+            return false
+        }
+    }
+    if bytes.contains(200) or shorts.contains(500) or words.contains(1) or longs.contains(10000000001) or floats.contains(0.25) or texts.contains("text") {
+        return false
+    }
+    local var other int64[] = longs.duplicate()
+    if other != longs or longs != other {
+        return false
+    }
+    other[count - 1] = 0
+    if other == longs {
+        return false
+    }
+    other.remove_at(count - 1)
+    return other != longs
+}
+
+func main() {
+    for count in 1 to 200 {
+        if not search(count) {
+            print("wrong with " + count)
+        }
+    }
+    local var zeros float64[] = [0.0]
+    local var negative_zeros float64[] = [-0.0]
+    print(zeros == negative_zeros)
+    print(zeros.contains(-0.0))
+    local const flags bool[] = [true, true]
+    print(flags.contains(false))
+    print(flags == [true, true])
+    local const empty int32[] = []
+    print(empty.contains(0))
+    print(empty == [])
+    local const empty_bytes uint8[] = empty_text().to_bytes()
+    print(empty_bytes.contains(0))
+    print(empty_bytes.length)
+}
+
+func empty_text() string {
+    return ""
+}

@@ -71,21 +71,42 @@ inline func sarlin_copy_element(to address, from address, width int64) {
     }
 }
 
-func sarlin_array_new(length uint64, element_size uint64, element_kind uint8) address {
-    local const array address = sarlin_allocate(SARLIN_ARRAY_SIZE)
-    local var count uint64 = length
-    if count == 0 {
-        count = 1
+## The places an array made empty starts with. Most arrays made empty are added to.
+const SARLIN_ARRAY_FIRST_CAPACITY uint64 = 4
+
+inline func sarlin_array_first_capacity(length uint64) uint64 {
+    if length == 0 {
+        return SARLIN_ARRAY_FIRST_CAPACITY
     }
-    local const data address = sarlin_allocate_zeroed(count, element_size)
+    return length
+}
+
+inline func sarlin_array_describe(data address, length uint64, element_size uint64, element_kind uint8) address {
+    local const array address = sarlin_pool_allocate(SARLIN_ARRAY_SIZE)
     store_uint64(array, SARLIN_ARRAY_REFERENCES, 1)
     store_uint64(array, SARLIN_ARRAY_LENGTH, length)
     store_address(array, SARLIN_ARRAY_DATA, data)
-    store_uint64(array, SARLIN_ARRAY_CAPACITY, length)
+    store_uint64(array, SARLIN_ARRAY_CAPACITY, sarlin_array_first_capacity(length))
     store_uint64(array, SARLIN_ARRAY_ITERATIONS, 0)
     store_uint64(array, SARLIN_ARRAY_ELEMENT_SIZE, element_size)
     store_uint8(array, SARLIN_ARRAY_ELEMENT_KIND, element_kind)
     return array
+}
+
+## An array whose elements the caller fills in before anything reads them.
+func sarlin_array_allocate(length uint64, element_size uint64, element_kind uint8) address {
+    local const capacity uint64 = sarlin_array_first_capacity(length)
+    if multiply_overflows(capacity, element_size) {
+        sarlin_out_of_memory(SARLIN_IMMORTAL)
+    }
+    return sarlin_array_describe(sarlin_allocate(capacity * element_size), length, element_size, element_kind)
+}
+
+func sarlin_array_new(length uint64, element_size uint64, element_kind uint8) address {
+    if length == 0 {
+        return sarlin_array_allocate(0, element_size, element_kind)
+    }
+    return sarlin_array_describe(sarlin_allocate_zeroed(length, element_size), length, element_size, element_kind)
 }
 
 func sarlin_array_length(array address) uint64 {
@@ -140,7 +161,7 @@ func sarlin_array_release_elements(array address) {
 func sarlin_array_destroy(array address) {
     sarlin_array_release_elements(array)
     free(load_address(array, SARLIN_ARRAY_DATA))
-    free(array)
+    sarlin_pool_free(array, SARLIN_ARRAY_SIZE)
 }
 
 func sarlin_array_release(array address) {
@@ -158,11 +179,6 @@ cold func sarlin_array_reserve(array address, needed uint64) {
     local var capacity uint64 = load_uint64(array, SARLIN_ARRAY_CAPACITY)
     if capacity >= needed {
         return
-    }
-    if capacity == 0 {
-        capacity = 4
-    } else {
-        capacity = capacity * 2
     }
     while capacity < needed {
         capacity = capacity * 2
@@ -265,7 +281,7 @@ func sarlin_array_duplicate(array address, deep uint8) address {
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
     local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
-    local const copy address = sarlin_array_new(length, width, kind)
+    local const copy address = sarlin_array_allocate(length, width, kind)
     local const data address = load_address(copy, SARLIN_ARRAY_DATA)
     memory_copy(data, load_address(array, SARLIN_ARRAY_DATA), length * width)
     if sarlin_kind_is_managed(kind) {
@@ -300,6 +316,11 @@ func sarlin_elements_equal(kind uint8, width int64, left address, right address)
     return memcmp(left, right, width) == 0
 }
 
+## Whether two values of a kind are equal exactly when their bytes are.
+inline func sarlin_kind_is_plain(kind uint8) bool {
+    return (kind >= SARLIN_KIND_INT8 and kind <= SARLIN_KIND_UINT16) or kind == SARLIN_KIND_BOOL or kind == SARLIN_KIND_UINT32 or kind == SARLIN_KIND_UINT64
+}
+
 func sarlin_array_equal(left address, right address) uint8 {
     local const length int64 = load_int64(left, SARLIN_ARRAY_LENGTH)
     local const kind uint8 = load_uint8(left, SARLIN_ARRAY_ELEMENT_KIND)
@@ -309,6 +330,12 @@ func sarlin_array_equal(left address, right address) uint8 {
     local const width int64 = load_int64(left, SARLIN_ARRAY_ELEMENT_SIZE)
     local const left_data address = load_address(left, SARLIN_ARRAY_DATA)
     local const right_data address = load_address(right, SARLIN_ARRAY_DATA)
+    if sarlin_kind_is_plain(kind) {
+        if memcmp(left_data, right_data, length * width) == 0 {
+            return 1
+        }
+        return 0
+    }
     local var position int64 = 0
     while position < length {
         if not sarlin_elements_equal(kind, width, address_add(left_data, position * width), address_add(right_data, position * width)) {
@@ -319,11 +346,84 @@ func sarlin_array_equal(left address, right address) uint8 {
     return 1
 }
 
+## Whether one of count numbers of 2, 4 or 8 bytes is the wanted one. They are compared in
+## blocks without a branch for each, which processors do several at a time.
+func sarlin_words_contain(data address, count int64, width int64, wanted address) bool {
+    local var position int64 = 0
+    while position < count {
+        local var end int64 = position + 64
+        if end > count {
+            end = count
+        }
+        local var found uint64 = 0
+        if width == 8 {
+            local const word uint64 = load_uint64(wanted, 0)
+            while position < end {
+                if load_uint64(data, position * 8) == word {
+                    found = 1
+                }
+                position = position + 1
+            }
+        } else if width == 4 {
+            local const word uint32 = load_uint32(wanted, 0)
+            while position < end {
+                if load_uint32(data, position * 4) == word {
+                    found = 1
+                }
+                position = position + 1
+            }
+        } else {
+            local const word uint16 = load_uint16(wanted, 0)
+            while position < end {
+                if load_uint16(data, position * 2) == word {
+                    found = 1
+                }
+                position = position + 1
+            }
+        }
+        if found != 0 {
+            return true
+        }
+    }
+    return false
+}
+
+## Whether one of count texts is the wanted one.
+func sarlin_texts_contain(data address, count int64, wanted address) bool {
+    local const length uint64 = load_uint64(wanted, SARLIN_STRING_LENGTH)
+    local const bytes address = load_address(wanted, SARLIN_STRING_DATA)
+    local var position int64 = 0
+    while position < count {
+        local const text address = load_address(data, position * 8)
+        if load_uint64(text, SARLIN_STRING_LENGTH) == length {
+            if memcmp(load_address(text, SARLIN_STRING_DATA), bytes, length) == 0 {
+                return true
+            }
+        }
+        position = position + 1
+    }
+    return false
+}
+
 func sarlin_array_contains(array address, value address) uint8 {
     local const length int64 = load_int64(array, SARLIN_ARRAY_LENGTH)
     local const kind uint8 = load_uint8(array, SARLIN_ARRAY_ELEMENT_KIND)
     local const width int64 = load_int64(array, SARLIN_ARRAY_ELEMENT_SIZE)
     local const data address = load_address(array, SARLIN_ARRAY_DATA)
+    if kind == SARLIN_KIND_STRING or sarlin_kind_is_plain(kind) {
+        local var found bool = false
+        if kind == SARLIN_KIND_STRING {
+            found = sarlin_texts_contain(data, length, load_address(value, 0))
+        } else if width == 1 {
+            found = memchr(data, load_uint8(value, 0), length) != null
+        } else {
+            found = sarlin_words_contain(data, length, width, value)
+        }
+        if found {
+            return 1
+        }
+        return 0
+    }
     local var position int64 = 0
     while position < length {
         if sarlin_elements_equal(kind, width, address_add(data, position * width), value) {
@@ -453,7 +553,7 @@ func sarlin_string_split(value address, separator address) address {
         count = count + 1
         found = sarlin_string_find(value, separator, found + separator_length)
     }
-    local const result address = sarlin_array_new(count, 8, SARLIN_KIND_STRING)
+    local const result address = sarlin_array_allocate(count, 8, SARLIN_KIND_STRING)
     local const parts address = load_address(result, SARLIN_ARRAY_DATA)
     local var start int64 = 0
     local var part int64 = 0
@@ -477,7 +577,7 @@ func sarlin_string_split_byte(value address, mark uint8) address {
         local const after address = address_add(found, 1)
         found = memchr(after, mark, address_difference(end, after))
     }
-    local const result address = sarlin_array_new(count, 8, SARLIN_KIND_STRING)
+    local const result address = sarlin_array_allocate(count, 8, SARLIN_KIND_STRING)
     local const parts address = load_address(result, SARLIN_ARRAY_DATA)
     local var start address = data
     local var part int64 = 0
@@ -563,7 +663,7 @@ func sarlin_write_bytes(bytes address) {
 
 func sarlin_string_to_bytes(value address) address {
     local const length int64 = load_int64(value, SARLIN_STRING_LENGTH)
-    local const result address = sarlin_array_new(length, 1, SARLIN_KIND_UINT8)
+    local const result address = sarlin_array_allocate(length, 1, SARLIN_KIND_UINT8)
     memory_copy(load_address(result, SARLIN_ARRAY_DATA), load_address(value, SARLIN_STRING_DATA), length)
     return result
 }

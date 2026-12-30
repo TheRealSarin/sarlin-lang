@@ -1,0 +1,12 @@
+test: program_native_array_search
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|false
+|true
+|false
+|true
+|false
+|0
