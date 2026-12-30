@@ -184,6 +184,56 @@ func sarlin_format_common_float(buffer address, value float64, precision int32) 
     return length
 }
 
+## Writes a number as C's "%f" does, with six digits after the point, and gives its length,
+## or 0 when the number is one that this cannot write exactly. The digits are taken as in
+## sarlin_format_common_float.
+func sarlin_format_fixed_float(buffer address, value float64) int32 {
+    local const bits uint64 = float_bits(value)
+    local const exponent int64 = bit_and(shift_right(bits, 52), 2047)
+    local var whole uint64 = 0
+    local var fraction uint64 = 0
+    if shift_left(bits, 1) != 0 {
+        if exponent < 1015 or exponent > 1075 {
+            return 0
+        }
+        local const mantissa uint64 = bit_or(bit_and(bits, 4503599627370495), 4503599627370496)
+        local const places uint64 = 1075 - exponent
+        local const mask uint64 = shift_left(1, places) - 1
+        whole = shift_right(mantissa, places)
+        local var rest uint64 = bit_and(mantissa, mask)
+        local var left int64 = 6
+        while left > 0 {
+            rest = rest * 10
+            fraction = fraction * 10 + shift_right(rest, places)
+            rest = bit_and(rest, mask)
+            left = left - 1
+        }
+        if rest != 0 {
+            local const half uint64 = shift_left(1, places - 1)
+            if rest > half or (rest == half and bit_and(fraction, 1) != 0) {
+                fraction = fraction + 1
+                if fraction == 1000000 {
+                    fraction = 0
+                    whole = whole + 1
+                }
+            }
+        }
+    }
+    local const text address = stack_space(48)
+    local const end address = address_add(text, 48)
+    # A one before the six digits keeps the zeros they start with; the point replaces it.
+    sarlin_write_digits(end, fraction + 1000000)
+    store_uint8(end, -7, 46)
+    local var start int64 = sarlin_write_digits(address_add(end, -7), whole) - 7
+    if shift_right(bits, 63) != 0 {
+        start = start - 1
+        store_uint8(end, start, 45)
+    }
+    local const length int64 = 0 - start
+    memory_copy(buffer, address_add(end, start), length)
+    return length
+}
+
 ## Writes a number as C's "%.*g" does, and gives its length.
 func sarlin_format_float(buffer address, capacity uint64, value float64, precision int32) int32 {
     local const written int32 = sarlin_format_common_float(buffer, value, precision)

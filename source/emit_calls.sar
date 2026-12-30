@@ -100,8 +100,7 @@ func emit_call(g Generator, parser Parser, call int32, expected int32) Value {
                 argument = g.temporary()
                 g.put("  " + argument + " = fpext float " + value.operand + " to double\n")
             }
-            local const result string = g.temporary()
-            g.put("  " + result + " = call i32 (ptr, ...) @printf(ptr @.fmt_float, double " + argument + ")\n")
+            g.put("  call void @sarlin_print_f64(double " + argument + ")\n")
         } else if NATIVE.string[value_type] {
             g.put("  call void @sarlin_string_print(ptr " + value.operand + ")\n")
             g.release_value(value)
@@ -150,28 +149,9 @@ func emit_direct_call(g Generator, parser Parser, target string, first string, a
 }
 
 func print_integer(g Generator, value Value) {
-    local const value_type int32 = value.value_type
-    local const bits int64 = NATIVE.bits[value_type]
-    local const signed_value bool = NATIVE.signed[value_type]
-    local var format string = ""
-    local var argument string = ""
-    if bits == 8 or bits == 16 {
-        local const extended string = g.temporary()
-        g.put("  " + extended + " = " + pick(signed_value, "sext", "zext") + " " + NATIVE.llvm(value_type) + " " + value.operand + " to i32\n")
-        format = pick(signed_value, "@.fmt_signed32", "@.fmt_unsigned32")
-        argument = "i32 " + extended
-    } else if bits == 32 {
-        format = pick(signed_value, "@.fmt_signed32", "@.fmt_unsigned32")
-        argument = "i32 " + value.operand
-    } else if bits == 64 {
-        format = pick(signed_value, "@.fmt_signed64", "@.fmt_unsigned64")
-        argument = "i64 " + value.operand
-    } else {
-        BACKEND.fail("internal compiler error: unsupported integer width reached LLVM code generation")
-        return
-    }
-    local const result string = g.temporary()
-    g.put("  " + result + " = call i32 (ptr, ...) @printf(ptr " + format + ", " + argument + ")\n")
+    local const signed_value bool = NATIVE.signed[value.value_type]
+    local const wide Value = reinterpret_numeric(g, value, NATIVE.from_name(pick(signed_value, "int64", "uint64")))
+    g.put("  call void @" + pick(signed_value, "sarlin_print_i64", "sarlin_print_u64") + "(i64 " + wide.operand + ")\n")
 }
 
 func emit_member_call(g Generator, parser Parser, call int32, parts int32[], arguments int32[], expected int32) Value {

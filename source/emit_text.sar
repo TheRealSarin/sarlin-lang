@@ -2,14 +2,9 @@
 ## declares.
 
 var MODULE_HEADER string[] = [
-    "@.fmt_signed32 = private unnamed_addr constant [4 x i8] c\"%d\\0A\\00\"\n",
-    "@.fmt_unsigned32 = private unnamed_addr constant [4 x i8] c\"%u\\0A\\00\"\n",
-    "@.fmt_signed64 = private unnamed_addr constant [6 x i8] c\"%lld\\0A\\00\"\n",
-    "@.fmt_unsigned64 = private unnamed_addr constant [6 x i8] c\"%llu\\0A\\00\"\n",
     "@.fmt_string = private unnamed_addr constant [4 x i8] c\"%s\\0A\\00\"\n",
     "@.bool_true = private unnamed_addr constant [5 x i8] c\"true\\00\"\n",
     "@.bool_false = private unnamed_addr constant [6 x i8] c\"false\\00\"\n",
-    "@.fmt_float = private unnamed_addr constant [4 x i8] c\"%f\\0A\\00\"\n",
     "%SarlinString = type { i64, i64, i64, i64, ptr }\n",
     "%SarlinTypeDescriptor = type { i8, i64, i8, i64, ptr, ptr }\n"
 ]
@@ -26,6 +21,9 @@ var MODULE_DECLARATIONS string[] = [
     "declare ptr @sarlin_string_from_bool(i8)\n",
     "declare i8 @sarlin_string_equal(ptr, ptr)\n",
     "declare void @sarlin_string_print(ptr)\n",
+    "declare void @sarlin_print_i64(i64)\n",
+    "declare void @sarlin_print_u64(i64)\n",
+    "declare void @sarlin_print_f64(double)\n",
     "declare ptr @sarlin_signal_new()\n",
     "declare void @sarlin_signal_release(ptr)\n",
     "declare void @sarlin_signal_connect(ptr, ptr)\n",
