@@ -1,0 +1,10 @@
+test: program_read_only_collections_invalid
+build: fails
+error: 14:13: error: cannot change read-only collection 'row'
+error: 15:13: error: cannot change read-only collection 'row'
+error: 18:13: error: cannot change read-only collection 'values'
+error: 20:9: error: cannot change read-only collection 'own'
+error: 26:5: error: cannot change read-only collection 'own'
+error: 27:5: error: cannot change read-only collection 'own'
+error: 28:5: error: cannot change read-only collection 'counts'
+error: 29:5: error: cannot change read-only collection 'counts'

@@ -1,0 +1,31 @@
+class Bag {
+    const own string[] = ["first"]
+    const counts dictionary[string, int32] = ["a": 1]
+    var free string[] = []
+}
+
+class Shelf {
+    const bag Bag = Bag.new()
+    var rows int32[][] = [[1], [2]]
+    var named dictionary[string, int32[]] = ["a": [1]]
+
+    func change() {
+        for row in rows {
+            row.add(9)
+            row[0] = 9
+        }
+        for values, name in named {
+            values.clear()
+        }
+        self.bag.own.add("x")
+    }
+}
+
+func main() {
+    local const shelf Shelf = Shelf.new()
+    shelf.bag.own.add("x")
+    shelf.bag.own[0] = "x"
+    shelf.bag.counts["b"] = 2
+    shelf.bag.counts.remove("a")
+    shelf.bag.free.add("allowed")
+}

@@ -55,6 +55,8 @@ class TypeCheck {
     ## What member_assignment_target found besides the type.
     var target_mutable bool = false
     var target_member string = ""
+    ## The values of the for loops around the statement being checked.
+    var loop_values dictionary[string, bool] = []
     ## What resolve_member found: the type of a field or component, or the signature of a
     ## function, and whether a field can be assigned.
     var member_type int32 = NO_TYPE
@@ -900,7 +902,40 @@ class TypeCheck {
                 return
             }
         }
+        local const nested bool = loop_values.contains(value_name)
+        loop_values[value_name] = true
         check_block(parser, parts[parts.length - 1], loop_locals, visible, expected_return)
+        if not nested {
+            loop_values.remove(value_name)
+        }
+    }
+
+    ## Reports a change to an array or a dictionary that belongs to a constant field or is
+    ## the value of a for loop.
+    func check_changed_collection(parser Parser, collection int32, found int32) {
+        if not TYPES.is_array(found) and not TYPES.is_dictionary(found) {
+            return
+        }
+        local var root int32 = collection
+        while parser.kinds[root] == NODE_INDEX {
+            root = parser.child_at(root, 0)
+        }
+        local var name string = ""
+        if parser.kinds[root] == NODE_IDENTIFIER {
+            local const variable string = parser.token_text(parser.first_tokens[root])
+            if loop_values.contains(variable) {
+                name = variable
+            }
+        } else if parser.kinds[root] == NODE_MEMBER {
+            local const owner int32 = expression_types[parser.child_at(root, 0)]
+            local const member string = parser.name_of(root)
+            if owner != NO_TYPE and TYPES.kinds[owner] == TYPE_CLASS and resolve_member(parser, owner, member, root) == MEMBER_FIELD and not member_mutable {
+                name = member
+            }
+        }
+        if name.length > 0 {
+            error(parser, "cannot change read-only collection '" + name + "'", root)
+        }
     }
 
     func check_range_bounds(parser Parser, statement int32, start int32, end int32, locals dictionary[string, int32], visible dictionary[string, int32]) int32 {
@@ -956,6 +991,7 @@ class TypeCheck {
         if collection == NO_TYPE {
             return NO_TYPE
         }
+        check_changed_collection(parser, parts[0], collection)
         target_mutable = true
         if TYPES.is_array(collection) {
             check_array_index(parser, parts[1], TYPES.lengths[collection], locals, visible)
@@ -1013,6 +1049,9 @@ class TypeCheck {
         local const owner int32 = check_value(parser, object, NO_TYPE, locals, visible)
         if owner == NO_TYPE {
             return NO_TYPE
+        }
+        if SIZE_CHANGES.contains(name) {
+            check_changed_collection(parser, object, owner)
         }
         local const found uint8 = resolve_member(parser, owner, name, parts[1])
         if found == MEMBER_NONE {

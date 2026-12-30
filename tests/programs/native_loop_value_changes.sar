@@ -1,0 +1,43 @@
+#### What a loop's value refers to can change where the value itself is not a collection, and
+#### a name can be used again after its loop.
+
+class Bag {
+    var total int32 = 0
+    var list int32[] = [1]
+
+    func add(amount int32) {
+        total = total + amount
+    }
+}
+
+class Shelf {
+    var bags Bag[] = [Bag.new(), Bag.new()]
+    var rows int32[][] = [[1], [2]]
+
+    func fill() {
+        for bag in bags {
+            bag.add(2)
+            bag.list.add(4)
+            bag.list[0] = 8
+        }
+        for row, index in rows {
+            rows[index][0] = row[0] + 5
+        }
+        for item in rows {
+            print(item)
+        }
+        local var item int32[] = [3]
+        item.add(4)
+        print(item)
+    }
+}
+
+func main() {
+    local const shelf Shelf = Shelf.new()
+    shelf.fill()
+    for bag in shelf.bags {
+        bag.list.add(5)
+        print(bag.list)
+        print(bag.total)
+    }
+}

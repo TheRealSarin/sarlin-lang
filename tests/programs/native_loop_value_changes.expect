@@ -1,0 +1,11 @@
+test: program_native_loop_value_changes
+build: ok
+exit: 0
+stdout:
+|[6]
+|[7]
+|[3, 4]
+|[8, 4, 5]
+|2
+|[8, 4, 5]
+|2
