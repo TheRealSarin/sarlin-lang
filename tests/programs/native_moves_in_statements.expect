@@ -1,0 +1,14 @@
+test: program_native_moves_in_statements
+build: ok
+exit: 0
+stdout:
+|a box with a long name ate 2
+|one ate 2
+|false
+|2
+|["the first row", "b"]
+|2
+|["still here"]
+|1001
+|1
+|3

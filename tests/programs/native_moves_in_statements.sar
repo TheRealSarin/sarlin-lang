@@ -1,0 +1,77 @@
+#### Values given away in the middle of a statement: copies, texts read before the move and
+#### arrays given away inside the loop that goes through them stay usable.
+
+class Box {
+    var name string = "a box with a long name"
+    var items string[] = ["one", "two"]
+}
+
+func eat(take box Box) string {
+    return "ate " + box.items.length
+}
+
+func eat_items(take items string[]) string {
+    return "ate " + items.length
+}
+
+func eat_rows(take rows string[][]) int64 {
+    return rows.length
+}
+
+func count(items string[], text string) string {
+    return items[0] + " " + text
+}
+
+func grow(items string[], word string) int64 {
+    for i in 1 to 1000 {
+        items.add(word + i)
+    }
+    return items.length
+}
+
+func measure(box Box) int64 {
+    return box.items.length
+}
+
+func first_row() string[] {
+    local var rows string[][] = [["the first row", "b"], ["c"]]
+    for row in rows {
+        print(eat_rows(rows))
+        return row.duplicate()
+    }
+    return []
+}
+
+func main() {
+    local var box Box = Box.new()
+    print(box.name + " " + eat(box))
+    box = Box.new()
+    print(count(box.items, eat(box)))
+
+    local var list string[] = ["first", "second"]
+    print(list.duplicate().contains(eat_items(list)))
+    print(first_row())
+
+    local var rows string[][] = [["still here"], ["c"]]
+    for row in rows {
+        print(eat_rows(rows))
+        print(row)
+        break
+    }
+
+    # The arguments of every line are ready before the first thread starts.
+    local var words string[] = ["x"]
+    local var grown int64 = 0
+    local var measured int64 = 0
+    together {
+        grown = run grow(words, "y")
+        measured = run measure(Box.new(items: words.duplicate()))
+    }
+    print(grown)
+    print(measured)
+    together {
+        grown = run measure(Box.new())
+        measured = run measure(Box.new(items: ["only"]))
+    }
+    print(grown + measured)
+}

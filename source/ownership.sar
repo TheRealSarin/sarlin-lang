@@ -43,6 +43,12 @@ class OwnershipCheck {
     ## For each loop being checked, the states at its breaks and continues, merged.
     var loop_breaks MovedSet[] = []
     var loop_continues MovedSet[] = []
+    ## The names whose values the expressions around the current one still use once it is
+    ## done, such as earlier arguments of the same call. They cannot move meanwhile.
+    var held string[] = []
+    ## How often each name was moved so far, to tell whether a loop moves the array it
+    ## goes through.
+    var move_counts dictionary[string, int64] = []
 
     func check(parser Parser, types TypeCheck) {
         expression_types = types.expression_types.duplicate()
@@ -294,11 +300,14 @@ class OwnershipCheck {
             if parser.kinds[target] == NODE_INDEX {
                 local const index_parts int32[] = parser.children(target)
                 visit(parser, index_parts[0], false)
+                hold(lender(parser, target))
                 visit(parser, index_parts[1], true)
             } else {
                 visit(parser, target, false)
+                hold(lender(parser, target))
             }
             local const moved string = visit_tracking(parser, parts[1], true)
+            held.clear()
             if moved.length > 0 and moved == root_name(parser, target) {
                 error(parser, "cannot move '" + moved + "' into itself", parts[1])
             }
@@ -329,8 +338,10 @@ class OwnershipCheck {
             local var index int64 = 1
             while index < parts.length {
                 visit(parser, parts[index], false)
+                hold_borrowed(parser, parts[index])
                 index = index + 1
             }
+            held.clear()
         } else if kind == NODE_TOGETHER {
             check_together(parser, parts)
         } else {
@@ -389,8 +400,8 @@ class OwnershipCheck {
         local const value_name string = parser.token_text(parser.first_tokens[parts[0]])
         local const kept bool = TYPES.is_array(array_type) and element_writes.keeps_elements and not assigned.contains(value_name)
         local var fixed bool = kept and element_writes.keeps_lengths and parser.kinds[array] == NODE_IDENTIFIER
+        local const array_name string = parser.token_text(parser.first_tokens[array])
         if fixed {
-            local const array_name string = parser.token_text(parser.first_tokens[array])
             fixed = local_of(array_name) >= 0 and not assigned.contains(array_name)
         }
         if not fixed {
@@ -399,7 +410,12 @@ class OwnershipCheck {
         if kept {
             borrows[span_key(parser, parts[0])] = parts[0]
         }
+        local const moves_before int64 = move_counts.get(array_name, 0)
         loop_body(parser, -1, value_name, make_local(ACCESS_LOOP_VALUE, value_movable, kept), body)
+        if move_counts.get(array_name, 0) != moves_before {
+            # The array is given away on the way out, so the loop keeps it alive itself.
+            borrows.remove(array_key)
+        }
     }
 
     func check_together(parser Parser, run_lines int32[]) {
@@ -414,7 +430,10 @@ class OwnershipCheck {
             for argument in arguments_of_call(parser, call) {
                 local const consume bool = position < run_takes.length and run_takes[position]
                 local const root string = thread_root(parser, argument)
-                visit(parser, argument, consume)
+                visit_tracking(parser, argument, consume)
+                if not consume {
+                    hold_borrowed(parser, argument)
+                }
                 position = position + 1
                 if root.length == 0 {
                     continue
@@ -434,6 +453,7 @@ class OwnershipCheck {
                 target_nodes.add(line_parts[0])
             }
         }
+        held.clear()
         local var index int64 = 0
         while index < target_names.length {
             local const target string = target_names[index]
@@ -469,7 +489,7 @@ class OwnershipCheck {
         if kind == NODE_MEMBER or kind == NODE_INDEX {
             return thread_root(parser, parser.children(expression)[0])
         }
-        local const name string = root_name(parser, expression)
+        local const name string = lender(parser, expression)
         if name.length == 0 {
             return ""
         }
@@ -523,7 +543,33 @@ class OwnershipCheck {
     }
 
     func visit(parser Parser, expression int32, consume_mode bool) {
-        visit_tracking(parser, expression, consume_mode)
+        reject_held(parser, visit_tracking(parser, expression, consume_mode), expression)
+    }
+
+    func reject_held(parser Parser, moved string, node int32) {
+        if moved.length > 0 and held.contains(moved) {
+            error(parser, "'" + moved + "' is moved here while the same statement still uses it; use '" + moved + ".duplicate()' to make a copy", node)
+        }
+    }
+
+    func hold(name string) {
+        if name.length > 0 {
+            held.add(name)
+        }
+    }
+
+    ## Holds a variable that was lent as it is. Other expressions give a value of their own.
+    func hold_borrowed(parser Parser, expression int32) {
+        if parser.kinds[expression] == NODE_IDENTIFIER and expression_movable(expression) {
+            hold(parser.token_text(parser.first_tokens[expression]))
+        }
+    }
+
+    ## Lets go of the names held since there were this many.
+    func let_go(count int64) {
+        while held.length > count {
+            held.remove_at(held.length - 1)
+        }
     }
 
     ## Checks an expression whose value is used, or consumed when consume_mode is true,
@@ -546,7 +592,10 @@ class OwnershipCheck {
             }
         } else if kind == NODE_INDEX {
             visit(parser, parts[0], false)
+            local const outer int64 = held.length
+            hold(lender(parser, parts[0]))
             visit(parser, parts[1], false)
+            let_go(outer)
             if consume {
                 error(parser, "cannot move a value out of a collection; use '.duplicate()' to make a copy", expression)
             }
@@ -561,9 +610,14 @@ class OwnershipCheck {
                 }
             }
         } else if kind == NODE_NOT or kind == NODE_NEGATE or (kind >= NODE_ADD and kind <= NODE_OR) {
+            local const outer int64 = held.length
             for part in parts {
                 visit(parser, part, false)
+                if expression_movable(part) {
+                    hold(lender(parser, part))
+                }
             }
+            let_go(outer)
         } else if kind == NODE_CALL {
             call(parser, expression, consume)
         } else if kind == NODE_RUN {
@@ -597,6 +651,7 @@ class OwnershipCheck {
                 if state.present {
                     state.nodes[name] = node
                 }
+                move_counts[name] = move_counts.get(name, 0) + 1
                 moves[span_key(parser, node)] = node
                 return name
             }
@@ -624,6 +679,7 @@ class OwnershipCheck {
     func call(parser Parser, call_node int32, consume bool) {
         local const parts int32[] = parser.children(call_node)
         local const callee int32 = parts[0]
+        local const outer int64 = held.length
         local var roots string[] = []
         local var call_takes bool[] = []
         local const callee_kind uint8 = parser.kinds[callee]
@@ -647,6 +703,9 @@ class OwnershipCheck {
             if root.length > 0 {
                 roots.add(root)
             }
+            if expression_movable(object) {
+                hold(lender(parser, object))
+            }
             call_takes = member_takes(parser, object, member, call_node, consume)
         } else if callee_kind == NODE_IDENTIFIER and local_of(parser.token_text(parser.first_tokens[callee])) < 0 {
             local const name string = parser.token_text(parser.first_tokens[callee])
@@ -666,14 +725,42 @@ class OwnershipCheck {
             if moved.length > 0 {
                 if roots.contains(moved) {
                     error(parser, "'" + moved + "' is moved into this call and cannot also be used by it", argument)
+                } else {
+                    reject_held(parser, moved, argument)
                 }
             } else {
+                hold_borrowed(parser, argument)
                 local const root string = root_name(parser, argument)
                 if root.length > 0 {
                     roots.add(root)
                 }
             }
         }
+        let_go(outer)
+    }
+
+    ## The variable whose data an expression reaches into, or "". What a call returns is a
+    ## new value, except for one that stays in its dictionary.
+    func lender(parser Parser, expression int32) string {
+        local const kind uint8 = parser.kinds[expression]
+        if kind == NODE_MEMBER or kind == NODE_INDEX {
+            return lender(parser, parser.children(expression)[0])
+        }
+        if kind == NODE_CALL {
+            local const callee int32 = parser.children(expression)[0]
+            if parser.kinds[callee] != NODE_MEMBER or not returns_borrowed(parser, callee) {
+                return ""
+            }
+            return lender(parser, parser.children(callee)[0])
+        }
+        return root_name(parser, expression)
+    }
+
+    ## Whether a member function lends a value of the collection it is called on.
+    func returns_borrowed(parser Parser, callee int32) bool {
+        local const parts int32[] = parser.children(callee)
+        local const object_type int32 = expression_types[parts[0]]
+        return object_type != NO_TYPE and TYPES.kinds[object_type] == TYPE_DICTIONARY and parser.token_text(parser.first_tokens[parts[1]]) == "get"
     }
 
     func member_takes(parser Parser, object int32, member string, call_node int32, consume bool) bool[] {

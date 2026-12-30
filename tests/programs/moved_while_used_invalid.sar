@@ -1,0 +1,75 @@
+#### A value cannot be given away by one part of a statement while another part that is not
+#### done yet uses it.
+
+class Box {
+    var name string = "box"
+    var items string[] = []
+
+    func joined_with(text string) string {
+        return name + text
+    }
+}
+
+signal told(items string[], text string)
+
+func eat(take box Box) string {
+    return box.name
+}
+
+func eat_items(take items string[]) string {
+    return "ate " + items.length
+}
+
+func eat_count(take items string[]) int64 {
+    return items.length
+}
+
+func eat_back(take items string[]) string[] {
+    return items
+}
+
+func eat_book(take book dictionary[string, string[]]) string {
+    return "k"
+}
+
+func count(items string[], text string) string {
+    return text + items.length
+}
+
+func same(text string) string {
+    return text
+}
+
+func calls(take list string[], take other string[], take third string[], take box Box) {
+    print(count(list, same(eat_items(list))))
+    print(other.contains(eat_items(other)))
+    third.add(same(eat_items(third)))
+    print(box.joined_with(eat(box)))
+}
+
+func places(take list string[], take box Box, take book dictionary[string, string[]], take other Box) {
+    list[0] = eat_items(list)
+    box.name = eat(box)
+    book[eat_book(book)] = ["x"]
+    other.items.add(eat(other))
+}
+
+func operators(take list string[], take other string[], take book dictionary[string, string[]]) {
+    print(list == eat_back(list))
+    print(other[eat_count(other)])
+    print(book[eat_book(book)])
+}
+
+func threads_and_signals(take list string[], take other string[]) {
+    local var first string = ""
+    local var second string = ""
+    together {
+        first = run count(list, "x")
+        second = run same(eat_items(list))
+    }
+    emit told(other, eat_items(other))
+}
+
+func main() {
+    calls([], [], [], Box.new())
+}

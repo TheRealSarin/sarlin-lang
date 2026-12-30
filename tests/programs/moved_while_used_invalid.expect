@@ -1,0 +1,15 @@
+test: program_moved_while_used_invalid
+build: fails
+error: 44:38: error: 'list' is moved here while the same statement still uses it; use 'list.duplicate()' to make a copy
+error: 45:36: error: 'other' is moved here while the same statement still uses it; use 'other.duplicate()' to make a copy
+error: 46:30: error: 'third' is moved here while the same statement still uses it; use 'third.duplicate()' to make a copy
+error: 47:31: error: 'box' is moved here while the same statement still uses it; use 'box.duplicate()' to make a copy
+error: 51:25: error: 'list' is moved here while the same statement still uses it; use 'list.duplicate()' to make a copy
+error: 52:20: error: 'box' is moved here while the same statement still uses it; use 'box.duplicate()' to make a copy
+error: 53:19: error: 'book' is moved here while the same statement still uses it; use 'book.duplicate()' to make a copy
+error: 54:25: error: 'other' is moved here while the same statement still uses it; use 'other.duplicate()' to make a copy
+error: 58:28: error: 'list' is moved here while the same statement still uses it; use 'list.duplicate()' to make a copy
+error: 59:27: error: 'other' is moved here while the same statement still uses it; use 'other.duplicate()' to make a copy
+error: 60:25: error: 'book' is moved here while the same statement still uses it; use 'book.duplicate()' to make a copy
+error: 68:37: error: 'list' is moved here while the same statement still uses it; use 'list.duplicate()' to make a copy
+error: 70:32: error: 'other' is moved here while the same statement still uses it; use 'other.duplicate()' to make a copy
