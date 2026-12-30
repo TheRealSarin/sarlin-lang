@@ -76,8 +76,120 @@ func sarlin_string_from_u64(value uint64) address {
     return sarlin_string_from_digits(value, false)
 }
 
-## Writes a number as C's "%.*g" does, with a zero byte after it, and gives its length.
+## Ten to the power of a number from 0 to 19.
+inline func sarlin_power_of_ten(exponent int64) uint64 {
+    local var result uint64 = 1
+    local var left int64 = exponent
+    while left > 0 {
+        result = result * 10
+        left = left - 1
+    }
+    return result
+}
+
+## How many digits a number has.
+inline func sarlin_digit_count(number uint64) int64 {
+    local var count int64 = 1
+    local var value uint64 = number
+    while value >= 10 {
+        value = value / 10
+        count = count + 1
+    }
+    return count
+}
+
+## Writes a number as C's "%.*g" does, without a zero byte after it, and gives its length,
+## or 0 when the number is one that this cannot write exactly. From 2^-8 up to the number of
+## digits asked for, the part after the point has at most 60 bits. Taking its digits one
+## after another by multiplying by ten then loses nothing, and what is left at the end says
+## how the last digit is rounded.
+func sarlin_format_common_float(buffer address, value float64, precision int32) int32 {
+    local const bits uint64 = float_bits(value)
+    local const exponent int64 = bit_and(shift_right(bits, 52), 2047)
+    if exponent < 1015 or exponent > 1075 or precision > 17 {
+        return 0
+    }
+    local const mantissa uint64 = bit_or(bit_and(bits, 4503599627370495), 4503599627370496)
+    local const places uint64 = 1075 - exponent
+    local const mask uint64 = shift_left(1, places) - 1
+    local const whole uint64 = shift_right(mantissa, places)
+    local var rest uint64 = bit_and(mantissa, mask)
+    # The digits asked for count from the first that is not zero.
+    local var left int64 = precision
+    if whole != 0 {
+        left = left - sarlin_digit_count(whole)
+        if left < 0 {
+            return 0
+        }
+    }
+    local var fraction uint64 = 0
+    local var fraction_places int64 = 0
+    local var started bool = whole != 0
+    while left > 0 and rest != 0 {
+        rest = rest * 10
+        local const digit uint64 = shift_right(rest, places)
+        rest = bit_and(rest, mask)
+        fraction = fraction * 10 + digit
+        fraction_places = fraction_places + 1
+        if digit != 0 {
+            started = true
+        }
+        if started {
+            left = left - 1
+        }
+    }
+    local var rounded_whole uint64 = whole
+    if rest != 0 {
+        # Up when more than half is left, and to the even digit when exactly half is.
+        local const half uint64 = shift_left(1, places - 1)
+        local var last uint64 = fraction
+        if fraction_places == 0 {
+            last = whole
+        }
+        if rest > half or (rest == half and bit_and(last, 1) != 0) {
+            fraction = fraction + 1
+            if fraction == sarlin_power_of_ten(fraction_places) {
+                fraction = 0
+                rounded_whole = whole + 1
+                if sarlin_digit_count(rounded_whole) > precision {
+                    return 0
+                }
+            }
+        }
+    }
+    local const text address = stack_space(48)
+    local const end address = address_add(text, 48)
+    local var start int64 = 0
+    if fraction != 0 {
+        while fraction % 10 == 0 {
+            fraction = fraction / 10
+            fraction_places = fraction_places - 1
+        }
+        start = sarlin_write_digits(end, fraction)
+        while start > 0 - fraction_places {
+            start = start - 1
+            store_uint8(end, start, 48)
+        }
+        start = start - 1
+        store_uint8(end, start, 46)
+    }
+    local const digits_end address = address_add(end, start)
+    start = start + sarlin_write_digits(digits_end, rounded_whole)
+    if shift_right(bits, 63) != 0 {
+        start = start - 1
+        store_uint8(end, start, 45)
+    }
+    local const length int64 = 0 - start
+    memory_copy(buffer, address_add(end, start), length)
+    return length
+}
+
+## Writes a number as C's "%.*g" does, and gives its length.
 func sarlin_format_float(buffer address, capacity uint64, value float64, precision int32) int32 {
+    local const written int32 = sarlin_format_common_float(buffer, value, precision)
+    if written != 0 {
+        return written
+    }
     if target_is("windows") {
         # The C runtime has only this function behind its printf family. Its arguments are
         # a list of 8-byte slots, and 2 asks for what C99's snprintf returns.
