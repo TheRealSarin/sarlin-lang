@@ -554,7 +554,12 @@ func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
         }
         return value
     }
-    # strtod could read past the number, so it gets a copy that ends with it.
+    return sarlin_json_copied_float(data, start, end, 64)
+}
+
+## The number text between two positions as strtod, or for 32 bits strtof, reads it. They
+## could read past the number, so they get a copy that ends with it.
+func sarlin_json_copied_float(data address, start uint64, end uint64, bits int32) float64 {
     local const length uint64 = end - start
     local var text address = stack_space(64)
     if length >= 64 {
@@ -562,11 +567,24 @@ func sarlin_json_float_value(data address, start uint64, end uint64) float64 {
     }
     memory_copy(text, address_add(data, start), length)
     store_uint8(text, length, 0)
-    local const result float64 = strtod(text, null)
+    local var result float64 = 0.0
+    if bits == 32 {
+        result = strtof(text, null)
+    } else {
+        result = strtod(text, null)
+    }
     if length >= 64 {
         free(text)
     }
     return result
+}
+
+## Whether rounding a float64 to float32 may give another number than rounding the text it
+## was read from: when it lies exactly between two of them, or is too small for all bits.
+inline func sarlin_float32_is_unsure(value float64) bool {
+    local const bits uint64 = float_bits(value)
+    local const exponent uint64 = bit_and(shift_right(bits, 52), 2047)
+    return bit_and(bits, 536870911) == 268435456 or (exponent < 897 and value != 0.0)
 }
 
 func sarlin_json_parse_float(parser address, start uint64, kind uint8, destination address) {
@@ -577,7 +595,10 @@ func sarlin_json_parse_float(parser address, start uint64, kind uint8, destinati
     if kind == 8 {
         store_float64(destination, 0, value)
     } else if kind == 7 {
-        local const result float32 = value
+        local var result float32 = value
+        if sarlin_float32_is_unsure(value) {
+            result = sarlin_json_copied_float(load_address(parser, SARLIN_JSON_DATA), start, load_uint64(parser, SARLIN_JSON_POSITION), 32)
+        }
         if not sarlin_is_finite(result) {
             sarlin_json_fail(parser, text_address("number is outside the float32 range"))
         }

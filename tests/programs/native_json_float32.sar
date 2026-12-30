@@ -1,0 +1,11 @@
+#### A float32 read from JSON is the one nearest to the number written, rounded once.
+
+func main() {
+    local const written string = "1.00000017881393432617187499"
+    local const values float32[] = JSON.parse("[" + written + ", 0.1, -2.5e3, 16777217, 1e-45]")
+    print(values[0] == written.to_float32())
+    print(values[1] == "0.1".to_float32())
+    print(values[2] == "-2500".to_float32())
+    print(values[3] == "16777217".to_float32())
+    print(values[4] == "1e-45".to_float32())
+}

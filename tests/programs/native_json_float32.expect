@@ -1,0 +1,9 @@
+test: program_native_json_float32
+build: ok
+exit: 0
+stdout:
+|true
+|true
+|true
+|true
+|true
