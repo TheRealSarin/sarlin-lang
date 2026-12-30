@@ -1,0 +1,6 @@
+test: program_native_array_insert_order
+build: ok
+exit: 0
+stdout:
+|["first", "between", "last"]
+|["position", "value"]

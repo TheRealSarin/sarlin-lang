@@ -1,0 +1,20 @@
+#### The arguments of insert are evaluated from left to right, as those of other calls are.
+
+var steps string[] = []
+
+func position() int64 {
+    steps.add("position")
+    return 1
+}
+
+func value() string {
+    steps.add("value")
+    return "between"
+}
+
+func main() {
+    local var words string[] = ["first", "last"]
+    words.insert(position(), value())
+    print(words)
+    print(steps)
+}

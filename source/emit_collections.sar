@@ -46,20 +46,19 @@ func array_call(g Generator, parser Parser, name string, arguments int32[], arra
         g.release_value(array)
         return truncated_bool(g, raw)
     }
-    if name == "add" or name == "insert" {
-        local var value_index int64 = 1
-        if name == "add" {
-            value_index = 0
-        }
-        local const value Value = emit_expression(g, parser, arguments[value_index], NATIVE.element(array.value_type))
+    if name == "add" {
+        local const value Value = emit_expression(g, parser, arguments[0], NATIVE.element(array.value_type))
         local const address string = stack_slot(g, value)
-        if name == "add" {
-            g.put("  call void @sarlin_array_add_" + NATIVE.element_size(array.value_type) + "(ptr " + array.operand + ", ptr " + address + ")\n")
-        } else {
-            local const position Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
-            local const index string = integer_to_i64(g, position)
-            g.put("  call void @sarlin_array_insert(ptr " + array.operand + ", i64 " + index + ", ptr " + address + ")\n")
-        }
+        g.put("  call void @sarlin_array_add_" + NATIVE.element_size(array.value_type) + "(ptr " + array.operand + ", ptr " + address + ")\n")
+        g.release_value(array)
+        return g.void_value()
+    }
+    if name == "insert" {
+        local const position Value = emit_expression(g, parser, arguments[0], NO_NATIVE)
+        local const index string = integer_to_i64(g, position)
+        local const value Value = emit_expression(g, parser, arguments[1], NATIVE.element(array.value_type))
+        local const address string = stack_slot(g, value)
+        g.put("  call void @sarlin_array_insert(ptr " + array.operand + ", i64 " + index + ", ptr " + address + ")\n")
         g.release_value(array)
         return g.void_value()
     }
