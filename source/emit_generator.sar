@@ -5,6 +5,9 @@
 ## The rest of the backend is free functions that take the Generator they write with,
 ## in the emit_ files.
 
+## Where the header of an array has its length and its data, as in runtime/layout.sar.
+const ARRAY_LENGTH_OFFSET int64 = 16
+const ARRAY_DATA_OFFSET int64 = 24
 const ARRAY_LENGTH_ACCESS int64 = 24
 const ARRAY_DATA_ACCESS int64 = 25
 const OBJECT_HEADER_SIZE int64 = 16
@@ -225,7 +228,7 @@ class Generator {
         local const address string = temporary()
         local const size int64 = NATIVE.storage_size(element_type)
         if not checked {
-            put("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 16\n  " + data + " = load ptr, ptr " + data_slot + ", !nonnull !1, !tbaa !" + ARRAY_DATA_ACCESS + "\n  " + address + " = getelementptr inbounds [" + size + " x i8], ptr " + data + ", i64 " + position + "\n")
+            put("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 " + ARRAY_DATA_OFFSET + "\n  " + data + " = load ptr, ptr " + data_slot + ", !nonnull !1, !tbaa !" + ARRAY_DATA_ACCESS + "\n  " + address + " = getelementptr inbounds [" + size + " x i8], ptr " + data + ", i64 " + position + "\n")
             mark_data_address(address)
             return address
         }
@@ -238,7 +241,7 @@ class Generator {
         local const failed string = label("index.failed")
         local const passed string = label("index.passed")
         local var text TextBuilder = TextBuilder.new()
-        text.add("  " + length_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 8\n")
+        text.add("  " + length_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 " + ARRAY_LENGTH_OFFSET + "\n")
         text.add("  " + length + " = load i64, ptr " + length_slot + ", !tbaa !" + ARRAY_LENGTH_ACCESS + "\n")
         text.add("  " + negative + " = icmp slt i64 " + position + ", 0\n")
         text.add("  " + wrapped + " = add i64 " + position + ", " + length + "\n")
@@ -249,7 +252,7 @@ class Generator {
         text.add("  call void @sarlin_array_index_error(i64 " + position + ", i64 " + length + ")\n")
         text.add("  unreachable\n")
         text.add(passed + ":\n")
-        text.add("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 16\n")
+        text.add("  " + data_slot + " = getelementptr inbounds i8, ptr " + array + ", i64 " + ARRAY_DATA_OFFSET + "\n")
         text.add("  " + data + " = load ptr, ptr " + data_slot + ", !nonnull !1, !tbaa !" + ARRAY_DATA_ACCESS + "\n")
         text.add("  " + address + " = getelementptr inbounds [" + size + " x i8], ptr " + data + ", i64 " + index + "\n")
         put(text.build())

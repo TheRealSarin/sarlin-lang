@@ -32,6 +32,7 @@ var C_PRELUDE string[] = [
     "#include <stdlib.h>\n",
     "typedef struct {\n",
     "    uint64_t references;\n",
+    "    uint64_t capacity;\n",
     "    uint64_t length;\n",
     "    unsigned char *data;\n",
     "} SarlinCArray;\n",

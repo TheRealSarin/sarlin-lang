@@ -12,9 +12,11 @@ const SARLIN_STRING_SIZE int64 = 40
 const SARLIN_IMMORTAL uint64 = 18446744073709551615
 
 const SARLIN_ARRAY_REFERENCES int64 = 0
-const SARLIN_ARRAY_LENGTH int64 = 8
-const SARLIN_ARRAY_DATA int64 = 16
-const SARLIN_ARRAY_CAPACITY int64 = 24
+const SARLIN_ARRAY_CAPACITY int64 = 8
+## Memory starts at a multiple of 16, so these two are always in the same cache line. The
+## compiler's emit_generator.sar and emit_foreign.sar use these places too.
+const SARLIN_ARRAY_LENGTH int64 = 16
+const SARLIN_ARRAY_DATA int64 = 24
 ## An uint32, and the three after it are single bytes: a small header keeps more of the
 ## rows of a nested array in the processor's cache.
 const SARLIN_ARRAY_ITERATIONS int64 = 32
