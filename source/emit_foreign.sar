@@ -83,6 +83,15 @@ class ForeignSource {
     var text string = ""
 }
 
+func uses_imported_class(parser Parser, types TypeCheck) bool {
+    for class_node in types.class_nodes {
+        if is_imported_class(parser.name_of(class_node)) {
+            return true
+        }
+    }
+    return false
+}
+
 ## The sources for the external functions of a program, in the order C, Cpp, Rust.
 ## When a function uses a type C cannot take, BACKEND.failure says so.
 func emit_foreign_sources(parser Parser, types TypeCheck) ForeignSource[] {
@@ -94,7 +103,8 @@ func emit_foreign_sources(parser Parser, types TypeCheck) ForeignSource[] {
                 functions.add(function)
             }
         }
-        if functions.is_empty() {
+        # A program may use a struct of a header and none of its functions.
+        if functions.is_empty() and not (language == "C" and uses_imported_class(parser, types)) {
             continue
         }
         local var text TextBuilder = TextBuilder.new()

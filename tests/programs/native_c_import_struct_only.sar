@@ -1,0 +1,13 @@
+#### A program may use the structs of a header without calling any of its functions.
+
+external C "c_headers/shapes.h"
+
+func main() {
+    local var color Color = Color.new(r: 12)
+    color.a = 200
+    local var other Color = color.duplicate()
+    other.r = 3
+    print(color.r)
+    print(color.a)
+    print(other.r)
+}

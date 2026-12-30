@@ -1,0 +1,7 @@
+test: program_native_c_import_struct_only
+build: ok
+exit: 0
+stdout:
+|12
+|200
+|3
